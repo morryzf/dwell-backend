@@ -267,9 +267,27 @@ final class ChatCollectionView: UICollectionView {
     }
 }
 
+/// 量过的行高：按「哪一行、多宽」记着。翻回来的行不用再让 SwiftUI 重新量一遍，
+/// 估计高度也不会跟真高度差一截、翻着翻着内容总高变来变去（Telegram、Signal 都这么做）。
+final class ChatHeightCache {
+    private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
+
+    func height(_ key: String, width: CGFloat) -> CGFloat? {
+        guard let entry = heights[key], abs(entry.width - width) < 0.5 else { return nil }
+        return entry.height
+    }
+
+    func set(_ key: String, width: CGFloat, height: CGFloat) {
+        heights[key] = (width, height)
+    }
+}
+
 final class ChatHostCell: UICollectionViewCell {
     private var host: UIHostingController<AnyView>?
     private var contentHeight: CGFloat?
+    /// 这一格现在摆的是哪一行。
+    var key = ""
+    weak var heights: ChatHeightCache?
 
     func show(_ view: AnyView, in parent: UIViewController) {
         if let host {
@@ -294,6 +312,11 @@ final class ChatHostCell: UICollectionViewCell {
         guard abs((contentHeight ?? -1) - height) > 0.5 else { return }
         contentHeight = height
         setNeedsLayout()
+        let width = bounds.width
+        let rounded = max(1, ceil(height))
+        // 跟记着的一样（刚摆上、量出来和上次一样）就不用让列表重新排。
+        if width > 0, heights?.height(key, width: width) == rounded { return }
+        if width > 0 { heights?.set(key, width: width, height: rounded) }
         invalidateIntrinsicContentSize()
     }
 
@@ -311,9 +334,15 @@ final class ChatHostCell: UICollectionViewCell {
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         guard let host else { return super.preferredLayoutAttributesFitting(attributes) }
         let fitted = attributes.copy() as! UICollectionViewLayoutAttributes
+        let width = attributes.size.width
+        if let known = heights?.height(key, width: width) {
+            fitted.size.height = known
+            return fitted
+        }
         let size = host.sizeThatFits(in: CGSize(width: attributes.size.width, height: .greatestFiniteMagnitude))
         let height = size.height.isFinite ? size.height : (contentHeight ?? attributes.size.height)
         fitted.size.height = max(1, ceil(height))
+        heights?.set(key, width: width, height: fitted.size.height)
         return fitted
     }
 }
@@ -325,6 +354,9 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     private var collectionView: ChatCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
     private var itemIDs: [String] = []
+    private let heightCache = ChatHeightCache()
+    /// 列表顶上的渐隐：滑进顶栏的字慢慢淡掉，不透出来跟标题叠在一起。
+    private let topFade = CAGradientLayer()
 
     var onAtBottom: (Bool) -> Void = { _ in }
     var onDragging: () -> Void = {}
@@ -400,9 +432,13 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         list.afterLayout = { [weak self] in self?.afterLayout() }
         view.addSubview(list)
         collectionView = list
+        topFade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
+        view.layer.mask = topFade
 
         let registration = UICollectionView.CellRegistration<ChatHostCell, String> { [weak self] cell, _, item in
             guard let self else { return }
+            cell.key = item
+            cell.heights = self.heightCache
             cell.show(self.content(for: item, cell: cell), in: self)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: list) { view, indexPath, item in
@@ -430,6 +466,23 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     }
 
     private var drawerPan: UIPanGestureRecognizer?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutTopFade()
+    }
+
+    /// 顶栏那一段全透明，到顶栏下沿前 28 点开始渐渐显出来，到下沿正好全显（顶在上面的那句不受影响）。
+    private func layoutTopFade() {
+        let height = max(view.bounds.height, 1)
+        let clearUntil = max(0, topInset - 28) / height
+        let solidFrom = max(topInset, 1) / height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        topFade.frame = view.bounds
+        topFade.locations = [NSNumber(value: Double(clearUntil)), NSNumber(value: Double(solidFrom)), 1]
+        CATransaction.commit()
+    }
 
     private func content(for item: String, cell: ChatHostCell) -> AnyView {
         let report: (CGFloat) -> Void = { [weak cell] height in cell?.contentHeightChanged(height) }
@@ -537,6 +590,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
             topInset = top
             collectionView.contentInset.top = top
             collectionView.verticalScrollIndicatorInsets.top = top
+            layoutTopFade()
         }
         if !insetsReady {
             insetsReady = true

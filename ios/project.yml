@@ -27,6 +27,8 @@ targets:
       path: Dwell/Info.plist
       properties:
         CFBundleDisplayName: Dwell
+        # 120Hz 高刷：不写这一条，iPhone 上的 app 最多 60 帧，翻聊天会比别的 app 涩一点。
+        CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
