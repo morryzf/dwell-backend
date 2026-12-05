@@ -32,40 +32,28 @@ struct ChatView: View {
     @State private var showTools = false
     @State private var showModel = false
     @State private var editing: Message?
-    /// 点了哪条消息，它下面那排按钮（编辑、朗读、重新生成、删除、更多、时间）就亮出来；一次只开一条。
-    @State private var actionsFor: String?
     @State private var versionsFor: Message?
     @State private var showSearch = false
-    /// 多选删除：nil 是没在选；一个集合就是正在选、已经勾了哪些。
-    @State private var selection: Set<String>?
+    /// 每一行共用的状态：多选、哪条亮着按钮、气泡最宽多少。
+    @StateObject private var rowUI = ChatRowUI()
     /// 勾好几句后点了「收进记忆」：按说的先后排好的那几条。
     @State private var bookmarking: [Message]?
     @State private var confirmBulkDelete = false
-    /// 最底下那条看得见吗。看不见（往上翻了）就在输入框上面放一颗回到底部的箭头。
+    /// 在不在最底下。不在（往上翻了）就在输入框上面放一颗回到底部的箭头。
     @State private var atBottom = true
-    /// 她自己用手指往上翻走了。翻走之后新来的字、新冒的气泡都不再把画面拽回底下，
-    /// 直到她翻回最底、点了回到底部的箭头，或者自己发了一条。
-    @State private var pulledAway = false
-    /// 贴底之后补的那两下。新的一次贴底、或者她手指一拖，就把上一次没补完的取消掉。
-    @State private var settle: Task<Void, Never>?
+    /// 点了那颗箭头：列表滚回最底。
+    @State private var bottomTick = 0
+    /// 在聊天记录上往右拉侧栏，拉出来多少（nil：没在拉）。
+    @State private var listDrawerPull: CGFloat?
     @State private var deleting: Message?
     /// 看旧消息时的「回到最新」：只在手指翻动时露出来。
     @State private var latestPillShown = false
-    /// 键盘停稳后的那一下检查（iOS 18+），顺带到点把下面的贴底关掉。
-    @State private var keyboardCheck: Task<Void, Never>?
-    /// 键盘正在升起或收起（iOS 18+）：只在这一小会儿让系统贴着底。
-    /// 一直开着的话，他回复时内容每长高一点系统都要重新对一次底，跟滚到底的动画、
-    /// 懒加载量高度搅在一起，排版停不下来，主线程被拖死（app 卡住、被系统杀掉）。
-    @State private var keyboardMoving = false
     @State private var latestPillHide: Task<Void, Never>?
-    /// 流式贴底的节流：记上一次贴底的时刻（不是 @State 的值，改它不会触发重画）。
-    @State private var streamScroll = Throttle(interval: 0.15)
     @FocusState private var inputFocused: Bool
     /// 「聊天背景」里选的天气预览；空的就跟着真实天气。
     @AppStorage("weatherPreview") private var weatherPreview = ""
     @AppStorage("rainBlur") private var rainBlur = 3.0
 
-    private let bottomID = "bottom"
     /// 后端一次最多收两张图。
     private let maxImages = 2
 
@@ -74,8 +62,17 @@ struct ChatView: View {
             chatScroll
                 // 网页上气泡最宽占这一行的 85%。
                 .environment(\.bubbleMaxWidth, (geo.size.width - 36) * 0.85)
-                .onAppear { drawerWidth = Self.drawerWidth(geo.size.width) }
-                .onChange(of: geo.size.width) { _, width in drawerWidth = Self.drawerWidth(width) }
+                .onAppear {
+                    drawerWidth = Self.drawerWidth(geo.size.width)
+                    rowUI.bubbleMaxWidth = (geo.size.width - 36) * 0.85
+                    rowUI.onEdit = { editing = $0 }
+                    rowUI.onDelete = { deleting = $0 }
+                    rowUI.onVersions = { versionsFor = $0 }
+                }
+                .onChange(of: geo.size.width) { _, width in
+                    drawerWidth = Self.drawerWidth(width)
+                    rowUI.bubbleMaxWidth = (width - 36) * 0.85
+                }
         }
         .background {
             let paused = showSettings || page != nil || showCamera
@@ -239,286 +236,80 @@ struct ChatView: View {
     }
 
     private var chatScroll: some View {
-        ScrollViewReader { proxy in
-            scrollBody(proxy)
-        }
-    }
-
-    private func scrollBody(_ proxy: ScrollViewProxy) -> some View {
-        Group {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if store.hasMore {
-                        olderButton(proxy)
-                    }
-                    ForEach(Array(store.messages.enumerated()), id: \.element.id) { index, message in
-                        let newDay = index == 0 || !Calendar.current.isDate(message.at, inSameDayAs: store.messages[index - 1].at)
-                        // 同一个人连着说：气泡之间 6；换人说话：空 22，一眼分得出谁是谁。
-                        let sameSpeaker = index > 0 && store.messages[index - 1].kind == message.kind
-                        // 每条消息一定只交出一个视图（外面这层 VStack）。里面直接写 if 的话，一条可能是 0 个、
-                        // 1 个或 2 个视图，懒加载列表就数不清有多少行，每次排版都得把所有消息挨个展开一遍；
-                        // 他回复时每冒一个字都要排一次版，消息一多主线程就被拖死（app 卡住、被系统杀掉）。
-                        VStack(alignment: .leading, spacing: 0) {
-                        if newDay {
-                            DaySeparator(date: message.at).padding(.vertical, 8)
-                        }
-                        // 他的消息排着队、一个气泡都还没露的，先不占位置。
-                        if store.shown[message.id] != 0 {
-                            HStack(alignment: .center, spacing: 10) {
-                                // 多选模式：每条前面一个小圆圈，点消息就是勾选。
-                                if let selection, message.kind != .system, !message.isLocal {
-                                    Image(systemName: selection.contains(message.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 20))
-                                        .foregroundStyle(selection.contains(message.id) ? Theme.accent : Theme.dim)
-                                        .onTapGesture { toggleSelected(message.id) }
-                                        .transition(.move(edge: .leading).combined(with: .opacity))
-                                }
-                                MessageRow(message: message,
-                                           actionsOpen: selection == nil && actionsFor == message.id,
-                                           onToggleActions: {
-                                               if selection != nil {
-                                                   toggleSelected(message.id)
-                                               } else {
-                                                   withAnimation(.easeOut(duration: 0.18)) {
-                                                       actionsFor = actionsFor == message.id ? nil : message.id
-                                                   }
-                                               }
-                                           },
-                                           onEdit: { editing = $0 },
-                                           onDelete: { deleting = $0 },
-                                           onVersions: { versionsFor = $0 },
-                                           onSelect: {
-                                               withAnimation(.easeOut(duration: 0.2)) {
-                                                   actionsFor = nil
-                                                   selection = [message.id]
-                                               }
-                                           })
-                            }
-                            .padding(.top, newDay || index == 0 ? 0 : (sameSpeaker ? 6 : 22))
-                            // 从引用跳过来的那条：底下淡淡亮一下再退掉。
-                            .background {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(Theme.accent.opacity(store.flashID == message.id ? 0.16 : 0))
-                                    .padding(.horizontal, -8)
-                                    .padding(.top, newDay || index == 0 ? -4 : (sameSpeaker ? 2 : 18))
-                                    .padding(.bottom, -4)
-                            }
-                            .transition(BubbleEntrance.insertion(isMe: message.kind == .me))
-                        }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if store.hasNewer {
-                        Button {
-                            Task { await store.loadNewer() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if store.loadingNewer { ProgressView().controlSize(.small) }
-                                Text("更新的消息")
-                            }
-                            .font(.footnote)
-                            .foregroundStyle(Theme.dim)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Color.clear.frame(height: 16)
-                    if !store.streamingThinking.isEmpty {
-                        ThinkingView(text: store.streamingThinking, live: store.streamingText.isEmpty)
-                            .padding(.bottom, 6)
-                    }
-                    // 正在打的那一段一冒头，就从下面轻轻浮上来。
-                    // 像人发消息：一句说完（后面空了一行）才冒出一个气泡，还在打的那句只给三个点。
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !store.streamingText.isEmpty && store.voiceMode {
-                            // 语音回复还在说：先给一条「正在说」的语音条，说完再念。
-                            VoiceBar(messageID: "streaming", text: store.streamingText, pending: true)
-                        } else {
-                            ForEach(Array(store.streamVisible.enumerated()), id: \.offset) { _, text in
-                                Bubble(text: text, tail: true)
-                                    .transition(BubbleEntrance.insertion(isMe: false))
-                            }
-                            // 一发出去对面就是一个装着三个点的气泡，字凑够一个气泡才换成字。
-                            if store.isReplying || store.revealing {
-                                Bubble(text: "", tail: true, typing: true)
-                                    .transition(BubbleEntrance.insertion(isMe: false))
-                            }
-                        }
-                    }
-                    .animation(.spring(duration: 0.4, bounce: 0), value: store.isReplying || store.revealing)
-                    // 这一格必须是内容的最后一样东西，下面不能再有留白：
-                    // 系统自己贴底（键盘升起、内容变高）贴的是内容的真底，滚到这一格贴的是这一格的底，
-                    // 两个「底」差多少，气泡就会先被顶高多少、再掉回来多少。
-                    Color.clear.frame(height: 1).id(bottomID)
-                        .onAppear { HangWatch.shared.note("bottom appear"); atBottom = true; pulledAway = false }
-                        .onDisappear { HangWatch.shared.note("bottom disappear"); atBottom = false }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
+        ZStack(alignment: .bottom) {
+            // 列表铺满整屏（顶栏、输入框、键盘底下都是它），被挡住多少由它自己留边：
+            // 键盘起落时列表本身不变大小，只是底边距跟着变、位置一起挪。
+            GeometryReader { geo in
+                ChatList(store: store,
+                         ui: rowUI,
+                         topInset: geo.safeAreaInsets.top,
+                         bottomInset: geo.safeAreaInsets.bottom,
+                         sendTick: sentCount,
+                         bottomTick: bottomTick,
+                         drawerOpen: drawerOpen,
+                         onAtBottom: { atBottom = $0 },
+                         onDragging: { revealLatestPill() },
+                         onTap: { inputFocused = false },
+                         onDrawerPull: { listDrawerPull = $0 },
+                         onDrawerEnd: { dx, dy, predicted in endListDrawerPull(dx: dx, dy: dy, predicted: predicted) })
             }
-            .defaultScrollAnchor(.bottom)
-            // 键盘升起、收起时聊天区域变矮变高：在最底下就贴着底，跟着键盘同一个动画一起动
-            // （像被输入框顶上去）；往上翻着看的时候，看的那块不动。
-            // 看的是「她有没有自己翻走」，不看底部那一格露没露：键盘起落时重排版，那一格会一闪而过，
-            // 跟着它切成「贴顶」的话，聊天区域一变高，位置就落到内容外面，整屏空掉。
-            .stickToBottomOnResize(keyboardMoving)
-            // 翻到最上面再往下多拉一截、松手，拿更早的一页（系统的下拉刷新，拉够了才算）。
-            .refreshable {
-                await loadOlderInPlace(proxy)
-            }
-            // 在看一段旧消息时，「回到最新」只在手指翻动时露出来，不挡底下的「更新的消息」。
-            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in revealLatestPill() })
-            // 正在往右拉侧栏：聊天记录别跟着上下动。
-            .scrollDisabled(isOpeningDrawer)
-            // 原生 app 最舒服的一点：往下一拖，键盘跟着手指收回去。
-            .scrollDismissesKeyboard(.interactively)
-            // 点一下聊天记录的空白处，键盘也收起来（跟系统信息 app 一样）。
-            .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
-            // 在聊天记录上任何地方往右拉，侧边栏就跟着手指出来（不用非得从屏幕最边上划）。
-            .simultaneousGesture(openDrawerGesture(minimumDistance: 10))
-            // 手指往下拖（往上翻旧消息）：还没补完的贴底别再跟她抢，之后也先不自动贴底。
-            .simultaneousGesture(pullAwayGesture)
-            // 只在最底下多了新消息时才滚到底；往上翻出更早的消息时不能把人拽回去。
-            .onChange(of: store.messages.last?.id) { _, _ in
-                // 看旧消息时换的那一段：别拽到底。
-                if store.holdScroll { store.holdScroll = false; return }
-                if following { scrollToBottom(proxy) }
-            }
-            // 整页换过（先摆的是存着的那页、换了聊天）：最后一条没变也要重新贴底，
-            // 不然懒加载按旧高度算的位置会停在一片空白里。
-            .onChange(of: store.pageSwapTick) { _, _ in scrollToBottom(proxy, animated: false) }
-            .onChange(of: store.streamingText) { _, _ in
-                // 字是一小段一小段流进来的，一秒几十次；每次都去贴底，就是每次都要整页排一遍版。
-                // 隔 0.15 秒最多贴一次，最后那一下由收尾的贴底补上。
-                guard following, streamScroll.ready() else { return }
-                scrollToBottom(proxy, animated: false)
-            }
-            .onChange(of: store.revealTick) { _, _ in
-                if following { scrollToBottom(proxy) }
-            }
-            // 点输入框：原来就在最底下的，键盘升起时系统会自己带着贴底；这里只在键盘停稳后补两下兜底
-            // （已经在底就原地不动）。正往上翻着看的，就别动她的位置。
-            // 键盘收回去：系统不会把聊天记录带下来，会悬在半空、底下空一大截，所以跟着键盘一起落回底。
-            .onChange(of: inputFocused) { _, focused in
-                // iOS 18 起贴底交给系统，跟键盘一起动；事后再补滚动反而会多出一下。
-                // 只留一道保险：键盘停稳后，她没翻走却不在底下（排版没对上、落到空白里），悄悄贴回去。
-                // 他正在回复时不开：那会儿内容一直在长，开着就是上面说的卡死。走旧办法补两下。
-                if #available(iOS 18.0, *), !store.isReplying, !store.revealing {
-                    guard following else { return }
-                    HangWatch.shared.note("keyboard anchor on")
-                    keyboardMoving = true
-                    keyboardCheck?.cancel()
-                    keyboardCheck = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(500))
-                        guard !Task.isCancelled else { return }
-                        if !pulledAway && !atBottom {
-                            HangWatch.shared.note("keyboard settle: not at bottom, re-pin")
-                            proxy.scrollTo(bottomID, anchor: .bottom)
-                        }
-                        try? await Task.sleep(for: .milliseconds(250))
-                        guard !Task.isCancelled else { return }
-                        keyboardMoving = false
-                        HangWatch.shared.note("keyboard anchor off")
-                    }
-                    return
-                }
-                guard atBottom else { return }
-                settleAtBottom(proxy, falling: !focused)
-            }
-            // 搜索里点开的那句、点引用跳回去的那句：滚到正中，闪一下就好。
-            .onChange(of: store.jumpTarget) { _, target in
-                guard let target else { return }
-                withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(target, anchor: .center) }
-                store.jumpTarget = nil
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(250))
-                    withAnimation(.easeOut(duration: 0.2)) { store.flashID = target }
-                    try? await Task.sleep(for: .milliseconds(900))
-                    withAnimation(.easeOut(duration: 0.6)) { store.flashID = nil }
-                }
-            }
+            .ignoresSafeArea()
             // 往上翻了：输入框上面一颗小箭头，点一下回到最新。
-            .overlay(alignment: .bottom) {
-                // 动画只管这颗箭头的出现和消失，不要连聊天记录的位置变化也一起带上。
-                ZStack {
-                    if store.browsing && latestPillShown {
-                        // 在看一段旧消息：翻动的时候露出来，停下一会儿就收起，点了回到平常的聊天。
-                        Button {
-                            Task { await store.backToLatest() }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "chevron.down")
-                                Text("回到最新")
-                            }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Theme.text)
-                            .padding(.horizontal, 16)
-                            .frame(height: 38)
-                            .buttonGlass(Capsule())
-                            .frostedOnly { $0.shadow(color: Theme.composerShadow, radius: 9, y: 6) }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 10)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
-                    } else if !atBottom {
-                        Button {
-                            pulledAway = false
-                            scrollToBottom(proxy)
-                        } label: {
+            // 动画只管这颗箭头的出现和消失，不要连聊天记录的位置变化也一起带上。
+            ZStack {
+                if store.browsing && latestPillShown {
+                    // 在看一段旧消息：翻动的时候露出来，停下一会儿就收起，点了回到平常的聊天。
+                    Button {
+                        Task { await store.backToLatest() }
+                    } label: {
+                        HStack(spacing: 5) {
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                                .frame(width: 38, height: 38)
-                                .buttonGlass(Circle())
-                                .frostedOnly { $0.shadow(color: Theme.composerShadow, radius: 9, y: 6) }
+                            Text("回到最新")
                         }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 10)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
-                        .accessibilityLabel("回到最新的消息")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 16)
+                        .frame(height: 38)
+                        .buttonGlass(Capsule())
+                        .frostedOnly { $0.shadow(color: Theme.composerShadow, radius: 9, y: 6) }
                     }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                } else if !atBottom {
+                    Button {
+                        bottomTick += 1
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 38, height: 38)
+                            .buttonGlass(Circle())
+                            .frostedOnly { $0.shadow(color: Theme.composerShadow, radius: 9, y: 6) }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    .accessibilityLabel("回到最新的消息")
                 }
-                .animation(.easeOut(duration: 0.2), value: atBottom)
-                .animation(.easeOut(duration: 0.2), value: latestPillShown)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if selection != nil { selectionBar } else { inputBar }
-            }
+            .animation(.easeOut(duration: 0.2), value: atBottom)
+            .animation(.easeOut(duration: 0.2), value: latestPillShown)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if rowUI.selection != nil { selectionBar } else { inputBar }
         }
     }
 
-    /// 拿更早的一页，插在上面，把原来最上面那条留在原位，免得画面跳。
-    /// 新插进来的那几条要等摆上、量过高度才对得准：当场对一下，摆好后再补两下。
-    private func loadOlderInPlace(_ proxy: ScrollViewProxy) async {
-        guard store.hasMore, !store.loadingOlder else { return }
-        let anchor = store.messages.first?.id
-        await store.loadOlder()
-        guard let anchor else { return }
-        var still = Transaction()
-        still.disablesAnimations = true
-        withTransaction(still) { proxy.scrollTo(anchor, anchor: .top) }
-        for wait in [30, 150] {
-            try? await Task.sleep(for: .milliseconds(wait))
-            withTransaction(still) { proxy.scrollTo(anchor, anchor: .top) }
+    /// 在聊天记录上往右拉侧栏，松手：拉过三分之一（或者甩得够快）就打开，不够就缩回去。
+    private func endListDrawerPull(dx: CGFloat, dy: CGFloat, predicted: CGFloat) {
+        let flung = predicted > drawerWidth * 0.6
+        let open = !drawerOpen && dx > 0 && abs(dy) < dx && (dx > drawerWidth * 0.33 || flung)
+        if open { inputFocused = false }
+        withAnimation(.easeOut(duration: open ? 0.24 : 0.2)) {
+            listDrawerPull = nil
+            if open { drawerOpen = true }
         }
-    }
-
-    /// 最上面那一行：提示往下拉；点它也能拿（拉不动的时候兜底）。
-    private func olderButton(_ proxy: ScrollViewProxy) -> some View {
-        Button {
-            Task { await loadOlderInPlace(proxy) }
-        } label: {
-            HStack(spacing: 6) {
-                if store.loadingOlder { ProgressView().controlSize(.small) }
-                Text(store.loadingOlder ? "正在拿更早的消息…" : "往下拉，加载更早的消息")
-            }
-            .font(.footnote)
-            .foregroundStyle(Theme.dim)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-        }
-        .disabled(store.loadingOlder)
     }
 
     // MARK: - 输入框
@@ -736,8 +527,7 @@ struct ChatView: View {
                 pendingImages = []
                 pendingFiles = []
                 sentCount += 1
-                // 自己发的这条一定要看得见：就算刚才翻上去了，也回到底下。
-                pulledAway = false
+                // 自己发的这条会被列表顶到上面，回复在它下面往下长。
                 Task { await store.send(text, images: images, files: files) }
             } label: {
                 sendCircle(systemName: "arrow.up", size: 17)
@@ -835,7 +625,13 @@ struct ChatView: View {
     /// 没开的时候左边缘留一条窄缝，从屏幕边往右划也能拉出来。
     private static func drawerWidth(_ screen: CGFloat) -> CGFloat { min(screen * 0.76, 292) }
 
-    private var isOpeningDrawer: Bool { (openDrag ?? -1) >= 0 }
+    private var isOpeningDrawer: Bool { (openDrag ?? -1) >= 0 || listDrawerPull != nil }
+
+    /// 正拉着侧栏往外出的那一截：从屏幕边上拉的、或者在聊天记录上拉的。
+    private var drawerPullAmount: CGFloat {
+        if let drag = openDrag, drag >= 0 { return drag }
+        return listDrawerPull ?? 0
+    }
 
     /// 往右拉出侧栏：先看手指头一下往哪走，横着往右才算拉侧栏，侧栏跟着手指；上下走的就是翻聊天记录。
     /// 松手时拉过三分之一（或者甩得够快）就打开，不够就缩回去。
@@ -862,7 +658,7 @@ struct ChatView: View {
         GeometryReader { geo in
             let width = Self.drawerWidth(geo.size.width)
             // 正拉着往外出的那一截；拉过了侧栏宽度就停住。
-            let reveal: CGFloat? = isOpeningDrawer && !drawerOpen ? min(openDrag ?? 0, width) : nil
+            let reveal: CGFloat? = isOpeningDrawer && !drawerOpen ? min(drawerPullAmount, width) : nil
             ZStack(alignment: .leading) {
                 if drawerOpen || reveal != nil {
                     Color.black.opacity(0.18 * (reveal.map { $0 / width } ?? 1))
@@ -995,18 +791,12 @@ struct ChatView: View {
         .accessibilityLabel("更多")
     }
 
-    private func toggleSelected(_ id: String) {
-        guard var set = selection else { return }
-        if set.contains(id) { set.remove(id) } else { set.insert(id) }
-        selection = set
-    }
-
     /// 多选时输入框换成这一条：取消、已选几条、删除。
     private var selectionBar: some View {
-        let count = selection?.count ?? 0
+        let count = rowUI.selection?.count ?? 0
         return HStack {
             Button("取消") {
-                withAnimation(.easeOut(duration: 0.2)) { selection = nil }
+                withAnimation(.easeOut(duration: 0.2)) { rowUI.selection = nil }
             }
             .foregroundStyle(Theme.text)
             Spacer()
@@ -1015,7 +805,7 @@ struct ChatView: View {
                 .foregroundStyle(Theme.dim)
             Spacer()
             Button("收进记忆") {
-                let ids = selection ?? []
+                let ids = rowUI.selection ?? []
                 bookmarking = store.messages.filter { ids.contains($0.id) && !$0.isLocal && $0.kind != .system }
             }
             .fontWeight(.semibold)
@@ -1035,17 +825,17 @@ struct ChatView: View {
         .padding(.bottom, 6)
         .sheet(isPresented: Binding(get: { bookmarking != nil }, set: { if !$0 { bookmarking = nil } })) {
             BookmarkComposeSheet(messages: bookmarking ?? []) {
-                withAnimation(.easeOut(duration: 0.2)) { selection = nil }
+                withAnimation(.easeOut(duration: 0.2)) { rowUI.selection = nil }
             }
             .environmentObject(store)
             .presentationDetents([.medium, .large])
         }
         .confirmationDialog("删除这 \(count) 条消息？", isPresented: $confirmBulkDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                let ids = Array(selection ?? [])
+                let ids = Array(rowUI.selection ?? [])
                 Task {
                     await store.bulkDelete(ids)
-                    withAnimation(.easeOut(duration: 0.2)) { selection = nil }
+                    withAnimation(.easeOut(duration: 0.2)) { rowUI.selection = nil }
                 }
             }
         } message: {
@@ -1061,54 +851,6 @@ struct ChatView: View {
         latestPillHide = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1500))
             if !Task.isCancelled { latestPillShown = false }
-        }
-    }
-
-    private var pullAwayGesture: some Gesture {
-        DragGesture(minimumDistance: 10).onChanged { value in
-            guard value.translation.height > 10,
-                  value.translation.height > abs(value.translation.width) else { return }
-            settle?.cancel()
-            if !pulledAway { pulledAway = true }
-        }
-        .onEnded { _ in
-            // 手指松开时人还在最底下（只是轻轻带了一下、回弹回来）：不算翻走。
-            // 不清的话，底部那一格一直没消失过，就再也等不到它「重新出现」来清这个标记。
-            if atBottom { pulledAway = false }
-        }
-    }
-
-    /// 新来的东西要不要带着画面贴底：还在底下，或者不是她自己翻走的（内容一下长高把底挤出去了）。
-    private var following: Bool { atBottom || !pulledAway }
-
-    /// 聊天记录是懒加载的，滚过去的路上上面的气泡才量出真高度，第一下常常差一截；
-    /// 所以落地后再补两下（不带动画），保证真的到最底。
-    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        HangWatch.shared.note(animated ? "scrollToBottom" : "scrollToBottom(still)")
-        if animated {
-            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(bottomID, anchor: .bottom) }
-        } else {
-            proxy.scrollTo(bottomID, anchor: .bottom)
-        }
-        settleAtBottom(proxy)
-    }
-
-    /// 补的那两下。同一时间只留一份：字一个一个往外冒时每次都会来，不攒成一串各滚各的。
-    /// falling：键盘收回去了，聊天记录落回底。必须等键盘的动画走完再滚：
-    /// 半路就去贴底，位置是按折了一半的布局算的，会滚过头，整屏气泡全跑到看不见的地方。
-    private func settleAtBottom(_ proxy: ScrollViewProxy, falling: Bool = false) {
-        settle?.cancel()
-        let waits: [UInt64] = falling ? [380_000_000, 550_000_000] : [250_000_000, 350_000_000]
-        settle = Task { @MainActor in
-            for (index, wait) in waits.enumerated() {
-                try? await Task.sleep(nanoseconds: wait)
-                if Task.isCancelled { return }
-                if falling && index == 0 {
-                    withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(bottomID, anchor: .bottom) }
-                } else {
-                    proxy.scrollTo(bottomID, anchor: .bottom)
-                }
-            }
         }
     }
 }
@@ -2144,33 +1886,5 @@ struct BubbleEntrance: ViewModifier {
                         .combined(with: .offset(y: 12))
                         .combined(with: .scale(scale: 0.94, anchor: isMe ? .bottomTrailing : .bottomLeading)),
                     removal: .identity)
-    }
-}
-
-/// 隔一段时间最多放行一次。引用类型：改它不会让视图重画。
-final class Throttle {
-    private let interval: TimeInterval
-    private var last = Date.distantPast
-
-    init(interval: TimeInterval) { self.interval = interval }
-
-    func ready() -> Bool {
-        let now = Date()
-        guard now.timeIntervalSince(last) >= interval else { return false }
-        last = now
-        return true
-    }
-}
-
-extension View {
-    /// 滚动区域大小变了（键盘升起收起）时贴着底。关着时交还给系统默认（位置不动）。
-    /// iOS 18 才有，旧系统维持原样。
-    @ViewBuilder
-    func stickToBottomOnResize(_ on: Bool) -> some View {
-        if #available(iOS 18.0, *) {
-            defaultScrollAnchor(on ? .bottom : nil, for: .sizeChanges)
-        } else {
-            self
-        }
     }
 }
