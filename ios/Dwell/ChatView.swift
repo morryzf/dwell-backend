@@ -45,6 +45,8 @@ struct ChatView: View {
     @State private var bottomTick = 0
     /// 在聊天记录上往右拉侧栏，拉出来多少（nil：没在拉）。
     @State private var listDrawerPull: CGFloat?
+    /// 聊天区域里没被顶栏、输入框、键盘挡住的那一块（全屏坐标）。
+    @State private var unblocked: CGRect = .zero
     @State private var deleting: Message?
     /// 看旧消息时的「回到最新」：只在手指翻动时露出来。
     @State private var latestPillShown = false
@@ -239,11 +241,13 @@ struct ChatView: View {
         ZStack(alignment: .bottom) {
             // 列表铺满整屏（顶栏、输入框、键盘底下都是它），被挡住多少由它自己留边：
             // 键盘起落时列表本身不变大小，只是底边距跟着变、位置一起挪。
+            // 挡住多少 = 整屏的框和「没被挡的那块」的框差多少（铺满整屏的 GeometryReader 读不到 safeAreaInsets，读出来是 0）。
             GeometryReader { geo in
+                let full = geo.frame(in: .global)
                 ChatList(store: store,
                          ui: rowUI,
-                         topInset: geo.safeAreaInsets.top,
-                         bottomInset: geo.safeAreaInsets.bottom,
+                         topInset: max(0, unblocked.minY - full.minY),
+                         bottomInset: unblocked == .zero ? 0 : max(0, full.maxY - unblocked.maxY),
                          sendTick: sentCount,
                          bottomTick: bottomTick,
                          drawerOpen: drawerOpen,
@@ -295,6 +299,14 @@ struct ChatView: View {
             }
             .animation(.easeOut(duration: 0.2), value: atBottom)
             .animation(.easeOut(duration: 0.2), value: latestPillShown)
+        }
+        // 这一层只占没被顶栏、输入框、键盘挡住的那块：量它的框。
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { unblocked = geo.frame(in: .global) }
+                    .onChange(of: geo.frame(in: .global)) { _, frame in unblocked = frame }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if rowUI.selection != nil { selectionBar } else { inputBar }
