@@ -342,7 +342,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     /// 还按着它顶在上面：她自己一翻就松开。
     private var pinned = false
     private var anchorScrollPending = false
-    private var animatingScroll = false
+    /// 正在动画滚过去（顶上去、回到底部）：这段时间排版时别插手。手指一碰就作废。
+    private var animatingUntil: Date?
     /// 按了发送、还在等她那条出现：记下按之前最后一条她的消息。
     private var waitingAnchor = false
     private var lastMeBeforeSend: String?
@@ -439,7 +440,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         case "tail": view = AnyView(ChatCellRoot(content: ChatTailRow(), onHeight: report))
         default: view = AnyView(ChatCellRoot(content: ChatMessageRow(id: String(item.dropFirst(2))), onHeight: report))
         }
-        return AnyView(view.environmentObject(store).environmentObject(ui))
+        // 每一格按它是哪一行来认：格子复用给别的消息时，里面的小状态（弹窗开没开、出场动画）不会串过去。
+        return AnyView(view.id(item).environmentObject(store).environmentObject(ui))
     }
 
     // MARK: 外面传进来的变化
@@ -453,9 +455,9 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         if store.pageSwapTick != lastPageSwap {
             lastPageSwap = store.pageSwapTick
             HangWatch.shared.note("list page swap")
+            // 等着顶上去的那条不清：在看旧消息时发，会先整页换回最新，她那条接着才出现。
             anchorID = nil
             pinned = false
-            waitingAnchor = false
             preserve = nil
             centerTarget = nil
             wasAtBottom = true
@@ -615,7 +617,11 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
             }
             preserve = nil
         }
-        if list.isDecelerating || animatingScroll { return }
+        if let until = animatingUntil {
+            if now < until { return }
+            animatingUntil = nil
+        }
+        if list.isDecelerating { return }
         if let center = centerTarget {
             if now < center.until, let frame = frame(of: center.id) {
                 let visible = list.bounds.height - topInset - baseBottom
@@ -630,7 +636,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
                 anchorScrollPending = false
                 let clamped = clamp(target)
                 if abs(clamped - list.contentOffset.y) > 1 {
-                    animatingScroll = true
+                    animatingUntil = now.addingTimeInterval(0.6)
                     list.setContentOffset(CGPoint(x: 0, y: clamped), animated: true)
                     return
                 }
@@ -683,7 +689,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         wasAtBottom = true
         let target = maxOffset
         if animated && abs(target - collectionView.contentOffset.y) > 1 {
-            animatingScroll = true
+            animatingUntil = Date().addingTimeInterval(0.6)
             collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: true)
         } else {
             setOffset(target)
@@ -739,6 +745,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         // 她自己一翻：顶着的那句松开，刚打开的贴底、搜索跳过去的居中都让给手指。
         pinned = false
         anchorScrollPending = false
+        animatingUntil = nil
         openingUntil = nil
         centerTarget = nil
         if preserve.map({ $0.until != .distantFuture }) ?? false { preserve = nil }
@@ -772,7 +779,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        animatingScroll = false
+        animatingUntil = nil
         collectionView.setNeedsLayout()
     }
 
