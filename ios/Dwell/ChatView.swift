@@ -51,8 +51,12 @@ struct ChatView: View {
     @State private var deleting: Message?
     /// 看旧消息时的「回到最新」：只在手指翻动时露出来。
     @State private var latestPillShown = false
-    /// 键盘停稳后的那一下检查（iOS 18+）。
+    /// 键盘停稳后的那一下检查（iOS 18+），顺带到点把下面的贴底关掉。
     @State private var keyboardCheck: Task<Void, Never>?
+    /// 键盘正在升起或收起（iOS 18+）：只在这一小会儿让系统贴着底。
+    /// 一直开着的话，他回复时内容每长高一点系统都要重新对一次底，跟滚到底的动画、
+    /// 懒加载量高度搅在一起，排版停不下来，主线程被拖死（app 卡住、被系统杀掉）。
+    @State private var keyboardMoving = false
     @State private var latestPillHide: Task<Void, Never>?
     /// 流式贴底的节流：记上一次贴底的时刻（不是 @State 的值，改它不会触发重画）。
     @State private var streamScroll = Throttle(interval: 0.15)
@@ -358,7 +362,7 @@ struct ChatView: View {
             // （像被输入框顶上去）；往上翻着看的时候，看的那块不动。
             // 看的是「她有没有自己翻走」，不看底部那一格露没露：键盘起落时重排版，那一格会一闪而过，
             // 跟着它切成「贴顶」的话，聊天区域一变高，位置就落到内容外面，整屏空掉。
-            .stickToBottomOnResize(following)
+            .stickToBottomOnResize(keyboardMoving)
             // 翻到最上面再往下多拉一截、松手，拿更早的一页（系统的下拉刷新，拉够了才算）。
             .refreshable {
                 await loadOlderInPlace(proxy)
@@ -399,14 +403,23 @@ struct ChatView: View {
             .onChange(of: inputFocused) { _, focused in
                 // iOS 18 起贴底交给系统，跟键盘一起动；事后再补滚动反而会多出一下。
                 // 只留一道保险：键盘停稳后，她没翻走却不在底下（排版没对上、落到空白里），悄悄贴回去。
-                if #available(iOS 18.0, *) {
+                // 他正在回复时不开：那会儿内容一直在长，开着就是上面说的卡死。走旧办法补两下。
+                if #available(iOS 18.0, *), !store.isReplying, !store.revealing {
                     guard following else { return }
+                    HangWatch.shared.note("keyboard anchor on")
+                    keyboardMoving = true
                     keyboardCheck?.cancel()
                     keyboardCheck = Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(500))
-                        guard !Task.isCancelled, !pulledAway, !atBottom else { return }
-                        HangWatch.shared.note("keyboard settle: not at bottom, re-pin")
-                        proxy.scrollTo(bottomID, anchor: .bottom)
+                        guard !Task.isCancelled else { return }
+                        if !pulledAway && !atBottom {
+                            HangWatch.shared.note("keyboard settle: not at bottom, re-pin")
+                            proxy.scrollTo(bottomID, anchor: .bottom)
+                        }
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard !Task.isCancelled else { return }
+                        keyboardMoving = false
+                        HangWatch.shared.note("keyboard anchor off")
                     }
                     return
                 }
@@ -2150,11 +2163,12 @@ final class Throttle {
 }
 
 extension View {
-    /// 滚动区域大小变了（键盘升起收起、内容变多）时贴着哪一头。iOS 18 才有，旧系统维持原样。
+    /// 滚动区域大小变了（键盘升起收起）时贴着底。关着时交还给系统默认（位置不动）。
+    /// iOS 18 才有，旧系统维持原样。
     @ViewBuilder
-    func stickToBottomOnResize(_ atBottom: Bool) -> some View {
+    func stickToBottomOnResize(_ on: Bool) -> some View {
         if #available(iOS 18.0, *) {
-            defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
+            defaultScrollAnchor(on ? .bottom : nil, for: .sizeChanges)
         } else {
             self
         }
