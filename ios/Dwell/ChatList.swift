@@ -548,13 +548,16 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         guard abs(delta) > 0.5 else { return }
         HangWatch.shared.note("list bottom inset \(Int(delta))")
         animate { [self] in
+            // 先记下原来的位置：底边距一变小，系统自己就会把位置往回收一截（收到新的底），
+            // 再在它收过的位置上加一次，就等于落了两次，消息掉到输入框底下去。
+            let before = collectionView.contentOffset.y
             baseBottom = bottom
             updateFiller()
             // 键盘长高多少，内容就往上挪多少，像被输入框顶上去；收回去就跟着落下来。
             // 手指正按着在翻（往下拖着收键盘）就不动，位置归手指管。
             // 她那句顶在上面时收键盘不往下落，免得把它挤下去。
             if !collectionView.isTracking && !(pinned && delta < 0) {
-                setOffset(collectionView.contentOffset.y + delta)
+                setOffset(before + delta)
             }
             collectionView.layoutIfNeeded()
         }
