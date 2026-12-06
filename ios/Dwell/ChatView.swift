@@ -54,7 +54,10 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
     /// 「聊天背景」里选的天气预览；空的就跟着真实天气。
     @AppStorage("weatherPreview") private var weatherPreview = ""
-    @AppStorage("rainBlur") private var rainBlur = 3.0
+    /// 天气特效的总开关。
+    @AppStorage("weatherFX") private var weatherFX = true
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 后端一次最多收两张图。
     private let maxImages = 2
@@ -79,15 +82,14 @@ struct ChatView: View {
         .background {
             let paused = showSettings || page != nil || showCamera
             let weather = WeatherNow.preview(weatherPreview) ?? store.weather
-            let raining = weather.kind == .rain || weather.kind == .storm
             ZStack {
-                // 下雨时背景糊一档再过折射 shader：隔着淋湿的玻璃看出去，水珠里的壁纸才显眼。
                 ChatBackground(assistant: store.assistant?.id ?? "cloudy", paused: paused)
-                    .blur(radius: raining ? rainBlur : 0)
-                    .animation(.easeInOut(duration: 1.8), value: raining)
-                    .modifier(RainGlass(weather: weather, paused: paused))
-                // 雪还是叠在上面画的一层。
-                WeatherLayer(weather: weather, paused: paused)
+                // 天气特效（设置里能整个关掉；系统开了「减弱动态效果」也不画）。
+                if weatherFX, !reduceMotion, let plan = WeatherFXPlan.of(weather) {
+                    WeatherFXView(plan: plan, paused: paused || scenePhase != .active)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
             }
         }
         .environment(\.assistantID, store.assistant?.id ?? "cloudy")

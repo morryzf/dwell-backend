@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// 外面的天气（后端 /api/weather 给的，固定城市）。
 struct WeatherNow: Equatable {
@@ -31,201 +32,158 @@ struct WeatherNow: Equatable {
     }
 }
 
-/// 天气叠层：铺在聊天背景上、蕾丝和气泡下面。雪在这里画；
-/// 雨不在这层——它是对背景做折射的 Metal shader（RainGlass），得贴在背景自己身上。
-/// 晴、多云、雾什么都不画。天气换了，新旧两层慢慢交叉淡过去，不硬切。
-struct WeatherLayer: View {
-    let weather: WeatherNow
-    /// 上面盖着整页（设置、侧栏里的页面）时停住，跟光晕背景一个口径。
-    var paused = false
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// 外面是什么天气，就叠哪一种特效、什么参数（跟 Corvus Weather FX 自己那张表一样）。
+/// 只要四种：雨（雷雨也算雨）、雪、雾、晴（白天才有光）。多云、夜里的晴天什么都不画。
+struct WeatherFXPlan: Equatable {
+    enum Page: String { case fx, sky }
+    let page: Page
+    /// fx：rain-streak / soft-snow / slant-snow / soft-fog；sky：clear。
+    let effect: String
+    /// fx 是粒子数量，sky 是浓度。
+    let count: Int
+    let speed: Double
+    /// 0～100。
+    let opacity: Int
 
-    var body: some View {
-        let frozen = paused || reduceMotion || scenePhase != .active
-        ZStack {
-            if weather.kind == .snow {
-                SnowFall(level: weather.level, frozen: frozen)
-                    .transition(.opacity)
+    static func of(_ weather: WeatherNow) -> WeatherFXPlan? {
+        let level = min(max(weather.level, 0), 2)
+        switch weather.kind {
+        case .clear:
+            return weather.isDay ? WeatherFXPlan(page: .sky, effect: "clear", count: 100, speed: 1, opacity: 100) : nil
+        case .fog:
+            return WeatherFXPlan(page: .fx, effect: "soft-fog", count: 60, speed: 1, opacity: 70)
+        case .rain, .storm:
+            return WeatherFXPlan(page: .fx, effect: "rain-streak", count: [40, 65, 100][level], speed: 0.9, opacity: 100)
+        case .snow:
+            if level == 2 {
+                return WeatherFXPlan(page: .fx, effect: "slant-snow", count: 70, speed: 0.55, opacity: 100)
             }
+            return WeatherFXPlan(page: .fx, effect: "soft-snow", count: [50, 70][level], speed: 1, opacity: 90)
+        case .cloudy, .unknown:
+            return nil
         }
-        .animation(.easeInOut(duration: 1.8), value: weather.kind)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
     }
 }
 
-// MARK: - 雨打在玻璃上（Metal 折射）
-
-/// 挂在聊天背景上的雨：每颗水珠里是被折射的壁纸——缩小、倒置、更亮，
-/// 不是画上去的圈。思路来自 codrops/RainEffect，珠子全在 shader 里现场算。
-/// 下雨下雷雨时才开 shader；天气换了用自己记的时间戳慢慢淡进淡出。
-struct RainGlass: ViewModifier {
-    let weather: WeatherNow
+/// 天气特效：铺在聊天背景上、气泡下面。画法是 Corvus Weather FX 的网页（app 里带着一份，不联网），
+/// 用一张透明、不接手指的网页视图跑。天气换了先淡出、换好再淡进，不硬切。
+/// 上面盖着整页、切到后台时让它停下，不白耗电。
+struct WeatherFXView: UIViewRepresentable {
+    let plan: WeatherFXPlan
     var paused = false
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
 
-    /// 雨开始 / 停止的时刻：淡入淡出按它算，不靠 SwiftUI 的 transition（shader 不吃那个）。
-    @State private var turned = Date.distantPast
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
-    // 「雨的手感」四个滑杆（设置 → 聊天背景），默认 1。
-    @AppStorage("rainDensity") private var tuneDensity = 1.0
-    @AppStorage("rainSize") private var tuneSize = 1.0
-    @AppStorage("rainRefract") private var tuneRefract = 1.0
-    @AppStorage("rainShine") private var tuneShine = 1.0
-
-    private var raining: Bool { weather.kind == .rain || weather.kind == .storm }
-    private var level: Double { raining ? (weather.kind == .storm ? 2 : Double(weather.level)) : 0 }
-
-    func body(content: Content) -> some View {
-        let frozen = paused || reduceMotion || scenePhase != .active
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: frozen || !raining)) { timeline in
-            let now = timeline.date
-            let t = frozen ? 1234.5 : now.timeIntervalSinceReferenceDate
-                .truncatingRemainder(dividingBy: 36_000)
-            // 1.8 秒淡进来；停了淡出去。减弱动态效果时直接到位。
-            let ramp = reduceMotion ? 1.0 : min(1, max(0, now.timeIntervalSince(turned) / 1.8))
-            let fade = raining ? ramp : 1 - ramp
-            content.layerEffect(
-                ShaderLibrary.rainOnGlass(
-                    .boundingRect,
-                    .float(Float(t)),
-                    .float(Float(level)),
-                    .float(scheme == .dark ? 1 : 0),
-                    .float(Float(fade)),
-                    .float4(tuneDensity, tuneSize, tuneRefract, tuneShine)
-                ),
-                maxSampleOffset: CGSize(width: 120, height: 120),
-                isEnabled: fade > 0.001
-            )
-        }
-        .onChange(of: raining) { _, _ in turned = Date() }
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.suppressesIncrementalRendering = true
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.scrollView.isScrollEnabled = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.isUserInteractionEnabled = false
+        web.alpha = 0
+        web.navigationDelegate = context.coordinator
+        context.coordinator.web = web
+        return web
     }
-}
 
-/// 两个特效共用的小随机数：同一组 (seed, salt) 永远给同一个 0..<1，
-/// 所以每一帧都能从「现在几点」直接算出每颗雨点、每片雪花在哪，不用存任何状态。
-private func unitRandom(_ seed: Int, _ salt: Int) -> Double {
-    var v = UInt64(bitPattern: Int64(seed &* 31 &+ salt)) &* 0x9E37_79B9_7F4A_7C15
-    v ^= v >> 33
-    v &*= 0xC2B2_AE3D_27D4_EB4F
-    v ^= v >> 29
-    return Double(v & 0xFF_FFFF) / Double(0x100_0000)
-}
+    func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.show(plan, paused: paused)
+    }
 
-// MARK: - 雨的手感
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.stopLoading()
+        web.navigationDelegate = nil
+    }
 
-/// 「雨的手感」：四个滑杆直接喂给 shader，一格糊化给背景。只存在这台手机上。
-/// 开着「大雨」预览调，回聊天页就能看出差别。
-struct RainTuneView: View {
-    @AppStorage("weatherPreview") private var weatherPreview = ""
-    @AppStorage("rainDensity") private var density = 1.0
-    @AppStorage("rainSize") private var size = 1.0
-    @AppStorage("rainRefract") private var refract = 1.0
-    @AppStorage("rainShine") private var shine = 1.0
-    @AppStorage("rainBlur") private var blur = 3.0
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var web: WKWebView?
+        private var plan: WeatherFXPlan?
+        private var paused = false
+        private var loadedPage: WeatherFXPlan.Page?
+        private var ready = false
+        private var pushed: String?
 
-    var body: some View {
-        List {
-            if weatherPreview.isEmpty {
-                Section {
-                    Button("先把预览开成「大雨」") { weatherPreview = "rain:heavy" }
-                } footer: {
-                    Text("不开预览的话，只有真下雨时才看得到调的结果。")
+        func show(_ next: WeatherFXPlan, paused nextPaused: Bool) {
+            plan = next
+            paused = nextPaused
+            guard let web else { return }
+            if loadedPage != next.page {
+                loadedPage = next.page
+                ready = false
+                pushed = nil
+                // 换一页：先淡出，载好再淡进。
+                UIView.animate(withDuration: 0.4) { web.alpha = 0 } completion: { [weak self] _ in
+                    self?.load(next.page)
+                }
+                return
+            }
+            push()
+        }
+
+        private func load(_ page: WeatherFXPlan.Page) {
+            guard let web, loadedPage == page,
+                  let file = Bundle.main.url(forResource: page.rawValue, withExtension: "html", subdirectory: "weather-fx")
+            else { return }
+            var parts = URLComponents(url: file, resolvingAgainstBaseURL: false)
+            // fx：transparent=1 是透明底、不加边缘冰晶；sky：先什么都不画，等这边说画哪种。
+            parts?.query = page == .fx ? "transparent=1" : "kind=none&strength=0"
+            web.loadFileURL(parts?.url ?? file, allowingReadAccessTo: file.deletingLastPathComponent())
+        }
+
+        private func push() {
+            guard ready, let web, let plan else { return }
+            let script: String
+            switch plan.page {
+            case .fx:
+                script = """
+                weatherFx.setFrost(false);
+                weatherFx.setEffect('\(plan.effect)');
+                weatherFx.setCount(\(plan.count));
+                weatherFx.setSpeed(\(plan.speed));
+                weatherFx.setOpacity(\(plan.opacity));
+                weatherFx.setPaused(\(paused));
+                """
+            case .sky:
+                script = """
+                weatherSky.setState('\(plan.effect)');
+                weatherSky.setStrength(\(plan.count));
+                weatherSky.setPaused(\(paused));
+                """
+            }
+            guard script != pushed else { return }
+            let first = pushed == nil
+            pushed = script
+            HangWatch.shared.note("weather fx \(plan.effect) paused=\(paused)")
+            web.evaluateJavaScript(script) { _, _ in
+                guard first else { return }
+                // 刚载好那一下网页还在画它自己的默认效果：设好了再淡进来。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    UIView.animate(withDuration: 0.8) { web.alpha = 1 }
                 }
             }
-            Section("水珠") {
-                row("密度", $density, 0.3...2.0, "多少颗")
-                row("大小", $size, 0.5...1.8, "每颗有多大")
-            }
-            Section("光") {
-                row("折射", $refract, 0.2...2.5, "透过水珠看到的背景扭多远")
-                row("高光", $shine, 0.0...2.5, "珠子左上那一点亮")
-                row("背景糊化", $blur, 0.0...8.0, "下雨时背景糊几档")
-            }
-            Section {
-                Button("恢复默认") {
-                    density = 1; size = 1; refract = 1; shine = 1; blur = 3
-                }
-            } footer: {
-                Text("调完记得把预览换回「跟着真实天气」。这些只存在这台手机上。")
+        }
+
+        nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            MainActor.assumeIsolated {
+                ready = true
+                pushed = nil
+                push()
             }
         }
-        .modifier(SheetListStyle())
-        .navigationTitle("雨的手感")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(Theme.send)
-    }
 
-    private func row(_ name: String, _ value: Binding<Double>,
-                     _ range: ClosedRange<Double>, _ hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(name)
-                Spacer()
-                Text(String(format: "%.2f", value.wrappedValue))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Theme.dim)
+        nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // 系统把网页那边的进程收掉了（切后台久了常见）：重新载一遍。
+            MainActor.assumeIsolated {
+                ready = false
+                pushed = nil
+                webView.alpha = 0
+                if let page = loadedPage { load(page) }
             }
-            Slider(value: value, in: range)
-            Text(hint).font(.system(size: 11.5)).foregroundStyle(Theme.dim)
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-// MARK: - 落雪
-
-/// 两层雪花慢慢飘下来：远的一层小、糊、慢，近的一层大、清楚、快一点，偶尔左右摇。
-private struct SnowFall: View {
-    let level: Int
-    let frozen: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    private var farCount: Int { [20, 30, 44][level] }
-    private var nearCount: Int { [12, 18, 28][level] }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: frozen)) { timeline in
-            let t = frozen ? 1234.5 : timeline.date.timeIntervalSinceReferenceDate
-                .truncatingRemainder(dividingBy: 360_000)
-            Canvas { context, size in
-                let dark = scheme == .dark
-                var far = context
-                far.addFilter(.blur(radius: 1.4))
-                drawFlakes(&far, size: size, t: t, count: farCount, seedSalt: 100,
-                           radius: 1.6...2.6, speed: 11...19, alpha: dark ? 0.5 : 0.7, dark: dark)
-                drawFlakes(&context, size: size, t: t, count: nearCount, seedSalt: 200,
-                           radius: 2.8...4.6, speed: 24...40, alpha: dark ? 0.9 : 1.0, dark: dark)
-            }
-        }
-        .drawingGroup()
-    }
-
-    private func drawFlakes(_ context: inout GraphicsContext, size: CGSize, t: Double,
-                            count: Int, seedSalt: Int, radius: ClosedRange<Double>,
-                            speed: ClosedRange<Double>, alpha: Double, dark: Bool) {
-        // 底色是浅粉白的，纯白雪花看不见：浅色时垫一圈冷灰的柔影。
-        if !dark {
-            context.addFilter(.shadow(color: Color(red: 0.46, green: 0.53, blue: 0.66),
-                                      radius: 2.5))
-        }
-        for index in 0..<count {
-            let seed = index &+ seedSalt
-            let r = radius.lowerBound + (radius.upperBound - radius.lowerBound) * unitRandom(seed, 21)
-            let v = speed.lowerBound + (speed.upperBound - speed.lowerBound) * unitRandom(seed, 22)
-            let sway = 10 + 18 * unitRandom(seed, 23)
-            let phase = unitRandom(seed, 24) * 2 * .pi
-            let x = unitRandom(seed, 25) * size.width
-                + sway * sin(t * (0.35 + 0.3 * unitRandom(seed, 26)) + phase)
-            let fall = (unitRandom(seed, 27) * (size.height + 24) + t * v)
-                .truncatingRemainder(dividingBy: size.height + 24) - 12
-            let bounds = CGRect(x: x - r, y: fall - r, width: r * 2, height: r * 2)
-            context.opacity = alpha
-            context.fill(Path(ellipseIn: bounds), with: .color(.white))
-            context.opacity = 1
         }
     }
 }
