@@ -15,6 +15,7 @@ struct BackgroundSettings: View {
     @State private var message = ""
     @State private var picking: [String: (color: Color, hex: String)] = [:]
     @AppStorage("weatherPreview") private var weatherPreview = ""
+    @AppStorage("weatherFX") private var weatherFX = true
     /// 天气跟着哪个城市（存在后端）。
     @State private var weatherCity = ""
 
@@ -91,16 +92,22 @@ struct BackgroundSettings: View {
         }
     }
 
-    /// 外面的天气会叠在背景上：下雨是玻璃水珠，下雪是雪花。这里可以不等天气、先看看效果。
+    /// 外面的天气会叠在背景上（雨、雪、雾、晴天的光）。可以整个关掉，也可以不等天气、先看看效果。
     private var weatherSection: some View {
         Section {
-            Picker("天气效果", selection: $weatherPreview) {
-                Text("跟着真实天气").tag("")
-                Text("小雨").tag("rain:light")
-                Text("大雨").tag("rain:heavy")
-                Text("小雪").tag("snow:light")
-                Text("大雪").tag("snow:heavy")
-                Text("雷雨").tag("storm:heavy")
+            Toggle("天气效果", isOn: $weatherFX)
+            if weatherFX {
+                Picker("现在显示", selection: $weatherPreview) {
+                    Text("跟着真实天气").tag("")
+                    Text("晴（白天的光）").tag("clear:")
+                    Text("雾").tag("fog:")
+                    Text("小雨").tag("rain:light")
+                    Text("中雨").tag("rain:moderate")
+                    Text("大雨").tag("rain:heavy")
+                    Text("小雪").tag("snow:light")
+                    Text("中雪").tag("snow:moderate")
+                    Text("大雪").tag("snow:heavy")
+                }
             }
             NavigationLink { WeatherCityPage() } label: {
                 HStack {
@@ -110,11 +117,10 @@ struct BackgroundSettings: View {
                 }
             }
             .task { await loadCity() }
-            NavigationLink("雨的手感（调节）") { RainTuneView() }
         } header: {
             Text("外面的天气")
         } footer: {
-            Text("真的下雨下雪时，聊天背景会自动有雨点打在玻璃上、雪花飘下来。想先看看就选一个，看完记得换回「跟着真实天气」；这个预览只改画面，他不会以为外面真在下。")
+            Text("跟着这个城市的天气，聊天背景上会下雨、下雪、起雾，白天晴天有一层光；多云和夜里什么都不画。不想要就把「天气效果」关掉。想先看看就在「现在显示」里选一个，看完记得换回「跟着真实天气」；这个预览只改画面，他不会以为外面真在下。")
         }
     }
 

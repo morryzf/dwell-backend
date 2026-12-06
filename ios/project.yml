@@ -15,6 +15,10 @@ targets:
     platform: iOS
     sources:
       - Dwell
+      # 天气特效的网页（Corvus Weather FX，CC BY-NC-SA 4.0），跟网页版共用一份，整个文件夹打进 app。
+      - path: ../static/vendor/weather-fx
+        type: folder
+        buildPhase: resources
     settings:
       base:
         # Sideloadly 用你自己的 Apple ID 重签，会换成它自己的 Bundle ID，这里随便写一个就行。

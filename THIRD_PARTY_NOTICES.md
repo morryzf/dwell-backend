@@ -43,3 +43,9 @@ Copyright 2004-2021 The Ephesis Project Authors (https://github.com/googlefonts/
 `.claude/skills/` holds eight design and engineering skills (apple-design, animate, break-ui, emil-design-eng, find-animation-opportunities, mobile-native, review-animations, write-swift) copied unchanged from https://github.com/emilkowalski/skills at commit e8a175d.
 
 Copyright (c) 2026 Emil Kowalski. Licensed under the MIT License; the full text is in `.claude/skills/LICENSE-emilkowalski`.
+
+## Corvus Weather FX
+
+Dwell's chat weather effects (rain, snow, fog, sunny light) use `fx.html` and `sky.html` from [Corvus Weather FX](https://github.com/3265807971-cloud/corvus-weather-fx), copied unchanged into `static/vendor/weather-fx/` (commit `9af6c71`, 2026-11-24). The web app overlays them as iframes; the iOS app bundles the folder and shows them in a transparent `WKWebView`.
+
+They are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (attribution, non-commercial, share-alike). The full license is in `static/vendor/weather-fx/LICENSE.txt`, and the project's own third-party credits (including MIT-licensed frost artwork and the creators who inspired the effects) are in `static/vendor/weather-fx/THIRD-PARTY.md`. Dwell is a personal, non-commercial app. Any modified copies of these files are shared under the same license.
