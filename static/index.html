@@ -5523,6 +5523,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
       </div>
       <button class="addrow" id="fileBtn"><span class="ic" data-i="filePlus"></span>Add files</button>
       <button class="addrow" id="memPickBtn"><span class="ic" data-i="note"></span>带记忆</button>
+      <button class="addrow" id="cacheResetBtn"><span class="ic" data-i="refresh"></span>舍弃缓存</button>
       <div class="addrow langrow" id="langRow"><span class="ic" data-i="languages"></span>回复语言
         <div class="tts-seg" id="langSeg" role="radiogroup" aria-label="回复语言">
           <button data-lang="auto" role="radio">自动</button>
@@ -6458,6 +6459,23 @@ bookmarkForm.onsubmit = async event => {
     note('（没收进去：' + e.message + '）', 'err');
   }
 };
+/* 复制按钮抄的是哪段字：一轮回复在页面上是同一条消息（同一个 id）拆出来的几个泡，
+   拆了就按泡的原文用空行接回去，没拆就是整条原文。不抄渲染后的 HTML。 */
+function messageCopyText(message) {
+  const segs = Array.isArray(message.segments) ? message.segments.filter(t => String(t || '').trim()) : [];
+  return segs.length > 1 ? segs.map(t => String(t).trim()).join('\n\n') : String(message.text || '');
+}
+/* 写剪贴板：有 navigator.clipboard 用它，没有（或被拒）就走隐藏 textarea + execCommand。 */
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+  const t = document.createElement('textarea');
+  t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(t);
+  return ok;
+}
 function attachMessageActions(el, message) {
   if (!message || !message.id || el._actionsAttached) return;
   el._actionsAttached = true;
@@ -6472,7 +6490,15 @@ function attachMessageActions(el, message) {
     button.title = title; button.setAttribute('aria-label', title); button.appendChild(icEl(icon, 18));
     button.onclick = async (event) => { event.stopPropagation(); await handler(); };
     actions.appendChild(button);
+    return button;
   };
+  // 第一个是复制：Cloudy 的整轮回复（拆成几个泡也一起，泡之间空一行），她的就是那一条。抄原文，星号都留着。
+  const copyBtn = addAction('copy', '复制', async () => {
+    if (!(await copyText(messageCopyText(message)))) { note('（没复制上）', 'err'); return; }
+    copyBtn.replaceChildren(icEl('check', 18));
+    clearTimeout(copyBtn._back);
+    copyBtn._back = setTimeout(() => copyBtn.replaceChildren(icEl('copy', 18)), 1000);
+  });
   el.addEventListener('click', (event) => {
     if (event.target.closest('button,a,img.chatimg')) return;
     event.stopPropagation();
@@ -6542,12 +6568,6 @@ function attachMessageActions(el, message) {
       catch (e) { note('（没能重新生成：' + e.message + '）', 'err'); }
     });
   }
-  addAction('trash', '删除消息', async () => {
-    close();
-    if (!confirm('删除这条消息？之后的聊天不会再读到它。')) return;
-    try { const r = await fetch('api/messages/' + encodeURIComponent(message.id), {method:'DELETE'}); if (!r.ok) throw new Error('没有删除'); await loadSaid(); }
-    catch (e) { note('（没删掉：' + e.message + '）', 'err'); }
-  }, true);
   const more = document.createElement('button'); more.className = 'msg-action'; more.title = '更多消息操作'; more.setAttribute('aria-label', '更多消息操作'); more.appendChild(icEl('dots', 18));
   const moreMenu = document.createElement('div'); moreMenu.className = 'msg-more';
   const addMore = (label, handler) => { const button = document.createElement('button'); button.textContent = label; button.onclick = async (event) => { event.stopPropagation(); await handler(); }; moreMenu.appendChild(button); };
@@ -6569,6 +6589,13 @@ function attachMessageActions(el, message) {
     } catch (e) { note('（没摘上：' + e.message + '）', 'err'); }
   });
   if (message.role === 'assistant') addMore('查看版本', () => { close(); openMessageVersions(message); });
+  // 删除从气泡下面那排挪进「…」里：那排留给常用的，删一条不该一伸手就碰到。
+  addMore('删除消息', async () => {
+    close();
+    if (!confirm('删除这条消息？之后的聊天不会再读到它。')) return;
+    try { const r = await fetch('api/messages/' + encodeURIComponent(message.id), {method:'DELETE'}); if (!r.ok) throw new Error('没有删除'); await loadSaid(); }
+    catch (e) { note('（没删掉：' + e.message + '）', 'err'); }
+  });
   addMore('创建分支', async () => {
     close();
     if (!confirm('从这条消息创建一条新分支？新聊天会保留这条及之前的历史，原聊天不会改变。')) return;
@@ -6985,14 +7012,7 @@ function buildCodeBlock(lang, code, isFull) {
       cp.innerHTML = ICONS.check; cp.classList.add('done');
       setTimeout(() => { cp.innerHTML = ICONS.copy; cp.classList.remove('done'); }, 1600);
     };
-    if (navigator.clipboard) navigator.clipboard.writeText(code).then(ok).catch(() => {});
-    else {
-      const t = document.createElement('textarea');
-      t.value = code; t.style.cssText = 'position:fixed;opacity:0';
-      document.body.appendChild(t); t.select();
-      try { document.execCommand('copy'); ok(); } catch (e) {}
-      document.body.removeChild(t);
-    }
+    copyText(code).then(done => { if (done) ok(); });
   };
 
   const ex = document.createElement('button');
@@ -16017,6 +16037,21 @@ langSeg.onclick = async (ev) => {
 };
 syncLangSeg();
 loadChatSwitches();
+/* 舍弃缓存：这间聊天走 Claude Code 的那段会话作废，下一句从头重读整段对话（编辑过的也读进去）。
+   那一句没有缓存，会贵一些，所以先问一声。 */
+document.getElementById('cacheResetBtn').onclick = async () => {
+  if (!confirm('舍弃缓存？\n\n下一句会从头重读整段对话，编辑过的内容也会读进去。这一句没有缓存，会比平时贵。')) return;
+  try {
+    const chat = await currentChatForMemory();
+    if (!chat) throw new Error('还没有打开聊天');
+    const r = await fetch('api/chats/' + encodeURIComponent(chat.id) + '/agent-session/reset', {method: 'POST'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.detail || ('没有舍掉（' + r.status + '）'));
+    note('缓存已舍弃，下一句会重读整段对话');
+  } catch (e) {
+    note('没舍掉：' + e.message, 'err');
+  }
+};
 
 /* 按消息 id 生成固定的声纹：同一条语音每次看都是同一个形状。两头收、中间高，像一句话的包络。 */
 function voiceShape(id, count) {
