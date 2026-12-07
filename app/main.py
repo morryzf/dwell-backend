@@ -5879,6 +5879,37 @@ async def assistant_set(request: Request):
     return {"ok": True, "assistant": assistant, "name": db.assistant_name(assistant), "chat_id": chat_id}
 
 
+# 气泡上方的头像：她一个，每位助手各一个。客户端裁好、压成小图（几十 KB 的 data URL）再传上来，
+# 存在设置里，app 和网页看到的是同一张。
+AVATAR_WHO = ("me",) + db.ASSISTANTS
+AVATAR_MAX_CHARS = 600_000
+AVATAR_PREFIXES = ("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")
+
+
+def _avatars() -> dict:
+    return {who: db.setting_get(f"avatar:{who}", "") or "" for who in AVATAR_WHO}
+
+
+@app.get("/api/avatars", dependencies=authed)
+async def avatars_get():
+    return {"ok": True, "avatars": _avatars()}
+
+
+@app.put("/api/avatars/{who}", dependencies=authed)
+async def avatars_put(who: str, payload: dict = Body(...)):
+    """换头像；image 传空就是清掉，回到名字首字的圆圈。"""
+    if who not in AVATAR_WHO:
+        raise HTTPException(404, "不认识这个头像")
+    image = str(payload.get("image") or "").strip()
+    if image:
+        if not image.startswith(AVATAR_PREFIXES):
+            raise HTTPException(400, "头像要是 JPEG、PNG 或 WebP 图片")
+        if len(image) > AVATAR_MAX_CHARS:
+            raise HTTPException(413, "头像图片太大了")
+    db.setting_set(f"avatar:{who}", image)
+    return {"ok": True, "avatars": _avatars()}
+
+
 @app.get("/api/chats", dependencies=authed)
 async def chats_list(scope: str = "", assistant: str = ""):
     """列出这个助手（默认侧栏当前那位）的对话窗口。"""

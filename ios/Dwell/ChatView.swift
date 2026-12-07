@@ -33,6 +33,8 @@ struct ChatView: View {
     @State private var showModel = false
     @State private var editing: Message?
     @State private var versionsFor: Message?
+    /// 点了谁的头像（me 或助手 id），交给 AvatarEditor 去换。
+    @State private var avatarWho: String?
     @State private var showSearch = false
     /// 每一行共用的状态：多选、哪条亮着按钮、气泡最宽多少。
     @StateObject private var rowUI = ChatRowUI()
@@ -73,6 +75,7 @@ struct ChatView: View {
                     rowUI.onEdit = { editing = $0 }
                     rowUI.onDelete = { deleting = $0 }
                     rowUI.onVersions = { versionsFor = $0 }
+                    rowUI.onAvatar = { avatarWho = $0 }
                 }
                 .onChange(of: geo.size.width) { _, width in
                     drawerWidth = Self.drawerWidth(width)
@@ -104,6 +107,7 @@ struct ChatView: View {
             }
         }
         .overlay { drawer }
+        .modifier(AvatarEditor(who: $avatarWho))
         // 设置一点开就是整屏，不会往下一划就整页关掉；右上角的叉关。
         .fullScreenCover(isPresented: $showSettings) {
             SettingsView().environmentObject(store).glassSheet()
@@ -894,6 +898,9 @@ struct MessageRow: View {
     let onVersions: (Message) -> Void
     /// 「⋯」里点「选择消息」：进入多选，先把这条勾上。
     let onSelect: () -> Void
+    /// 换人说话的第一条：上面带头像。
+    var showAvatar = false
+    var onAvatar: (String) -> Void = { _ in }
 
     @State private var showUsage = false
     /// 正在给他这条挑表情。
@@ -927,6 +934,10 @@ struct MessageRow: View {
                 if message.fromHeartbeat && !isMe {
                     Divider(text: "\(store.assistant?.name ?? "Cloudy") 主动发了一条消息")
                         .padding(.bottom, 4)
+                }
+                if showAvatar {
+                    let who = isMe ? "me" : (store.assistant?.id ?? "cloudy")
+                    ChatAvatar(who: who, name: isMe ? "我" : (store.assistant?.name ?? "Cloudy")) { onAvatar(who) }
                 }
                 if !message.thinking.isEmpty || !message.tools.isEmpty {
                     HStack(spacing: 6) {

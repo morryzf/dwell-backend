@@ -160,6 +160,7 @@ final class ChatStore: ObservableObject {
         Task { await HangWatch.shared.upload() }
         do {
             assistant = try await api.assistant()
+            Task { await AvatarStore.shared.load() }
             showRemembered()
             try await reloadMessages()
             offline = false
