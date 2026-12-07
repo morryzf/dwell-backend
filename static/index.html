@@ -254,7 +254,7 @@ html[data-theme="dark"] .glass,
   #log {
     flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
     /* Header is deliberately translucent, but the first message must never begin beneath it. */
-    padding: calc(116px + env(safe-area-inset-top)) 18px 0;
+    padding: calc(116px + env(safe-area-inset-top)) 12px 0;   /* 两边留 12px，跟 iOS 一样 */
     display: flex; flex-direction: column; gap: 6px;
   }
   /* 底下给输入框（和键盘）让出来的那段空白，用一个真的末尾元素撑，不用 padding-bottom：
@@ -283,11 +283,11 @@ html[data-theme="dark"] .glass,
   .row.me.has-avatar { flex-wrap: wrap; }
   .row.me > .avatar-line { flex: 0 0 100%; }
   .chat-avatar {
-    position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%;
+    position: relative; flex: none; width: 44px; height: 44px; border-radius: 50%;
     overflow: hidden; display: flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--accent) 20%, var(--card));
     color: color-mix(in srgb, var(--accent) 55%, var(--text));
-    font-size: 18px; font-weight: 600; line-height: 1;
+    font-size: 17.5px; font-weight: 600; line-height: 1;   /* 44px 圈里的字，跟原来 46/18 同比例 */
     -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
     transition: transform 150ms ease, opacity 150ms ease;
   }
@@ -298,7 +298,8 @@ html[data-theme="dark"] .glass,
   html.no-avatars .avatar-line { display: none; }
   /* 已经有图时点头像：先弹个小菜单（跟 ⋯ 菜单一个样子），贴着头像 */
   .msg-more.avatar-menu { position: fixed; z-index: 130; bottom: auto; min-width: 128px; }
-  .selecting-messages .row.has-avatar[data-message-id]::before { top: calc(50% + 26px); }
+  /* 头像那一行（44px + 6px 间距）占掉一半的高度，圈往下挪 25px 才对着气泡 */
+  .selecting-messages .row.has-avatar[data-message-id]::before { top: calc(50% + 25px); }
   /* 裁头像：方的取景框，圈外压暗；拖着挪，滚轮 / 两指 / 滑杆缩放 */
   .avatar-crop { position: fixed; inset: 0; z-index: 140; display: none; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
   .avatar-crop.on { display: flex; }
@@ -338,14 +339,14 @@ html[data-theme="dark"] .glass,
   }
   .proactive-divider::after { background: linear-gradient(90deg, color-mix(in srgb, var(--text) 40%, transparent), transparent); }
   .bubble {
-    background: var(--user-bubble); border-radius: 18px; padding: 8px 14px;
+    background: var(--user-bubble); border-radius: 18px 5px 18px 18px;   /* 小尖角在右上，指着她的头像 */ padding: 8px 14px;
     max-width: 85%; white-space: pre-wrap; word-break: break-word; line-height: 1.55;
     font-size: 14.5px;
   }
   #log .gu {
     display: inline-block; max-width: 85%; padding: 8px 14px;
     background: var(--panel); border: 1px solid var(--line);
-    border-radius: 18px 18px 18px 6px;
+    border-radius: 5px 18px 18px 18px;   /* 小尖角在左上，指着他的头像 */
     white-space: pre-wrap; word-break: break-word; line-height: 1.55;
     font-size: 14.5px;
   }
@@ -3570,7 +3571,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     color: var(--msg-me-text, #514a4f) !important;
     background: var(--msg-me-bg, rgba(248,242,245,.46)) !important;
     border: var(--msg-me-border-width, 1px) solid var(--msg-me-border, rgba(255,255,255,.42)) !important;
-    border-radius: var(--msg-me-radius, 18px) !important;
+    /* 每个气泡都把右上角收小（她的头像在右上），小角 = min(5px, 圆角) */
+    border-radius: var(--msg-me-radius, 18px) min(5px, var(--msg-me-radius, 18px)) var(--msg-me-radius, 18px) var(--msg-me-radius, 18px) !important;
     -webkit-backdrop-filter: blur(var(--msg-me-blur, 10px)) saturate(1.45);
     backdrop-filter: blur(var(--msg-me-blur, 10px)) saturate(1.45);
     box-shadow: 0 6px 20px rgba(72,54,64,.075) !important;
@@ -3580,7 +3582,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     color: var(--msg-cloudy-text, #514a4f) !important;
     background: var(--msg-cloudy-bg, rgba(248,242,245,.46)) !important;
     border: var(--msg-cloudy-border-width, 1px) solid var(--msg-cloudy-border, rgba(255,255,255,.42)) !important;
-    border-radius: var(--msg-cloudy-radius, 18px) !important;
+    /* 他（Cloudy / ChatGPT）的每个气泡左上角收小，指着头像 */
+    border-radius: min(5px, var(--msg-cloudy-radius, 18px)) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px) !important;
     -webkit-backdrop-filter: blur(var(--msg-cloudy-blur, 10px)) saturate(1.45);
     backdrop-filter: blur(var(--msg-cloudy-blur, 10px)) saturate(1.45);
     box-shadow: 0 6px 20px rgba(72,54,64,.075) !important;
@@ -3590,14 +3593,14 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
       color: var(--msg-me-text, #f7edf2) !important;
       background: var(--msg-me-bg, rgba(79,65,72,.62)) !important;
       border: var(--msg-me-border-width, 1px) solid var(--msg-me-border, rgba(242,201,220,.18)) !important;
-      border-radius: var(--msg-me-radius, 18px) !important;
+      border-radius: var(--msg-me-radius, 18px) min(5px, var(--msg-me-radius, 18px)) var(--msg-me-radius, 18px) var(--msg-me-radius, 18px) !important;
       box-shadow: 0 6px 20px rgba(72,54,64,.075) !important;
     }
     html:not([data-theme="light"]) #log .gu {
       color: var(--msg-cloudy-text, #f7edf2) !important;
       background: var(--msg-cloudy-bg, rgba(79,65,72,.62)) !important;
       border: var(--msg-cloudy-border-width, 1px) solid var(--msg-cloudy-border, rgba(242,201,220,.18)) !important;
-      border-radius: var(--msg-cloudy-radius, 18px) !important;
+      border-radius: min(5px, var(--msg-cloudy-radius, 18px)) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px) !important;
       box-shadow: 0 6px 20px rgba(72,54,64,.075) !important;
     }
   }
@@ -3615,7 +3618,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     color: var(--vb-ink);
     background: var(--msg-cloudy-bg, rgba(248,242,245,.46));
     border: var(--msg-cloudy-border-width, 1px) solid var(--msg-cloudy-border, rgba(255,255,255,.42));
-    border-radius: var(--msg-cloudy-radius, 18px);
+    border-radius: min(5px, var(--msg-cloudy-radius, 18px)) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px) var(--msg-cloudy-radius, 18px);   /* 跟文字气泡一样，左上小角 */
     -webkit-backdrop-filter: blur(var(--msg-cloudy-blur, 10px)) saturate(1.45);
     backdrop-filter: blur(var(--msg-cloudy-blur, 10px)) saturate(1.45);
     box-shadow: 0 6px 20px rgba(72,54,64,.075);
@@ -3776,7 +3779,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .msg-preview-cloudy {
     align-self: flex-start; position: relative; text-align: left;
     color: var(--msg-cloudy-text); background: var(--msg-cloudy-bg);
-    border: var(--msg-cloudy-border-width) solid var(--msg-cloudy-border); border-radius: var(--msg-cloudy-radius);
+    border: var(--msg-cloudy-border-width) solid var(--msg-cloudy-border);
+    border-radius: min(5px, var(--msg-cloudy-radius)) var(--msg-cloudy-radius) var(--msg-cloudy-radius) var(--msg-cloudy-radius);   /* 预览也画出左上小角 */
     -webkit-backdrop-filter: blur(var(--msg-cloudy-blur)) saturate(1.45);
     backdrop-filter: blur(var(--msg-cloudy-blur)) saturate(1.45);
     box-shadow: 0 6px 20px rgba(72,54,64,.075);
@@ -3784,7 +3788,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .msg-preview-me {
     align-self: flex-end; position: relative; text-align: left;
     color: var(--msg-me-text); background: var(--msg-me-bg);
-    border: var(--msg-me-border-width) solid var(--msg-me-border); border-radius: var(--msg-me-radius);
+    border: var(--msg-me-border-width) solid var(--msg-me-border);
+    border-radius: var(--msg-me-radius) min(5px, var(--msg-me-radius)) var(--msg-me-radius) var(--msg-me-radius);   /* 预览也画出右上小角 */
     -webkit-backdrop-filter: blur(var(--msg-me-blur)) saturate(1.45);
     backdrop-filter: blur(var(--msg-me-blur)) saturate(1.45);
     box-shadow: 0 6px 20px rgba(72,54,64,.075);
