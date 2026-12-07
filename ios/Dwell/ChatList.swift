@@ -108,7 +108,7 @@ struct ChatMessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -133,7 +133,7 @@ struct ChatOlderRow: View {
         }
         .buttonStyle(.plain)
         .disabled(store.loadingOlder)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -155,7 +155,7 @@ struct ChatNewerRow: View {
             .padding(.vertical, 10)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
     }
 }
 
@@ -207,7 +207,7 @@ struct ChatTailRow: View {
             .animation(.spring(duration: 0.4, bounce: 0), value: store.isReplying || store.revealing)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
     }
 }
 

@@ -56,7 +56,7 @@ struct ChatAvatar: View {
     let who: String
     let name: String
     /// 比一行字的气泡高一点。
-    var size: CGFloat = 46
+    var size: CGFloat = 44
     var onTap: () -> Void = {}
 
     var body: some View {
