@@ -290,95 +290,6 @@ final class ChatCollectionView: UICollectionView {
     }
 }
 
-/// 一行一行往下摆的列表排版。系统那套（compositional）每行先按同一个估计高度摆，翻到了才量真高度，
-/// 量出来跟估计差得多，屏幕上的内容就跟着跳；它自己补不补位置也说不准，我们再补就补成两次。
-/// 这里每行的高度自己记着（量过的用量过的），屏幕上面整行看不见的那些量出新高度时，
-/// 同时把位置挪回同样多，看着的那条纹丝不动。
-final class ChatStackLayout: UICollectionViewLayout {
-    private let heights: ChatHeightCache
-    var itemKey: (IndexPath) -> String? = { _ in nil }
-    private let topPadding: CGFloat = 14
-    private let estimate: CGFloat = 90
-    private var items: [UICollectionViewLayoutAttributes] = []
-    private var contentHeight: CGFloat = 0
-
-    init(heights: ChatHeightCache) {
-        self.heights = heights
-        super.init()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func prepare() {
-        super.prepare()
-        guard let list = collectionView else { return }
-        let width = list.bounds.width
-        let count = list.numberOfSections > 0 ? list.numberOfItems(inSection: 0) : 0
-        var y = topPadding
-        var built: [UICollectionViewLayoutAttributes] = []
-        built.reserveCapacity(count)
-        for index in 0..<count {
-            let indexPath = IndexPath(item: index, section: 0)
-            let height = itemKey(indexPath).flatMap { heights.height($0, width: width) } ?? estimate
-            let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
-            attributes.frame = CGRect(x: 0, y: y, width: width, height: height)
-            built.append(attributes)
-            y += height
-        }
-        items = built
-        contentHeight = y
-    }
-
-    override var collectionViewContentSize: CGSize {
-        CGSize(width: collectionView?.bounds.width ?? 0, height: contentHeight)
-    }
-
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        // 二分找到第一行露进来的，往下拿到出了范围为止。
-        var low = 0, high = items.count
-        while low < high {
-            let mid = (low + high) / 2
-            if items[mid].frame.maxY <= rect.minY { low = mid + 1 } else { high = mid }
-        }
-        var found: [UICollectionViewLayoutAttributes] = []
-        var index = low
-        while index < items.count, items[index].frame.minY < rect.maxY {
-            found.append(items[index])
-            index += 1
-        }
-        return found
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard indexPath.section == 0, indexPath.item < items.count else { return nil }
-        return items[indexPath.item]
-    }
-
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        abs(newBounds.width - (collectionView?.bounds.width ?? 0)) > 0.5
-    }
-
-    override func shouldInvalidateLayout(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
-                                         withOriginalAttributes original: UICollectionViewLayoutAttributes) -> Bool {
-        abs(preferred.size.height - original.size.height) > 0.5
-    }
-
-    override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
-                                      withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-        guard let list = collectionView, let key = itemKey(original.indexPath) else { return context }
-        let delta = preferred.size.height - original.size.height
-        heights.set(key, width: list.bounds.width, height: preferred.size.height)
-        context.contentSizeAdjustment = CGSize(width: 0, height: delta)
-        // 整行都在看得见的范围上面（含伸出去被裁掉的那截）：它变高多少，位置就往下挪多少。
-        let visibleTop = list.contentOffset.y + list.contentInset.top
-        if original.frame.maxY <= visibleTop + 0.5 {
-            context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
-        }
-        return context
-    }
-}
-
 /// 量过的行高：按「哪一行、多宽」记着。翻回来的行不用再让 SwiftUI 重新量一遍，
 /// 估计高度也不会跟真高度差一截、翻着翻着内容总高变来变去（Telegram、Signal 都这么做）。
 final class ChatHeightCache {
@@ -477,8 +388,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     var onDrawerEnd: (CGFloat, CGFloat, CGFloat) -> Void = { _, _, _ in }
     var drawerOpen = false
 
-    /// 被顶栏挡住的高度、被输入框（和键盘）挡住的高度。都已经加上了伸出去的那截（overscan），
-    /// 是在列表自己的坐标里量的。
+    /// 被顶栏挡住的高度、被输入框（和键盘）挡住的高度。
     private var topInset: CGFloat = 0
     private var baseBottom: CGFloat = 0
     private var insetsReady = false
@@ -501,9 +411,6 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     /// 最近一次看到时在不在最底下。
     private var wasAtBottom = true
     private var stickThisLayout = false
-    private var revealed = false
-    private var openedAt = Date()
-    private var lastOpeningHeight: CGFloat = -1
     private var reportedAtBottom = true
     private var inAfterLayout = false
     private var lastSendTick: Int?
@@ -516,10 +423,6 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
 
     /// 顶着的那句比这高的话，只露出底下这么一截，屏幕留给回复。
     private let anchorPeek: CGFloat = 120
-    /// 列表上下各比屏幕多伸出去这么一截（伸出去的部分被裁掉看不见）。系统只给摆在列表范围里的行
-    /// 生成格子，伸出去之后，翻到之前大半屏的气泡已经在屏幕外排好、量好高度，翻过来就不会看见它们现排。
-    /// 位置的算法不受影响：上下边距各加同样多，可见的那一段跟原来一模一样。
-    private let overscan: CGFloat = 640
 
     init(store: ChatStore, ui: ChatRowUI) {
         self.store = store
@@ -533,11 +436,13 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         super.viewDidLoad()
         view.backgroundColor = .clear
 
-        let layout = ChatStackLayout(heights: heightCache)
-        layout.itemKey = { [weak self] indexPath in self?.dataSource?.itemIdentifier(for: indexPath) }
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(90))
+        let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
+        let section = NSCollectionLayoutSection(group: group)
+        section.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 0, bottom: 0, trailing: 0)
+        let layout = UICollectionViewCompositionalLayout(section: section)
 
-        view.clipsToBounds = true
-        let list = ChatCollectionView(frame: view.bounds.insetBy(dx: 0, dy: -overscan), collectionViewLayout: layout)
+        let list = ChatCollectionView(frame: view.bounds, collectionViewLayout: layout)
         list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         list.backgroundColor = .clear
         list.contentInsetAdjustmentBehavior = .never
@@ -548,8 +453,6 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         list.delegate = self
         list.beforeLayout = { [weak self] in self?.beforeLayout() }
         list.afterLayout = { [weak self] in self?.afterLayout() }
-        // 刚打开先藏着，等这一屏的气泡量好、钉到底了再淡进来，不然会看见它们一个个排进来。
-        list.alpha = 0
         view.addSubview(list)
         collectionView = list
         topFade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
@@ -582,18 +485,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
 
         ui.onLoadOlder = { [weak self] in self?.loadOlder() }
         openingUntil = Date().addingTimeInterval(1)
-        openedAt = Date()
         lastPageSwap = store.pageSwapTick
-        // 万一一直没量稳，也别让她对着空白：最多藏这么久。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.reveal() }
-    }
-
-    private func reveal() {
-        guard !revealed else { return }
-        revealed = true
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-            self.collectionView.alpha = 1
-        }
     }
 
     private var drawerPan: UIPanGestureRecognizer?
@@ -606,9 +498,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     /// 顶栏那一段全透明，到顶栏下沿前 28 点开始渐渐显出来，到下沿正好全显（顶在上面的那句不受影响）。
     private func layoutTopFade() {
         let height = max(view.bounds.height, 1)
-        let header = topInset - overscan
-        let clearUntil = max(0, header - 28) / height
-        let solidFrom = max(header, 1) / height
+        let clearUntil = max(0, topInset - 28) / height
+        let solidFrom = max(topInset, 1) / height
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         topFade.frame = view.bounds
@@ -718,8 +609,6 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     // MARK: 键盘、输入框
 
     private func applyInsets(top: CGFloat, bottom: CGFloat, animate: (@escaping () -> Void) -> Void) {
-        let top = top + overscan
-        let bottom = bottom + overscan
         if abs(top - topInset) > 0.5 || !insetsReady {
             topInset = top
             collectionView.contentInset.top = top
@@ -798,15 +687,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         defer { inAfterLayout = false }
         updateFiller()
         let list = collectionView!
-        let now = Date()
-        if !revealed, openingUntil != nil {
-            // 连着两次排出来总高一样，说明这一屏量稳了。
-            if now.timeIntervalSince(openedAt) > 0.08, abs(list.contentSize.height - lastOpeningHeight) < 0.5 {
-                DispatchQueue.main.async { [weak self] in self?.reveal() }
-            }
-            lastOpeningHeight = list.contentSize.height
-        }
         guard !list.isTracking else { return }
+        let now = Date()
 
         if let keep = preserve {
             if now < keep.until, let frame = frame(of: keep.id) {
