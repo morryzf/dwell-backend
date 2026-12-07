@@ -123,6 +123,17 @@ extension ChatStore {
         }
     }
 
+    /// 舍弃这间聊天的缓存：Claude Code 那段会话作废，下一句从头重读整段对话。
+    func dropCache() async {
+        guard !chatID.isEmpty else { return }
+        do {
+            _ = try await API.shared.request("POST", "api/chats/\(chatID)/agent-session/reset")
+            flash("缓存已舍弃，下一句会重读整段对话")
+        } catch {
+            flash("没舍掉：" + error.localizedDescription)
+        }
+    }
+
     func setReplyLanguage(_ language: String) async {
         guard !chatID.isEmpty, language != replyLanguage else { return }
         let previous = replyLanguage

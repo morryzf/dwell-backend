@@ -365,7 +365,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     var onDrawerEnd: (CGFloat, CGFloat, CGFloat) -> Void = { _, _, _ in }
     var drawerOpen = false
 
-    /// 被顶栏挡住的高度、被输入框（和键盘）挡住的高度。
+    /// 被顶栏挡住的高度、被输入框（和键盘）挡住的高度。都已经加上了伸出去的那截（overscan），
+    /// 是在列表自己的坐标里量的。
     private var topInset: CGFloat = 0
     private var baseBottom: CGFloat = 0
     private var insetsReady = false
@@ -388,6 +389,11 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     /// 最近一次看到时在不在最底下。
     private var wasAtBottom = true
     private var stickThisLayout = false
+    /// 排版前屏幕上最上面那条在哪（离列表顶多远）。上面的行量出了新高度，就把它留在原处。
+    private var viewportMark: (id: String, y: CGFloat)?
+    private var revealed = false
+    private var openedAt = Date()
+    private var lastOpeningHeight: CGFloat = -1
     private var reportedAtBottom = true
     private var inAfterLayout = false
     private var lastSendTick: Int?
@@ -400,6 +406,10 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
 
     /// 顶着的那句比这高的话，只露出底下这么一截，屏幕留给回复。
     private let anchorPeek: CGFloat = 120
+    /// 列表上下各比屏幕多伸出去这么一截（伸出去的部分被裁掉看不见）。系统只给摆在列表范围里的行
+    /// 生成格子，伸出去之后，翻到之前大半屏的气泡已经在屏幕外排好、量好高度，翻过来就不会看见它们现排。
+    /// 位置的算法不受影响：上下边距各加同样多，可见的那一段跟原来一模一样。
+    private let overscan: CGFloat = 640
 
     init(store: ChatStore, ui: ChatRowUI) {
         self.store = store
@@ -419,7 +429,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         section.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 0, bottom: 0, trailing: 0)
         let layout = UICollectionViewCompositionalLayout(section: section)
 
-        let list = ChatCollectionView(frame: view.bounds, collectionViewLayout: layout)
+        view.clipsToBounds = true
+        let list = ChatCollectionView(frame: view.bounds.insetBy(dx: 0, dy: -overscan), collectionViewLayout: layout)
         list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         list.backgroundColor = .clear
         list.contentInsetAdjustmentBehavior = .never
@@ -430,6 +441,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         list.delegate = self
         list.beforeLayout = { [weak self] in self?.beforeLayout() }
         list.afterLayout = { [weak self] in self?.afterLayout() }
+        // 刚打开先藏着，等这一屏的气泡量好、钉到底了再淡进来，不然会看见它们一个个排进来。
+        list.alpha = 0
         view.addSubview(list)
         collectionView = list
         topFade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
@@ -462,7 +475,18 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
 
         ui.onLoadOlder = { [weak self] in self?.loadOlder() }
         openingUntil = Date().addingTimeInterval(1)
+        openedAt = Date()
         lastPageSwap = store.pageSwapTick
+        // 万一一直没量稳，也别让她对着空白：最多藏这么久。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.reveal() }
+    }
+
+    private func reveal() {
+        guard !revealed else { return }
+        revealed = true
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.collectionView.alpha = 1
+        }
     }
 
     private var drawerPan: UIPanGestureRecognizer?
@@ -475,8 +499,9 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     /// 顶栏那一段全透明，到顶栏下沿前 28 点开始渐渐显出来，到下沿正好全显（顶在上面的那句不受影响）。
     private func layoutTopFade() {
         let height = max(view.bounds.height, 1)
-        let clearUntil = max(0, topInset - 28) / height
-        let solidFrom = max(topInset, 1) / height
+        let header = topInset - overscan
+        let clearUntil = max(0, header - 28) / height
+        let solidFrom = max(header, 1) / height
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         topFade.frame = view.bounds
@@ -586,6 +611,8 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
     // MARK: 键盘、输入框
 
     private func applyInsets(top: CGFloat, bottom: CGFloat, animate: (@escaping () -> Void) -> Void) {
+        let top = top + overscan
+        let bottom = bottom + overscan
         if abs(top - topInset) > 0.5 || !insetsReady {
             topInset = top
             collectionView.contentInset.top = top
@@ -656,6 +683,33 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
 
     private func beforeLayout() {
         stickThisLayout = wasAtBottom
+        viewportMark = nil
+        guard insetsReady, let list = collectionView else { return }
+        // 只看已经摆好的格子（不去问排版，免得提前把这次的改动排掉）。
+        let top = list.contentOffset.y + topInset
+        var best: (key: String, minY: CGFloat)?
+        for case let cell as ChatHostCell in list.visibleCells where cell.key.hasPrefix("m:") {
+            let frame = cell.frame
+            guard frame.maxY > top else { continue }
+            if best == nil || frame.minY < best!.minY { best = (cell.key, frame.minY) }
+        }
+        if let best { viewportMark = (String(best.key.dropFirst(2)), best.minY - list.contentOffset.y) }
+    }
+
+    /// 她自己在翻（没贴底、没顶着、没在跳）时，屏幕外上面的行刚量出真高度：
+    /// 把内容往回挪同样多，屏幕上看着的那条一动不动。
+    private func holdViewport(_ list: UICollectionView, now: Date) {
+        guard let mark = viewportMark, !stickThisLayout, !pinned, preserve == nil, centerTarget == nil else { return }
+        if let until = openingUntil, now < until { return }
+        if let until = animatingUntil, now < until { return }
+        guard let frame = frame(of: mark.id) else { return }
+        let shift = (frame.minY - list.contentOffset.y) - mark.y
+        guard abs(shift) > 0.5 else { return }
+        if list.isTracking || list.isDecelerating {
+            list.contentOffset.y += shift
+        } else {
+            setOffset(list.contentOffset.y + shift)
+        }
     }
 
     private func afterLayout() {
@@ -664,8 +718,16 @@ final class ChatListController: UIViewController, UICollectionViewDelegate, UIGe
         defer { inAfterLayout = false }
         updateFiller()
         let list = collectionView!
-        guard !list.isTracking else { return }
         let now = Date()
+        if !revealed, openingUntil != nil {
+            // 连着两次排出来总高一样，说明这一屏量稳了。
+            if now.timeIntervalSince(openedAt) > 0.08, abs(list.contentSize.height - lastOpeningHeight) < 0.5 {
+                DispatchQueue.main.async { [weak self] in self?.reveal() }
+            }
+            lastOpeningHeight = list.contentSize.height
+        }
+        holdViewport(list, now: now)
+        guard !list.isTracking else { return }
 
         if let keep = preserve {
             if now < keep.until, let frame = frame(of: keep.id) {

@@ -7414,6 +7414,20 @@ async def reply_language_put(chat_id: str, payload: dict = Body(...)):
     return {"ok": True, "language": db.chat_reply_language_set(chat_id, language)}
 
 
+@app.post("/api/chats/{chat_id}/agent-session/reset", dependencies=authed)
+async def agent_session_reset(chat_id: str):
+    """「+」里的舍弃缓存：这间聊天走 Claude Code 的那段会话作废，下一句从头重读整段对话。
+
+    编辑消息本身不重开会话（不然每改一个字都要整段重付），改过的内容要等下一次
+    自动重开才读得到；她想让它马上读到，就点这个。走 API 的通道每轮本来就整段重发，
+    这里清掉也没有副作用。
+    """
+    if not db.chat_get(chat_id):
+        raise HTTPException(404, "chat 不存在")
+    clear_agent_session(f"dwell-chat:{chat_id}")
+    return {"ok": True}
+
+
 @app.get("/api/chats/{chat_id}/sigillo", dependencies=authed)
 async def sigillo_chat_get(chat_id: str):
     if not db.chat_get(chat_id):

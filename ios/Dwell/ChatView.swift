@@ -191,7 +191,7 @@ struct ChatView: View {
                                 }
                             })
                 .environmentObject(store)
-                .presentationDetents([.height(450)])
+                .presentationDetents([.height(516)])
         }
         .sheet(isPresented: Binding(get: { store.quoteContext != nil },
                                     set: { if !$0 { store.quoteContext = nil } })) {
@@ -899,6 +899,8 @@ struct MessageRow: View {
     /// 正在给他这条挑表情。
     @State private var reacting = false
     @State private var confirmRegenerate = false
+    /// 刚点了复制：图标变成勾，一秒后变回来。
+    @State private var copied = false
 
     var body: some View {
         rowBody
@@ -1027,6 +1029,8 @@ struct MessageRow: View {
 
     private func actions(isMe: Bool) -> some View {
         HStack(spacing: 14) {
+            // 复制排第一个：他的复制整轮（分成几个气泡也算一轮），我的就是这一条。长按某个气泡的「拷贝」只拷那一个。
+            iconButton(copied ? "checkmark" : "doc.on.doc", copied ? "已复制" : "复制") { copyTurn() }
             if !isMe {
                 let playing = voice.currentID == message.id && voice.state != .idle
                 iconButton(playing ? "stop.fill" : "speaker.wave.2", playing ? "停止朗读" : "播放整轮回复") {
@@ -1037,7 +1041,6 @@ struct MessageRow: View {
                 iconButton("face.smiling", "贴个表情") { reacting = true }
             }
             iconButton("arrowshape.turn.up.left", "引用这条") { startQuote() }
-            iconButton("trash", "删除消息") { onDelete(message) }
             Menu {
                 Button { onEdit(message) } label: { Label("编辑", systemImage: "pencil") }
                 Button { onSelect() } label: { Label("选择消息", systemImage: "checkmark.circle") }
@@ -1081,6 +1084,25 @@ struct MessageRow: View {
     private func startQuote() {
         withAnimation(.easeOut(duration: 0.18)) { store.quoting = message }
         if actionsOpen { onToggleActions() }
+    }
+
+    /// 这一轮的原文（自己的话就是这一条），几条之间空一行。动作描写的星号原样留着。
+    private var turnText: String {
+        let turn = message.kind == .gu ? store.turn(of: message) : [message]
+        return turn.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "（发来了一张图片）" }
+            .joined(separator: "\n\n")
+    }
+
+    private func copyTurn() {
+        let text = turnText
+        guard !text.isEmpty else { return store.flash("这条没有可以复制的文字") }
+        UIPasteboard.general.string = text
+        withAnimation(.easeOut(duration: 0.15)) { copied = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            withAnimation(.easeOut(duration: 0.2)) { copied = false }
+        }
     }
 
     /// 摘进最喜欢的话：点的是哪个气泡都一样，摘的是这一轮完整的回复（自己的话就是这一条）。

@@ -4,7 +4,7 @@ import UIKit
 
 // MARK: - ＋：Add context
 
-/// 网页的「Add context」：拍照、相册、文件，下面一行回复语言。
+/// 网页的「Add context」：拍照、相册、文件，下面回复语言和舍弃缓存。
 struct AddContextSheet: View {
     @EnvironmentObject private var store: ChatStore
     @Environment(\.dismiss) private var dismiss
@@ -15,6 +15,8 @@ struct AddContextSheet: View {
     let onFiles: () -> Void
     /// 去挑记忆卡带进这条消息。
     let onMemory: () -> Void
+
+    @State private var confirmDrop = false
 
     var body: some View {
         NavigationStack {
@@ -67,9 +69,24 @@ struct AddContextSheet: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
                 .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(ComposerStyle.tile))
+                Button {
+                    confirmDrop = true
+                } label: {
+                    row("arrow.counterclockwise", "舍弃缓存")
+                }
                 Spacer(minLength: 0)
             }
             .buttonStyle(.plain)
+            // 编辑过的消息要等下一次自动重开会话才读得到；她想让它马上读到就点这个。
+            .alert("舍弃缓存？", isPresented: $confirmDrop) {
+                Button("取消", role: .cancel) {}
+                Button("舍弃", role: .destructive) {
+                    Task { await store.dropCache() }
+                    dismiss()
+                }
+            } message: {
+                Text("下一句会从头重读整段对话，编辑过的内容也会读进去。这一句没有缓存，会比平时贵。")
+            }
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .background(PaperBackground())
