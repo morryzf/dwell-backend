@@ -68,10 +68,10 @@ struct ChatView: View {
         GeometryReader { geo in
             chatScroll
                 // 网页上气泡最宽占这一行的 85%。
-                .environment(\.bubbleMaxWidth, (geo.size.width - 36) * 0.85)
+                .environment(\.bubbleMaxWidth, (geo.size.width - 24) * 0.85)
                 .onAppear {
                     drawerWidth = Self.drawerWidth(geo.size.width)
-                    rowUI.bubbleMaxWidth = (geo.size.width - 36) * 0.85
+                    rowUI.bubbleMaxWidth = (geo.size.width - 24) * 0.85
                     rowUI.onEdit = { editing = $0 }
                     rowUI.onDelete = { deleting = $0 }
                     rowUI.onVersions = { versionsFor = $0 }
@@ -79,7 +79,7 @@ struct ChatView: View {
                 }
                 .onChange(of: geo.size.width) { _, width in
                     drawerWidth = Self.drawerWidth(width)
-                    rowUI.bubbleMaxWidth = (width - 36) * 0.85
+                    rowUI.bubbleMaxWidth = (width - 24) * 0.85
                 }
         }
         .background {
@@ -986,7 +986,7 @@ struct MessageRow: View {
         }
     }
 
-    /// 一条消息的文字气泡（分条的话是好几个）。最后一个带小尖角：他的在左下，我的在右下。
+    /// 一条消息的文字气泡（分条的话是好几个）。每个都带小尖角，朝着头像：他的在左上，我的在右上。
     @ViewBuilder
     private func bubbleList(isMe: Bool, badge: Bool) -> some View {
         let parts = message.bubbles
@@ -1365,7 +1365,7 @@ struct VersionsSheet: View {
 struct Bubble: View {
     let text: String
     var isMe = false
-    /// 最后一个气泡带个小尖角：他的在左下，我的在右下。
+    /// 带个小尖角，朝着头像：他的在左上，我的在右上。
     var tail = false
     /// 只装三个点的气泡：他在打字。
     var typing = false
@@ -1381,10 +1381,10 @@ struct Bubble: View {
         let r = style.radius
         let tip: CGFloat = min(5, r)
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: r,
-            bottomLeadingRadius: tail && !isMe ? tip : r,
-            bottomTrailingRadius: tail && isMe ? tip : r,
-            topTrailingRadius: r,
+            topLeadingRadius: tail && !isMe ? tip : r,
+            bottomLeadingRadius: r,
+            bottomTrailingRadius: r,
+            topTrailingRadius: tail && isMe ? tip : r,
             style: .continuous)
         let rendered = Self.render(text)
         Group {

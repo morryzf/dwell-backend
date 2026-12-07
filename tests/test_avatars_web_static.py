@@ -36,7 +36,7 @@ class AvatarsWebStaticTest(unittest.TestCase):
     def test_avatar_goes_on_the_first_row_of_each_run(self):
         self.assertIn("function paintAvatars()", HTML)
         self.assertIn("const start = spk !== prevSpk", HTML)
-        self.assertIn("width: 46px; height: 46px; border-radius: 50%;", HTML)
+        self.assertIn("width: 44px; height: 44px; border-radius: 50%;", HTML)
 
 
 if __name__ == "__main__":
