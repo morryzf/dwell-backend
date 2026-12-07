@@ -275,6 +275,55 @@ html[data-theme="dark"] .glass,
   /* 消息列表是竖排的 flex，不画的行没有「内容高度」撑着，会被挤成 0——锁住不许缩。 */
   #log > .row.far { content-visibility: hidden; flex-shrink: 0; }
   .row.me { display: flex; justify-content: flex-end; }
+  /* ---------- 头像 ----------
+     一串同一个人连着说的话，只在第一条上面挂一个：他的在左，她的在右，单独占一行。
+     圈比一行字的气泡高一点；细的那圈描边跟别处圆东西一样，盖在图上面才看得见。 */
+  .avatar-line { display: flex; margin-bottom: 6px; }
+  .avatar-line.me { justify-content: flex-end; }
+  .row.me.has-avatar { flex-wrap: wrap; }
+  .row.me > .avatar-line { flex: 0 0 100%; }
+  .chat-avatar {
+    position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%;
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 20%, var(--card));
+    color: color-mix(in srgb, var(--accent) 55%, var(--text));
+    font-size: 18px; font-weight: 600; line-height: 1;
+    -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+    transition: transform 150ms ease, opacity 150ms ease;
+  }
+  .avatar-line.ai .chat-avatar.empty { background: color-mix(in srgb, var(--dim) 16%, var(--card)); color: color-mix(in srgb, var(--dim) 70%, var(--text)); }
+  .chat-avatar::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 .5px var(--line); pointer-events: none; }
+  .chat-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
+  .chat-avatar:active { transform: scale(.95); opacity: .85; }
+  html.no-avatars .avatar-line { display: none; }
+  /* 已经有图时点头像：先弹个小菜单（跟 ⋯ 菜单一个样子），贴着头像 */
+  .msg-more.avatar-menu { position: fixed; z-index: 130; bottom: auto; min-width: 128px; }
+  .selecting-messages .row.has-avatar[data-message-id]::before { top: calc(50% + 26px); }
+  /* 裁头像：方的取景框，圈外压暗；拖着挪，滚轮 / 两指 / 滑杆缩放 */
+  .avatar-crop { position: fixed; inset: 0; z-index: 140; display: none; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+  .avatar-crop.on { display: flex; }
+  .avatar-crop .ac-shade { position: absolute; inset: 0; background: rgba(0,0,0,.42); }
+  .avatar-crop .ac-panel {
+    position: relative; width: min(100%, 360px); box-sizing: border-box; padding: 18px 18px 14px;
+    border-radius: 22px; background: var(--card); color: var(--text);
+    box-shadow: inset 0 0 0 .5px var(--line), 0 18px 48px rgba(0,0,0,.24);
+  }
+  .avatar-crop .ac-title { font-size: 15px; font-weight: 700; text-align: center; }
+  .avatar-crop .ac-sub { margin-top: 3px; font-size: 12.5px; color: var(--dim); text-align: center; }
+  .avatar-crop .ac-stage {
+    position: relative; margin: 14px auto 0; width: var(--ac-size, 280px); height: var(--ac-size, 280px);
+    overflow: hidden; border-radius: 14px; background: #111; touch-action: none; cursor: grab;
+  }
+  .avatar-crop .ac-stage.dragging { cursor: grabbing; }
+  .avatar-crop .ac-stage img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  .avatar-crop .ac-mask { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.55); }
+  .avatar-crop .ac-zoom { display: block; width: var(--ac-size, 280px); margin: 14px auto 0; }
+  .avatar-crop .ac-btns { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .avatar-crop .ac-btns .ac-gap { flex: 1; }
+  .avatar-crop .ac-btns button { min-height: 38px; padding: 0 14px; border-radius: 12px; font-size: 14px; font-weight: 600; background: var(--panel); color: var(--text); }
+  .avatar-crop .ac-btns .ac-ok { background: var(--accent); color: #fff; }
+  .avatar-crop .ac-btns button:disabled { opacity: .5; }
+  .avatar-crop .ac-btns button:active { transform: scale(.97); }
   .proactive-divider {
     width: min(100%, 620px); margin: 8px auto 6px;
     display: flex; align-items: center; gap: 11px;
@@ -5834,6 +5883,351 @@ function row(cls) {
   log.appendChild(d);
   return d;
 }
+
+/* ---------- 聊天头像 ----------
+   一串同一个人连着说的话，只在第一行上面挂一个圆头像（他的在左，她的在右，单独一行）。
+   新的一串：跟上一行不是同一个人、换了一天、或者是摆出来的第一行。
+   他那一轮的第一行可能是 thinking 那条过程栏，头像就挂在它上面；正在说的那一轮也一样，
+   所以头像跟着回复一起出来，不会等说完才冒。
+   图存在服务器上（app 和网页共用），开页面读一次放内存；每个头像直接拿同一个 data URL 当 src。 */
+const AVATAR_SHOW_KEY = 'dwellShowAvatars';
+const avatarCache = { me: '', cloudy: '', chatgpt: '' };
+let avatarShowPicked = null;           // 存不进 localStorage（无痕模式）时，这一页里还认她刚点的
+function avatarsShown() {
+  if (avatarShowPicked !== null) return avatarShowPicked;
+  try { return localStorage.getItem(AVATAR_SHOW_KEY) !== '0'; } catch (e) { return true; }
+}
+function applyAvatarVisibility() {
+  document.documentElement.classList.toggle('no-avatars', !avatarsShown());
+}
+applyAvatarVisibility();
+function avatarKey(side) { return side === 'me' ? 'me' : assistantId; }
+function avatarInitial(side) {
+  if (side === 'me') return '我';
+  return (Array.from(String(assistantName || 'C').trim())[0] || 'C').toUpperCase();
+}
+function fillAvatar(btn) {
+  const side = btn.dataset.side;
+  const src = avatarCache[avatarKey(side)] || '';
+  const label = src ? '' : avatarInitial(side);
+  if (btn._src === src && btn._label === label) return;   // 没变就不碰，免得图重新解码
+  btn._src = src; btn._label = label;
+  btn.classList.toggle('empty', !src);
+  if (src) {
+    const img = new Image();
+    img.alt = ''; img.decoding = 'async'; img.draggable = false;
+    img.src = src;
+    btn.replaceChildren(img);
+  } else {
+    const span = document.createElement('span');
+    span.textContent = label;
+    btn.replaceChildren(span);
+  }
+  btn.setAttribute('aria-label', (side === 'me' ? '我的头像' : assistantName + ' 的头像') + '，点一下换');
+}
+function refreshAvatarEls() {
+  document.querySelectorAll('.chat-avatar').forEach(fillAvatar);
+}
+function makeAvatarLine(side) {
+  const line = document.createElement('div');
+  line.className = 'avatar-line ' + side;
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'chat-avatar'; btn.dataset.side = side;
+  line.appendChild(btn);
+  fillAvatar(btn);
+  return line;
+}
+function rowSpeaker(r) {
+  if (r._spk) return r._spk;
+  let s = null;
+  if (r.classList.contains('me')) s = 'me';
+  else if (r.querySelector(':scope > .gu, :scope > .process-band, :scope > .vb')) s = 'ai';
+  if (s) r._spk = s;                   // 一行是谁说的不会变，记下来
+  return s;
+}
+function rowDay(r) {
+  if (r._day) return r._day;
+  const at = r._message && Number(r._message.at);
+  if (!at) return '';
+  const d = new Date(at * 1000);
+  r._day = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  return r._day;
+}
+/* 整列走一遍，该挂的挂、不该挂的摘。只动有变化的行，所以随便多叫几次都便宜。 */
+function paintAvatars() {
+  const rows = [];
+  for (const el of log.children) {
+    if (!el.classList.contains('row')) continue;
+    const spk = rowSpeaker(el);
+    if (spk) rows.push([el, spk, rowDay(el)]);   // 认不出是谁的（系统那类）不挂，也不打断
+  }
+  // 过程栏那行没有消息号、也就没有日期：借它后面同一个人那行的
+  for (let i = rows.length - 2; i >= 0; i--) {
+    if (!rows[i][2] && rows[i + 1][1] === rows[i][1]) rows[i][2] = rows[i + 1][2];
+  }
+  let changed = false, prevSpk = null, prevDay = '';
+  for (const [el, spk, day] of rows) {
+    const start = spk !== prevSpk || (!!day && !!prevDay && day !== prevDay);
+    const line = el._avatarLine;
+    if (start) {
+      if (!line) {
+        el._avatarLine = makeAvatarLine(spk);
+        el.prepend(el._avatarLine);
+        el.classList.add('has-avatar');
+        changed = true;
+      } else if (el.firstChild !== line) el.prepend(line);
+    } else if (line) {
+      line.remove(); el._avatarLine = null;
+      el.classList.remove('has-avatar');
+      changed = true;
+    }
+    prevSpk = spk;
+    if (day) prevDay = day;
+  }
+  return changed;
+}
+// 行增删（删消息、重说、打回、清屏）都从这里补一遍；正常路径上已经当场画过，这里多半什么都不改
+new MutationObserver(() => { if (paintAvatars()) scroll(); }).observe(log, { childList: true });
+
+async function loadAvatars() {
+  try {
+    const r = await fetch('api/avatars', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && d.ok && d.avatars) { Object.assign(avatarCache, d.avatars); refreshAvatarEls(); }
+  } catch (e) {}
+}
+async function saveAvatar(who, image) {
+  const r = await fetch('api/avatars/' + encodeURIComponent(who), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image })
+  });
+  let d = null;
+  try { d = await r.json(); } catch (e) {}
+  if (!r.ok || !d || !d.ok) throw new Error((d && d.detail) || '服务器没收下');
+  Object.assign(avatarCache, d.avatars || {});
+  refreshAvatarEls();
+}
+
+/* 点头像：先挑图，再裁。裁的是方框里那个圆，出 256×256 的 JPEG。 */
+let avatarCrop = null;
+function avatarFileInput() {
+  let input = document.getElementById('avatarFileInput');
+  if (input) return input;
+  input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*'; input.id = 'avatarFileInput';
+  input.style.display = 'none';
+  document.body.appendChild(input);   // iPhone 上不挂进页面有时点不开
+  return input;
+}
+function pickAvatar(who) {
+  const input = avatarFileInput();
+  input.value = '';
+  input.onchange = () => {
+    const file = input.files && input.files[0];
+    if (file) openAvatarCrop(who, file);
+  };
+  input.click();
+}
+function ensureAvatarCrop() {
+  if (avatarCrop) return avatarCrop;
+  const wrap = document.createElement('div');
+  wrap.className = 'avatar-crop'; wrap.id = 'avatarCrop';
+  wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-label', '裁剪头像');
+  wrap.innerHTML = '<div class="ac-shade"></div><div class="ac-panel">'
+    + '<div class="ac-title">换头像</div><div class="ac-sub">拖动挪位置，滚轮、两指或滑杆缩放</div>'
+    + '<div class="ac-stage"><img alt=""><div class="ac-mask"></div></div>'
+    + '<input class="ap-in ac-zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="缩放">'
+    + '<div class="ac-btns"><span class="ac-gap"></span>'
+    + '<button type="button" class="ac-cancel">取消</button><button type="button" class="ac-ok">用这张</button></div></div>';
+  document.body.appendChild(wrap);
+  const st = {
+    wrap, stage: wrap.querySelector('.ac-stage'), img: wrap.querySelector('.ac-stage img'),
+    zoom: wrap.querySelector('.ac-zoom'), ok: wrap.querySelector('.ac-ok'), cancel: wrap.querySelector('.ac-cancel'),
+    who: '', url: '', size: 280, w: 1, h: 1, base: 1, z: 1, x: 0, y: 0, pointers: new Map(), pinch: null, busy: false
+  };
+  const scale = () => st.base * st.z;
+  const clamp = () => {
+    const s = scale();
+    st.x = Math.min(0, Math.max(st.size - st.w * s, st.x));
+    st.y = Math.min(0, Math.max(st.size - st.h * s, st.y));
+  };
+  const paint = () => {
+    clamp();
+    st.img.style.transform = 'translate(' + st.x + 'px,' + st.y + 'px) scale(' + scale() + ')';
+    st.zoom.value = String(st.z);
+    if (typeof paintRange === 'function') paintRange(st.zoom);
+  };
+  // 以取景框里 (cx, cy) 这一点为中心缩放：手指 / 光标底下那块不跑
+  const zoomAt = (z, cx, cy) => {
+    const before = scale();
+    st.z = Math.min(4, Math.max(1, z));
+    const after = scale();
+    st.x = cx - (cx - st.x) * after / before;
+    st.y = cy - (cy - st.y) * after / before;
+    paint();
+  };
+  const local = e => {
+    const r = st.stage.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  st.stage.addEventListener('pointerdown', e => {
+    st.stage.setPointerCapture?.(e.pointerId);
+    st.pointers.set(e.pointerId, local(e));
+    st.pinch = null;
+    st.stage.classList.add('dragging');
+    e.preventDefault();
+  });
+  st.stage.addEventListener('pointermove', e => {
+    if (!st.pointers.has(e.pointerId)) return;
+    const prev = st.pointers.get(e.pointerId);
+    const now = local(e);
+    st.pointers.set(e.pointerId, now);
+    if (st.pointers.size >= 2) {
+      const [a, b] = [...st.pointers.values()];
+      const dist = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (!st.pinch) { st.pinch = { dist, z: st.z, mid }; return; }
+      st.x += mid[0] - st.pinch.mid[0];
+      st.y += mid[1] - st.pinch.mid[1];
+      st.pinch.mid = mid;
+      zoomAt(st.pinch.z * dist / st.pinch.dist, mid[0], mid[1]);
+      return;
+    }
+    st.x += now[0] - prev[0];
+    st.y += now[1] - prev[1];
+    paint();
+  });
+  const up = e => {
+    st.pointers.delete(e.pointerId);
+    st.pinch = null;
+    if (!st.pointers.size) st.stage.classList.remove('dragging');
+  };
+  st.stage.addEventListener('pointerup', up);
+  st.stage.addEventListener('pointercancel', up);
+  st.stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [cx, cy] = local(e);
+    zoomAt(st.z * Math.exp(-e.deltaY * 0.0015), cx, cy);
+  }, { passive: false });
+  // Safari 桌面版触控板捏合走的是 gesture 事件，别让它把整页放大
+  st.stage.addEventListener('gesturestart', e => e.preventDefault());
+  st.zoom.addEventListener('input', () => zoomAt(parseFloat(st.zoom.value) || 1, st.size / 2, st.size / 2));
+  const close = () => {
+    wrap.classList.remove('on');
+    st.pointers.clear(); st.pinch = null;
+    st.img.removeAttribute('src');
+    if (st.url) { URL.revokeObjectURL(st.url); st.url = ''; }
+  };
+  st.close = close;
+  wrap.querySelector('.ac-shade').onclick = () => { if (!st.busy) close(); };
+  st.cancel.onclick = close;
+  st.ok.onclick = async () => {
+    if (st.busy) return;
+    st.busy = true; st.ok.disabled = true;
+    try { await saveAvatar(st.who, renderAvatarCrop(st)); close(); }
+    catch (e) { note('（头像没换上：' + (e.message || '再试一次') + '）', 'err'); }
+    finally { st.busy = false; st.ok.disabled = false; }
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && wrap.classList.contains('on') && !st.busy) close();
+  });
+  avatarCrop = st;
+  return st;
+}
+/* 圈里那块画到 256×256 上。JPEG 没有透明，先铺白底，透明 PNG 不会变黑。 */
+function renderAvatarCrop(st) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.imageSmoothingQuality = 'high';
+  const s = st.base * st.z;
+  ctx.drawImage(st.img, -st.x / s, -st.y / s, st.size / s, st.size / s, 0, 0, 256, 256);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+function openAvatarCrop(who, file) {
+  const st = ensureAvatarCrop();
+  if (st.url) URL.revokeObjectURL(st.url);
+  st.who = who;
+  st.url = URL.createObjectURL(file);
+  st.wrap.querySelector('.ac-title').textContent = who === 'me' ? '换我的头像' : '换 ' + (who === 'chatgpt' ? 'ChatGPT' : 'Cloudy') + ' 的头像';
+  st.size = Math.max(160, Math.min(300, window.innerWidth - 32 - 36));
+  st.wrap.style.setProperty('--ac-size', st.size + 'px');
+  st.ok.disabled = true;
+  st.img.onload = () => {
+    st.w = st.img.naturalWidth || 1; st.h = st.img.naturalHeight || 1;
+    st.img.style.width = st.w + 'px'; st.img.style.height = st.h + 'px';
+    st.base = Math.max(st.size / st.w, st.size / st.h);   // 最小也要把圈盖满
+    st.z = 1;
+    st.x = (st.size - st.w * st.base) / 2;
+    st.y = (st.size - st.h * st.base) / 2;
+    st.img.style.transform = 'translate(' + st.x + 'px,' + st.y + 'px) scale(' + st.base + ')';
+    st.zoom.value = '1';
+    if (typeof paintRange === 'function') paintRange(st.zoom);
+    st.ok.disabled = false;
+  };
+  st.img.onerror = () => { st.close(); note('（这张图打不开，换一张试试）', 'err'); };
+  st.img.src = st.url;
+  st.wrap.classList.add('on');
+}
+log.addEventListener('click', event => {
+  const btn = event.target.closest('.chat-avatar');
+  if (!btn || !log.contains(btn)) return;
+  if (messageSelectionMode) return;          // 选消息时点它就当点这一行
+  event.stopPropagation();
+  const who = avatarKey(btn.dataset.side);
+  if (avatarCache[who]) openAvatarMenu(btn, who);   // 有图：先问换还是移除
+  else pickAvatar(who);                              // 没图：直接挑
+});
+/* 小菜单：换一张 / 移除头像 / 取消。点外面、滚动、Esc 都收起。 */
+let avatarMenu = null;
+function closeAvatarMenu() {
+  if (!avatarMenu) return;
+  avatarMenu.remove(); avatarMenu = null;
+  document.removeEventListener('pointerdown', avatarMenuOutside, true);
+  document.removeEventListener('keydown', avatarMenuKey, true);
+  log.removeEventListener('scroll', avatarMenuScroll);
+}
+// 真滚开了才收：点头像那一下浏览器自己补发的 scroll（位置没变）不算
+function avatarMenuScroll() { if (avatarMenu && Math.abs(log.scrollTop - avatarMenu._top) > 8) closeAvatarMenu(); }
+function avatarMenuOutside(e) { if (avatarMenu && !avatarMenu.contains(e.target)) closeAvatarMenu(); }
+function avatarMenuKey(e) { if (e.key === 'Escape') closeAvatarMenu(); }
+function openAvatarMenu(btn, who) {
+  closeAvatarMenu();
+  const menu = document.createElement('div');
+  menu.className = 'msg-more avatar-menu on';
+  menu.setAttribute('role', 'menu');
+  const item = (text, fn, danger) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = text; b.setAttribute('role', 'menuitem');
+    if (danger) b.style.color = 'var(--red)';
+    b.onclick = e => { e.stopPropagation(); closeAvatarMenu(); fn(); };
+    menu.appendChild(b);
+  };
+  item('换一张', () => pickAvatar(who));   // 还在这次点击里，iPhone 才肯弹选图
+  item('移除头像', async () => {
+    try { await saveAvatar(who, ''); }
+    catch (e) { note('（头像没移除：' + (e.message || '再试一次') + '）', 'err'); }
+  }, true);
+  item('取消', () => {});
+  document.body.appendChild(menu);
+  // 贴着头像：放得下就在下面，不然在上面；她的靠右对齐，他的靠左
+  const r = btn.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  const left = btn.dataset.side === 'me' ? r.right - mw : r.left;
+  const top = r.bottom + 6 + mh <= window.innerHeight - 8 ? r.bottom + 6 : r.top - 6 - mh;
+  menu.style.left = Math.max(8, Math.min(window.innerWidth - mw - 8, left)) + 'px';
+  menu.style.top = Math.max(8, top) + 'px';
+  avatarMenu = menu;
+  menu._top = log.scrollTop;
+  document.addEventListener('pointerdown', avatarMenuOutside, true);
+  document.addEventListener('keydown', avatarMenuKey, true);
+  log.addEventListener('scroll', avatarMenuScroll, { passive: true });
+}
+loadAvatars();
+
 function appendMessageImages(el, images) {
   (images || []).forEach(src => {
     if (!String(src).startsWith('data:image/')) return;
@@ -5964,6 +6358,7 @@ function addMe(text, message) {
   if (message && message.quote) attachQuote(firstRow, message.quote);   // 引用挂在第一个泡上面
   if (message && message.reaction) setReactionBadge(lastBubble.parentElement, message.reaction, false);
   if (message && message.memory_picks) attachMemoryPicks(lastBubble.parentElement, message.memory_picks);
+  if (!replayingHistory) paintAvatars();   // 头像先挂上再贴底，不然贴完又被顶高一截
   scroll(true);
   guEl = null; endThink(); closeGroup();
   return lastBubble;
@@ -6005,6 +6400,7 @@ function ensureProcessBand() {
   r.appendChild(band);
   processBand = band;
   guEl = null;
+  if (!replayingHistory) paintAvatars();
   return band;
 }
 
@@ -6077,6 +6473,7 @@ function ensureGu() {
   r.appendChild(d);
   turnBubbles.push(r);
   guEl = d;
+  if (!replayingHistory) paintAvatars();
   scroll();
   return guEl;
 }
@@ -6261,7 +6658,8 @@ function attachQuote(rowEl, quote, fresh) {
     openQuoted(quote.message_id);
   };
   wrap.appendChild(btn);
-  rowEl.prepend(wrap);
+  if (rowEl._avatarLine && rowEl._avatarLine.parentElement === rowEl) rowEl._avatarLine.after(wrap);   // 头像永远在最上面
+  else rowEl.prepend(wrap);
 }
 /* 整条消息：记账 + 画到第一个泡上。屏幕上没这条（正在说的那个泡还没对上号）就等说完重读历史 */
 function applyQuote(messageId, quote, fresh) {
@@ -7890,6 +8288,7 @@ async function loadSaid(focusMessageId = '') {
     earliestSeq = null; olderBtn = null;
     renderSaid(msgs);
     healEmptyGu();
+    paintAvatars();
     if (msgs.length) earliestSeq = msgs[0].seq;
     ensureOlderBtn(!!d.more);
     scroll(true);
@@ -7966,6 +8365,7 @@ async function loadOlder() {
       for (const el of fresh) log.insertBefore(el, anchor);
       [guEl, turnThink, curGroup, processBand] = stash;
       healEmptyGu();
+      paintAvatars();                     // 接缝那行的头像要在量高度之前定下来
       log.scrollTop = oldTop + (log.scrollHeight - oldH);   // 眼睛停在原来那句上
       earliestSeq = msgs[0].seq;
     }
@@ -12933,6 +13333,7 @@ function applyAssistant(id, name) {
   if (typeof loadTtsConfig === 'function') loadTtsConfig().catch(() => {});
   applyChatBackground();
   applyMessageStyles();
+  if (typeof refreshAvatarEls === 'function') refreshAvatarEls();
   const ttsTitle = document.getElementById('ttsPlayerTitle');
   if (ttsTitle) ttsTitle.textContent = ttsPlayerLabel();
 }
@@ -12954,6 +13355,7 @@ async function switchAssistant(id) {
     const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.detail || '切换失败');
     applyAssistant(d.assistant, d.name);
+    loadAvatars();
     const c = await (await fetch('api/chats?scope=live', { cache: 'no-store' })).json();
     const chat = (c.items || []).find(x => x.id === d.chat_id) || { id: d.chat_id, name: '' };
     showChatHere(chat);
@@ -13363,7 +13765,8 @@ function renderChatBackgroundSettings() {
     + '<div class="ap-btns"><button class="ap-b go" id="backgroundChoose">从设备选择图片</button>'
     + (has ? '<button class="ap-b" id="backgroundReset">恢复默认</button>' : '') + '</div>'
     + '<div class="ap-note">图片会在设备上压缩后保存；不会上传到服务器，也不会发送给任何一位助手。</div><div class="ap-msg" id="backgroundMsg"></div>'
-    + weatherSettingsHtml();
+    + weatherSettingsHtml()
+    + avatarSettingsHtml();
   // 预览画的是正在编辑的那位，不一定是页面当前穿着的那张。
   const preview = body.querySelector('.background-preview');
   if (has) preview.style.setProperty('--chat-bg-image', 'url("' + image + '")');
@@ -13398,6 +13801,25 @@ function renderChatBackgroundSettings() {
   const reset = body.querySelector('#backgroundReset');
   if (reset) reset.onclick = () => { wearChatBackground('', who); renderChatBackgroundSettings(); };
   wireWeatherSettings(body);
+  wireAvatarSettings(body);
+}
+/* 头像（只存在这台设备）：开关只管显不显示，换图点聊天里的头像。 */
+function avatarSettingsHtml() {
+  return '<div class="ap-section avatar-settings"><div class="ap-section-title">头像</div>'
+    + memorySwitchRow('显示头像', '', 'avatarShowRow', avatarsShown())
+    + '<div class="ap-note">每串连着说的话上面挂一个圆头像。点聊天里的头像可以换图；关掉就都不显示。</div></div>';
+}
+function wireAvatarSettings(body) {
+  const row = body.querySelector('#avatarShowRow');
+  if (!row) return;
+  row.onclick = () => {
+    const on = !avatarsShown();
+    avatarShowPicked = on;
+    try { localStorage.setItem(AVATAR_SHOW_KEY, on ? '1' : '0'); } catch (e) {}
+    applyAvatarVisibility();
+    refreshFarRows();                  // 行高都变了，远处占位的高度要重新量
+    renderChatBackgroundSettings();
+  };
 }
 /* 外面的天气（两位助手共用，只存在这台设备）：总开关 + 「现在显示」预览。画法见文件末尾的 weatherLayer。 */
 function weatherSettingsHtml() {

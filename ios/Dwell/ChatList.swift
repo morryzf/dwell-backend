@@ -27,6 +27,8 @@ final class ChatRowUI: ObservableObject {
     var onDelete: (Message) -> Void = { _ in }
     var onVersions: (Message) -> Void = { _ in }
     var onLoadOlder: () -> Void = {}
+    /// 点了头像：me 或者助手的 id。
+    var onAvatar: (String) -> Void = { _ in }
 
     func toggleSelected(_ id: String) {
         guard var set = selection else { return }
@@ -41,6 +43,7 @@ final class ChatRowUI: ObservableObject {
 struct ChatMessageRow: View {
     @EnvironmentObject private var store: ChatStore
     @EnvironmentObject private var ui: ChatRowUI
+    @AppStorage("showAvatars") private var showAvatars = true
     let id: String
 
     var body: some View {
@@ -87,7 +90,10 @@ struct ChatMessageRow: View {
                                        ui.actionsFor = nil
                                        ui.selection = [message.id]
                                    }
-                               })
+                               },
+                               // 换人说话（或者新的一天）的第一条，上面带头像。
+                               showAvatar: showAvatars && (!sameSpeaker || newDay),
+                               onAvatar: { ui.onAvatar($0) })
                 }
                 .padding(.top, newDay || index == 0 ? 0 : (sameSpeaker ? 6 : 22))
                 // 从引用跳过来的那条：底下淡淡亮一下再退掉。
@@ -156,10 +162,27 @@ struct ChatNewerRow: View {
 /// 列表的最后一行：思考过程、正在打的那段、三个点。
 struct ChatTailRow: View {
     @EnvironmentObject private var store: ChatStore
+    @EnvironmentObject private var ui: ChatRowUI
+    @AppStorage("showAvatars") private var showAvatars = true
+
+    /// 他正在回、上一条露出来的是她的：回复还没落地，头像先在这儿，不然等落地了才冒出来。
+    private var showsAvatar: Bool {
+        guard showAvatars else { return false }
+        let active = store.isReplying || store.revealing || !store.streamingThinking.isEmpty || !store.streamVisible.isEmpty
+        guard active else { return false }
+        let lastShown = store.messages.last { store.shown[$0.id] != 0 && $0.kind != .system }
+        return lastShown?.kind != .gu
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 16)
+            if showsAvatar {
+                let id = store.assistant?.id ?? "cloudy"
+                ChatAvatar(who: id, name: store.assistant?.name ?? "Cloudy") { ui.onAvatar(id) }
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+            }
             if !store.streamingThinking.isEmpty {
                 ThinkingView(text: store.streamingThinking, live: store.streamingText.isEmpty)
                     .padding(.bottom, 6)

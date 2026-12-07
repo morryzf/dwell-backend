@@ -16,6 +16,7 @@ struct BackgroundSettings: View {
     @State private var picking: [String: (color: Color, hex: String)] = [:]
     @AppStorage("weatherPreview") private var weatherPreview = ""
     @AppStorage("weatherFX") private var weatherFX = true
+    @AppStorage("showAvatars") private var showAvatars = true
     /// 天气跟着哪个城市（存在后端）。
     @State private var weatherCity = ""
 
@@ -54,6 +55,14 @@ struct BackgroundSettings: View {
             }
 
             weatherSection
+
+            Section {
+                Toggle("显示头像", isOn: $showAvatars)
+            } header: {
+                Text("头像")
+            } footer: {
+                Text("换人说话时，第一个气泡上面放一个头像。点聊天里的头像就能换，app 和网页用同一张。")
+            }
         }
         .modifier(SheetListStyle())
         .safeAreaInset(edge: .top, spacing: 0) { preview }
