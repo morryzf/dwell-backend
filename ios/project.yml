@@ -33,7 +33,9 @@ targets:
         CFBundleDisplayName: Dwell
         # 120Hz 高刷：不写这一条，iPhone 上的 app 最多 60 帧，翻聊天会比别的 app 涩一点。
         CADisableMinimumFrameDurationOnPhone: true
-        UILaunchScreen: {}
+        # 系统启动画面用跟开屏兔子一样的底色，接上开屏动画时不会闪一下。
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIApplicationSceneManifest:
