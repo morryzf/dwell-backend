@@ -5,11 +5,18 @@ struct DwellApp: App {
     @StateObject private var store = ChatStore()
     @ObservedObject private var appearance = Appearance.shared
     @Environment(\.scenePhase) private var scenePhase
+    /// 开屏兔子：只在 app 进程新起来时是 true，切后台再回来不会再播。
+    @State private var showSplash = true
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .overlay {
+                    if showSplash {
+                        BunnySplash { showSplash = false }
+                    }
+                }
                 // 日夜：跟随系统 / 常亮 / 常暗，侧边栏底部和设置里都能切。
                 .preferredColorScheme(appearance.colorScheme)
                 .task { await store.start() }
