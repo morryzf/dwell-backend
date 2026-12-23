@@ -28,6 +28,27 @@ struct MemoryView: View {
         self.chatTitle = chatTitle
     }
 
+    /// 卡上点定位：找到这段话的第一句，关掉记忆页，回到聊天里那儿闪一下。
+    /// 原话卡直接用第一句；概括卡问一下原文，用它依据的第一句（没标出依据就用那段的第一句）。
+    private func locate(_ card: MemoryCard, isDraft: Bool) {
+        let chatID = isDraft || card.chatID.isEmpty ? store.chatID : card.chatID
+        Task {
+            var target = (card.lines.first(where: \.picked) ?? card.lines.first)?.messageID
+            if target == nil || target?.isEmpty == true {
+                let source = await store.source(of: card, isDraft: isDraft, full: false)
+                target = (source.messages.first(where: \.cited) ?? source.messages.first)?.messageID
+            }
+            guard let target, !target.isEmpty else {
+                withAnimation { store.toast = "没找到这段聊天，可能已经删掉了" }
+                return
+            }
+            dismiss()
+            // 等记忆页收下去再跳，不然聊天页会在它后面先动起来。
+            try? await Task.sleep(for: .milliseconds(450))
+            await chat.open(chat: chatID, message: target)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -109,6 +130,8 @@ struct MemoryView: View {
                 }
             }
         }
+        // 挂在整个导航外面：推进去的搜索页里的卡也点得到定位。
+        .environment(\.memoryLocate, { card, isDraft in locate(card, isDraft: isDraft) })
     }
 
     // MARK: - 顶部说明
@@ -254,7 +277,7 @@ struct MemoryView: View {
                     .buttonStyle(MemoryButtonStyle(kind: .dangerQuiet, large: true))
             }
         } else if !store.cardState.isBusy {
-            MemoryEmpty(title: "没有待确认的记忆", text: "每累计 50 条旧消息会自动挑一批推荐的书签；也可以点上面的按钮现在就整理。")
+            MemoryEmpty(title: "没有待确认的记忆", text: "每累计 50 条旧消息会自动挑一批推荐的记忆卡；也可以点上面的按钮现在就整理。")
         }
 
         LazyVStack(spacing: 11) {
@@ -346,6 +369,7 @@ struct MemoryCardView<Actions: View>: View {
     var onSource: () -> Void = {}
     @Environment(\.memoryThreadTap) private var onThread
     @Environment(\.memoryTimelineTap) private var onTimeline
+    @Environment(\.memoryLocate) private var locate
     @State private var actionsOpen = false
 
     var body: some View {
@@ -366,10 +390,14 @@ struct MemoryCardView<Actions: View>: View {
             if kind != .draft, card.isMain, let latest = card.timeline.last {
                 // 主卡在列表里只露最新的一步，整条时间线点开看。
                 VStack(alignment: .leading, spacing: 5) {
-                    if !latest.label.isEmpty {
-                        Text(latest.label)
-                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Theme.accent)
+                    HStack(alignment: .firstTextBaseline) {
+                        if !latest.label.isEmpty {
+                            Text(latest.label)
+                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Theme.accent)
+                        }
+                        Spacer(minLength: 0)
+                        if card.hasSource { MemoryLocateButton { locate(card, kind == .draft) } }
                     }
                     Text(latest.text)
                         .font(.system(size: 13))
@@ -405,6 +433,9 @@ struct MemoryCardView<Actions: View>: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(MemoryStyle.badge))
+                    }
+                    if kind != .used && card.hasSource {
+                        MemoryLocateButton { locate(card, kind == .draft) }
                     }
                 }
             }

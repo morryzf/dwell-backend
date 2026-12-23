@@ -194,7 +194,7 @@ struct MemoryKindFilter: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach([("all", "全部"), ("cards", "卡片"), ("bookmarks", "书签")], id: \.0) { key, title in
+            ForEach([("all", "全部"), ("cards", "概括"), ("bookmarks", "原话")], id: \.0) { key, title in
                 let on = store.kind == key
                 Button {
                     guard !on else { return }
@@ -302,7 +302,7 @@ struct MemoryCardList: View {
         .sheet(item: $sourceOf) { card in
             MemorySourceSheet(store: store, card: card, isDraft: false)
         }
-        .confirmationDialog("删掉这个书签？", isPresented: Binding(
+        .confirmationDialog("删掉这张记忆卡？", isPresented: Binding(
             get: { deletingBookmark != nil }, set: { if !$0 { deletingBookmark = nil } }
         ), titleVisibility: .visible) {
             Button("删除", role: .destructive) {
@@ -350,7 +350,7 @@ struct MemoryCardList: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(PaperBackground())
-        .navigationTitle("编辑书签")
+        .navigationTitle("编辑记忆卡")
         .navigationBarTitleDisplayMode(.inline)
         .tint(Theme.text)
         .overlay(alignment: .bottom) { MemoryToast(store: store) }

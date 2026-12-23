@@ -143,7 +143,8 @@ WEB_TOOLS = [
 MEMORY_SEARCH_TOOL = {"type": "function", "function": {
     "name": "DwellMemorySearch",
     "description": (
-        "Search your memory library: the memory cards and bookmarks (Morry's saved original lines) "
+        "Search your memory library: the memory cards kept in Dwell (most hold the original lines of a past "
+        "conversation; some older ones are a short summary). "
         "kept in Dwell. When you feel you need some information that isn't in your context right now "
         "and want to see whether your memories have it, search. It doesn't have to be about something "
         "that happened; it can be any information you want to know. No need to search every turn. "
@@ -1558,7 +1559,7 @@ async def _stage_bookmark_suggestions(
         state = db.memory_card_state_get(chat_id)
         db.memory_card_state_set(
             chat_id, "review" if state["draft_count"] else "ready",
-            generated=True, note=_memory_drop_note(drops, "个书签"),
+            generated=True, note=_memory_drop_note(drops, "张记忆卡"),
         )
     except Exception as exc:
         db.memory_card_state_set(chat_id, "error", str(exc), generated=True, note="")
@@ -6776,6 +6777,8 @@ async def memory_source_get(chat_id: str, kind: str = "card", id: str = "", full
         "messages": [{
             "rowid": int(row["rowid"]), "role": row["role"], "content": row["content"],
             "made": row["made"], "cited": int(row["rowid"]) in marked,
+            # 记忆页上的定位：拿这个 id 跳回聊天里那一句。
+            "message_id": row["id"],
         } for row in rows],
     }
 
@@ -7048,7 +7051,7 @@ async def bookmark_patch(chat_id: str, bookmark_id: str, payload: dict = Body(..
 @app.delete("/api/chats/{chat_id}/bookmarks/{bookmark_id}", dependencies=authed)
 async def bookmark_delete(chat_id: str, bookmark_id: str):
     if not db.bookmark_delete(chat_id, bookmark_id):
-        raise HTTPException(404, "没有找到这个书签")
+        raise HTTPException(404, "没有找到这张记忆卡")
     return {"ok": True}
 
 
@@ -7079,7 +7082,7 @@ def _start_memory_split(chat_id: str, kind: str, item_id: str) -> dict:
     if not item:
         raise HTTPException(404, "没有找到这条记忆")
     if kind == "draft" and item.get("action") in ("update", "revise", "bookmark"):
-        raise HTTPException(400, "重新分类、补全的建议和推荐的书签不能拆")
+        raise HTTPException(400, "重新分类、补全的建议和推荐的记忆卡不能拆")
     task = _memory_card_tasks.get(chat_id)
     if task and not task.done():
         raise HTTPException(409, "记忆正在整理，请等这一趟完成再拆")
@@ -7876,7 +7879,7 @@ MEMORY_CARD_PROMPT_TAIL = "</cards>"
 def _memory_card_line(card: dict) -> str:
     if card.get("kind") == "bookmark":
         # 书签递的是原话本身：日期、谁说的一句一句列出来，不压成一行。
-        return f"[Morry 收藏的原话 · {_memory_card_date(card)}]\n{card.get('content') or ''}"
+        return f"[{_memory_card_date(card)} · 记忆卡（当时的原话）]\n{card.get('content') or ''}"
     type_name = MEMORY_CARD_TYPES.get(str(card.get("memory_type")), "记忆")
     topics = "、".join(
         MEMORY_CARD_TOPICS.get(str(topic), str(topic)) for topic in card.get("topics") or []

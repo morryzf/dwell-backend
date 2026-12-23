@@ -291,9 +291,12 @@ struct MemorySourceMessage: Identifiable {
     let content: String
     let made: Date
     let cited: Bool
+    /// 聊天里那一句的 id：记忆页上点定位，跳回聊天用。
+    let messageID: String
 
     init(json: [String: Any]) {
         id = json["rowid"] as? Int ?? 0
+        messageID = json["message_id"] as? String ?? ""
         role = json["role"] as? String ?? ""
         content = json["content"] as? String ?? ""
         made = Date(timeIntervalSince1970: TimeInterval(json["made"] as? Int ?? 0))

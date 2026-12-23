@@ -1,54 +1,34 @@
 import SwiftUI
 
-/// 记忆页里的一个书签：她在聊天里圈的几句原话。上面一行「这段在讲什么」，
-/// 下面是原话（谁说的、哪天），再下面是她写的「为什么记」。
+/// 记忆页里的一张记忆卡（原话那种）：上面一行「这段在讲什么」和定位，下面一个时间，
+/// 再下面是原话，像聊天页一样她的靠右、他的靠左，同一个人连着说只写一次名字。
 struct BookmarkCardView: View {
     let card: MemoryCard
     let assistantName: String
     var onEdit: () -> Void = {}
     var onSource: () -> Void = {}
     var onDelete: () -> Void = {}
+    @Environment(\.memoryLocate) private var locate
     @State private var actionsOpen = false
-    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label("书签", systemImage: "bookmark.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.accent)
-                Text(BookmarkCardView.title(card))
-                    .font(.system(size: 14.5, weight: card.labelState == "pending" || card.label.isEmpty ? .regular : .medium))
-                    .foregroundStyle(card.label.isEmpty ? Theme.dim : Theme.text)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                // 收着的时候只露前几句、每句最多三行：书签再长，一屏也能看见两三个。
-                ForEach(expanded ? card.lines : Array(card.lines.prefix(Self.previewLines))) { line in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(line.role == "user" ? "Morry" : assistantName) · \(line.made.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.dim)
-                        Text(line.content)
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(expanded ? nil : 3)
-                    }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(BookmarkCardView.title(card))
+                        .font(.system(size: 14.5, weight: card.labelState == "pending" || card.label.isEmpty ? .regular : .medium))
+                        .foregroundStyle(card.label.isEmpty ? Theme.dim : Theme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MemoryLocateButton { locate(card, false) }
+                }
+                if let first = card.lines.first {
+                    Text(first.made.formatted(date: .abbreviated, time: .shortened))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.dim)
                 }
             }
-            .padding(.leading, 10)
-            .overlay(alignment: .leading) {
-                Capsule().fill(Theme.accent.opacity(0.45)).frame(width: 2.5)
-            }
-            if card.lines.count > Self.previewLines || card.lines.contains(where: { $0.content.count > 70 }) {
-                Button(expanded ? "收起" : (card.lines.count > Self.previewLines
-                                           ? "展开 · 还有 \(card.lines.count - Self.previewLines) 句" : "展开")) {
-                    withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
-                }
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.dim)
-                .buttonStyle(.plain)
-            }
+            // 只露前几句、每句最多三行；全部的在「看原文」里。
+            MemoryChatLines(lines: Array(card.lines.prefix(Self.previewLines)), assistantName: assistantName)
             if !card.why.isEmpty {
                 Text("为什么记：" + card.why)
                     .font(.system(size: 13))
@@ -128,7 +108,7 @@ struct BookmarkEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("编辑书签")
+            Text("编辑记忆卡")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.text)
             field("这段在讲什么") {
@@ -166,7 +146,7 @@ struct BookmarkEditor: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("从书签里去掉这一句")
+                            .accessibilityLabel("从记忆卡里去掉这一句")
                         }
                     }
                 }
@@ -284,6 +264,9 @@ struct BookmarkSuggestionView: View {
     let onKeep: ([Int], String) -> Void
     let onIgnore: () -> Void
     @State private var picked: Set<Int>
+    /// 正在调整圈哪几句：这时才露出圆圈和前后文，平时碰到也不会误选。
+    @State private var adjusting = false
+    @Environment(\.memoryLocate) private var locate
     @State private var editingLabel = false
     @State private var label: String
 
@@ -304,12 +287,13 @@ struct BookmarkSuggestionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "bookmark")
-                Text(card.isOwnPick ? "你圈的书签" : "推荐书签")
+            HStack(alignment: .firstTextBaseline) {
+                Text(card.isOwnPick ? "你圈的 · 待确认" : "待确认")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.dim)
+                Spacer()
+                MemoryLocateButton { locate(card, true) }
             }
-            .font(.system(size: 11))
-            .foregroundStyle(Theme.accent)
 
             if editingLabel {
                 VStack(alignment: .leading, spacing: 8) {
@@ -351,9 +335,26 @@ struct BookmarkSuggestionView: View {
                 .accessibilityHint("改这一句概括")
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(card.lines) { line in
-                    lineRow(line)
+            if let first = chosen.first {
+                Text(first.made.formatted(date: .abbreviated, time: .shortened))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.dim)
+                    .padding(.top, -6)
+            }
+
+            if adjusting {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(card.lines.enumerated()), id: \.element.id) { index, line in
+                        lineRow(line, named: index == 0 || card.lines[index - 1].role != line.role)
+                    }
+                }
+            } else {
+                // 平时只列圈中的几句，最多 5 句。
+                MemoryChatLines(lines: Array(chosen.prefix(5)), assistantName: assistantName)
+                if chosen.count > 5 {
+                    Text("还有 \(chosen.count - 5) 句")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.dim)
                 }
             }
 
@@ -363,15 +364,22 @@ struct BookmarkSuggestionView: View {
                     .foregroundStyle(Theme.dim)
             }
 
-            Text("点一句把它圈进来或去掉")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.dim)
+            if adjusting {
+                Text("点一句把它圈进来或去掉")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.dim)
+            }
 
             HStack(spacing: 8) {
                 Button("收下") { onKeep(picked.sorted(), card.content) }
                     .buttonStyle(MemoryButtonStyle(kind: .primary))
                 Button("忽略", action: onIgnore)
                     .buttonStyle(MemoryButtonStyle(kind: .quiet))
+                Spacer()
+                Button(adjusting ? "完成" : "调整句子") {
+                    withAnimation(.easeOut(duration: 0.2)) { adjusting.toggle() }
+                }
+                .buttonStyle(MemoryButtonStyle(kind: adjusting ? .normal : .quiet))
             }
         }
         .padding(16)
@@ -383,7 +391,10 @@ struct BookmarkSuggestionView: View {
         .onChange(of: card.content) { _, text in if !editingLabel { label = text } }
     }
 
-    private func lineRow(_ line: BookmarkLine) -> some View {
+    /// 圈中的那几句，按原来的先后。
+    private var chosen: [BookmarkLine] { card.lines.filter { picked.contains($0.rowid) } }
+
+    private func lineRow(_ line: BookmarkLine, named: Bool) -> some View {
         let on = picked.contains(line.rowid)
         return Button {
             toggle(line)
@@ -394,9 +405,11 @@ struct BookmarkSuggestionView: View {
                     .foregroundStyle(on ? Theme.accent : Theme.dim.opacity(0.6))
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(line.role == "user" ? "Morry" : assistantName) · \(line.made.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.dim)
+                    if named {
+                        Text(line.role == "user" ? "Morry" : assistantName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.dim)
+                    }
                     Text(line.content)
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.text)
@@ -424,5 +437,68 @@ struct BookmarkSuggestionView: View {
         }
         withAnimation(.easeOut(duration: 0.18)) { picked = next }
         Task { await onLines(next.sorted()) }
+    }
+}
+
+/// 卡上的几句原话：像聊天页一样，Morry 的靠右、他的靠左；同一个人连着说只在第一句上写名字。
+struct MemoryChatLines: View {
+    let lines: [BookmarkLine]
+    let assistantName: String
+    var lineLimit: Int? = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                let me = line.role == "user"
+                let named = index == 0 || lines[index - 1].role != line.role
+                VStack(alignment: me ? .trailing : .leading, spacing: 2) {
+                    if named {
+                        Text(me ? "Morry" : assistantName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.dim)
+                    }
+                    Text(line.content)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(lineLimit)
+                        .multilineTextAlignment(me ? .trailing : .leading)
+                }
+                // 两边各让出一点，一眼看出是两个人。
+                .padding(me ? Edge.Set.leading : Edge.Set.trailing, 28)
+                .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
+                .padding(.top, named && index > 0 ? 4 : 0)
+            }
+        }
+    }
+}
+
+/// 卡右上角的定位：点了回到聊天里这段话那儿。
+struct MemoryLocateButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "mappin.and.ellipse")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.dim)
+                .frame(width: 36, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .padding(.trailing, -8)
+        .accessibilityLabel("在聊天里找到这段")
+    }
+}
+
+private struct MemoryLocateKey: EnvironmentKey {
+    static let defaultValue: (MemoryCard, Bool) -> Void = { _, _ in }
+}
+
+extension EnvironmentValues {
+    /// 卡上点定位做什么：(这张卡, 是不是待确认)。记忆页设成「关掉记忆页、跳回聊天里那一句」。
+    var memoryLocate: (MemoryCard, Bool) -> Void {
+        get { self[MemoryLocateKey.self] }
+        set { self[MemoryLocateKey.self] = newValue }
     }
 }

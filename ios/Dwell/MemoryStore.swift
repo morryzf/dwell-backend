@@ -331,7 +331,7 @@ final class MemoryStore: ObservableObject {
             _ = try await api.request("POST", "\(base)/memory-card-drafts/\(draft.id)/accept",
                                       body: ["rowids": rowids, "label": label])
             _ = withAnimation(.easeIn(duration: 0.26)) { drafts.removeAll { $0.id == draft.id } }
-            toast = "收进书签了"
+            toast = "收进记忆卡了"
             await loadCards(reset: true)
             return true
         } catch { say(error); return false }

@@ -100,7 +100,7 @@ class BookmarkSuggestionTest(unittest.TestCase):
         self.assertEqual(self._drafts(), [])
         # 推荐全被挡下：这一段还留着，下次再试。
         self.assertEqual(len(db.memory_card_unprocessed_segments(self.chat)), 1)
-        self.assertIn("2 个书签没留下", db.memory_card_state_get(self.chat)["note"])
+        self.assertIn("2 张记忆卡没留下", db.memory_card_state_get(self.chat)["note"])
 
     def test_the_model_sees_what_she_already_bookmarked(self):
         mark = db.bookmark_create(self.chat, [self.msgs[2]["id"], self.msgs[3]["id"]], label="布丁闹人")

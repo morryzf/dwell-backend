@@ -77,12 +77,12 @@ class MemoryConsoleStaticTest(unittest.TestCase):
 
     def test_review_renders_recommended_bookmark_drafts(self):
         self.assertIn("item.action==='bookmark'?memoryBookmarkDraftView(item)", self.html)
-        self.assertIn("推荐书签", self.html)
+        self.assertIn("'待确认'", self.html)
         self.assertIn("点一句把它圈进来或去掉", self.html)
-        self.assertIn("收进书签了", self.html)
+        self.assertIn("收进记忆卡了", self.html)
 
     def test_manual_bookmark_drafts_wait_for_label(self):
-        self.assertIn("你圈的书签", self.html)
+        self.assertIn("你圈的 · 待确认", self.html)
         self.assertIn("item.origin === 'manual'", self.html)
         self.assertIn("item.label_state === 'pending' ? '正在概括…'", self.html)
         self.assertIn("watchBookmarkDraftLabels(chat,cards)", self.html)
