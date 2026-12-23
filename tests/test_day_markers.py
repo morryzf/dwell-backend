@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
 
 from app import agent_sdk_client, db, main
 
@@ -50,3 +50,32 @@ class DayMarkerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimeLineTest(unittest.TestCase):
+    def rows(self, *items):
+        return [{"role": r, "content": "x", "made": m} for r, m in items]
+
+    def device(self, y, m, d, h, mi):
+        moment = datetime(y, m, d, h, mi, tzinfo=db.CN_TZ)
+        return {"local": "", "iso": moment.astimezone(dt_timezone.utc).isoformat().replace("+00:00", "Z"),
+                "time_zone": "Asia/Shanghai"}
+
+    def test_now_and_his_previous_line(self):
+        line = main._time_line(self.device(2026, 12, 23, 12, 9), self.rows(
+            ("user", ts(2026, 12, 23, 12, 0)),
+            ("assistant", ts(2026, 12, 23, 12, 1)),
+            ("user", ts(2026, 12, 23, 12, 8)),
+            ("user", ts(2026, 12, 23, 12, 9)),
+        ), "Cloudy")
+        self.assertEqual(line, "[时间] 现在 12月23日 周三 12:09｜上一条（Cloudy）12:01")
+
+    def test_previous_day_gets_its_date(self):
+        line = main._time_line(self.device(2026, 12, 23, 9, 0), self.rows(
+            ("assistant", ts(2026, 12, 22, 23, 30)),
+            ("user", ts(2026, 12, 23, 9, 0)),
+        ), "Cloudy")
+        self.assertEqual(line, "[时间] 现在 12月23日 周三 09:00｜上一条（Cloudy）12月22日 23:30")
+
+    def test_no_device_time_no_line(self):
+        self.assertEqual(main._time_line(None, self.rows(("user", ts(2026, 12, 23, 9))), "Cloudy"), "")
