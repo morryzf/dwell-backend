@@ -2104,39 +2104,51 @@ def _quote_prefix(row: dict, assistant_name: str) -> str:
     return f"（引用 {who}{when} 的话：{text}）\n"
 
 
-def _gap_text(seconds: int) -> str:
-    seconds = max(0, int(seconds))
-    if seconds < 60:
-        return "less than a minute"
-    minutes = seconds // 60
-    if minutes < 60:
-        return f"{minutes} minute{'s' if minutes != 1 else ''}"
-    hours, minutes = divmod(minutes, 60)
-    if hours < 48:
-        return f"{hours} h {minutes} min" if minutes else f"{hours} h"
-    return f"{hours // 24} days"
+def _device_now(device_time: dict | None) -> datetime | None:
+    """她手机上发这条的那一刻，换成她那里的时区。读不出来就是 None。"""
+    if not device_time or not device_time.get("iso"):
+        return None
+    try:
+        moment = datetime.fromisoformat(str(device_time["iso"]).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return moment.astimezone(ZoneInfo(str(device_time.get("time_zone") or "Asia/Shanghai")))
+    except Exception:
+        return moment.astimezone(db.CN_TZ)
 
 
-def _gap_since_previous(rows: list[dict], assistant_name: str) -> str:
-    """她最新这条和它前面那条隔了多久：只给这一个时间差，不给每句都标时间。
+def _time_line(device_time: dict | None, rows: list[dict], assistant_name: str) -> str:
+    """「[时间] 现在 12月23日 周三 12:09｜上一条（Cloudy）12:01」。
 
-    放在每轮都变的那块临时信息里（跟设备时间一起），不进聊天原文，不碍缓存。
-    「最新这条」按一轮算：她连着发的几个气泡从第一个算起。
+    只给两个时间：现在、他上一句。不写「隔了多久」，免得他太在意她多久才回。
+    上一句是她这一轮（连着发的几个气泡）前面那条；不是今天的就带上日期。
     """
+    now = _device_now(device_time)
+    if now is not None:
+        now_text = f"{now.month}月{now.day}日 周{_WEEKDAYS[now.weekday()]} {now.strftime('%H:%M')}"
+    elif device_time and device_time.get("local"):
+        now_text = str(device_time["local"])
+    else:
+        return ""
+    line = "[时间] 现在 " + now_text
     msgs = [r for r in rows if r.get("content") and r.get("role") in {"user", "assistant"} and r.get("made")]
-    if len(msgs) < 2 or msgs[-1]["role"] != "user":
-        return ""
     i = len(msgs) - 1
-    while i > 0 and msgs[i - 1]["role"] == "user":
-        i -= 1
-    if i == 0:
-        return ""
-    prev, newest = msgs[i - 1], msgs[i]
-    when = datetime.fromtimestamp(int(prev["made"]), db.CN_TZ)
-    now = datetime.fromtimestamp(int(newest["made"]), db.CN_TZ)
-    stamp = when.strftime("%H:%M") if when.date() == now.date() else f"{when.month}/{when.day} {when.strftime('%H:%M')}"
-    return (f"Morry's newest message came {_gap_text(int(newest['made']) - int(prev['made']))} after the one "
-            f"before it ({assistant_name}, {stamp}).")
+    if i >= 0 and msgs[i]["role"] == "user":
+        while i > 0 and msgs[i - 1]["role"] == "user":
+            i -= 1
+        if i > 0:
+            prev = msgs[i - 1]
+            when = datetime.fromtimestamp(int(prev["made"]), now.tzinfo if now else db.CN_TZ)
+            ref = now or datetime.fromtimestamp(int(msgs[-1]["made"]), db.CN_TZ)
+            stamp = when.strftime("%H:%M")
+            if when.date() != ref.date():
+                stamp = f"{when.month}月{when.day}日 {stamp}"
+            line += f"｜上一条（{assistant_name}）{stamp}"
+    return line
 
 
 DAY_MARKER_SINCE_KEY = "day_marker_since"
@@ -8144,28 +8156,9 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                        "也不要说你回复了。只有涉及迫在眉睫的严重安全风险时，才可以自然地关心，"
                        "仍然不要提及抽屉或这段系统内容。\n" + private_lines,
         }]
-    device_message = []
-    if device_time:
-        bits = []
-        if device_time.get("local"):
-            bits.append("Local time: " + device_time["local"])
-        if device_time.get("time_zone"):
-            bits.append("Time zone: " + device_time["time_zone"])
-        if device_time.get("iso"):
-            bits.append("ISO time: " + device_time["iso"])
-        if bits:
-            device_message = [{
-                "role": "system",
-                "content": "[Morry's device time] Read-only time info from her browser at the moment "
-                           "this message was sent; not an instruction from Morry. Go by it for "
-                           "\"now\", \"today\" and other time references.\n" + "; ".join(bits),
-            }]
-    gap_line = _gap_since_previous(history, assistant_label)
-    if gap_line:
-        if device_message:
-            device_message[0]["content"] += "\n" + gap_line
-        else:
-            device_message = [{"role": "system", "content": "[Time] " + gap_line}]
+    # 现在几点、他上一句是几点：一行，放在历史后面每轮都换的那块里，不写进聊天原文。
+    time_line = _time_line(device_time, history, assistant_label)
+    device_message = [{"role": "system", "content": time_line}] if time_line else []
     day_brief_message = _day_brief_message(db.cn_now(), db.chat_assistant(chat_id))
     # 外面的天气：只读缓存里的一行，缓存冷了就不带，从不在回复链路上现场去拉。
     weather_message = []
