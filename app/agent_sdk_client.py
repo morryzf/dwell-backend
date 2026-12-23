@@ -329,6 +329,9 @@ def plan_turn(state: dict | None, model_id: str, system: str,
 def _drop_quote_line(text: str) -> str:
     """Dwell 给引用了别的话的那条，前面加了一行「（引用 … 的话：…）」；它自己说的时候没有这行。"""
     text = str(text or "")
+    # 每天第一句前面还可能有一行日期「—— 12月22日 周一 ——」，也是 Dwell 加的。
+    if text.startswith("—— ") and "\n" in text:
+        text = text.split("\n", 1)[1]
     if text.startswith("（引用 "):
         return text.split("\n", 1)[1] if "\n" in text else ""
     return text
