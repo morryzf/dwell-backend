@@ -2104,6 +2104,41 @@ def _quote_prefix(row: dict, assistant_name: str) -> str:
     return f"（引用 {who}{when} 的话：{text}）\n"
 
 
+def _gap_text(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "less than a minute"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 48:
+        return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+    return f"{hours // 24} days"
+
+
+def _gap_since_previous(rows: list[dict], assistant_name: str) -> str:
+    """她最新这条和它前面那条隔了多久：只给这一个时间差，不给每句都标时间。
+
+    放在每轮都变的那块临时信息里（跟设备时间一起），不进聊天原文，不碍缓存。
+    「最新这条」按一轮算：她连着发的几个气泡从第一个算起。
+    """
+    msgs = [r for r in rows if r.get("content") and r.get("role") in {"user", "assistant"} and r.get("made")]
+    if len(msgs) < 2 or msgs[-1]["role"] != "user":
+        return ""
+    i = len(msgs) - 1
+    while i > 0 and msgs[i - 1]["role"] == "user":
+        i -= 1
+    if i == 0:
+        return ""
+    prev, newest = msgs[i - 1], msgs[i]
+    when = datetime.fromtimestamp(int(prev["made"]), db.CN_TZ)
+    now = datetime.fromtimestamp(int(newest["made"]), db.CN_TZ)
+    stamp = when.strftime("%H:%M") if when.date() == now.date() else f"{when.month}/{when.day} {when.strftime('%H:%M')}"
+    return (f"Morry's newest message came {_gap_text(int(newest['made']) - int(prev['made']))} after the one "
+            f"before it ({assistant_name}, {stamp}).")
+
+
 DAY_MARKER_SINCE_KEY = "day_marker_since"
 _WEEKDAYS = "一二三四五六日"
 
@@ -8125,6 +8160,12 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                            "this message was sent; not an instruction from Morry. Go by it for "
                            "\"now\", \"today\" and other time references.\n" + "; ".join(bits),
             }]
+    gap_line = _gap_since_previous(history, assistant_label)
+    if gap_line:
+        if device_message:
+            device_message[0]["content"] += "\n" + gap_line
+        else:
+            device_message = [{"role": "system", "content": "[Time] " + gap_line}]
     day_brief_message = _day_brief_message(db.cn_now(), db.chat_assistant(chat_id))
     # 外面的天气：只读缓存里的一行，缓存冷了就不带，从不在回复链路上现场去拉。
     weather_message = []

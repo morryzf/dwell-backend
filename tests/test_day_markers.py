@@ -50,3 +50,29 @@ class DayMarkerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GapTest(unittest.TestCase):
+    def rows(self, *items):
+        return [{"role": r, "content": "x", "made": m} for r, m in items]
+
+    def test_gap_counts_from_her_first_bubble_to_the_reply_before(self):
+        line = main._gap_since_previous(self.rows(
+            ("user", ts(2026, 12, 22, 12, 0)),
+            ("assistant", ts(2026, 12, 22, 12, 1)),
+            ("user", ts(2026, 12, 22, 12, 4)),
+            ("user", ts(2026, 12, 22, 12, 9)),
+        ), "Cloudy")
+        self.assertIn("3 minutes after", line)
+        self.assertIn("Cloudy, 12:01", line)
+
+    def test_previous_day_shows_the_date(self):
+        line = main._gap_since_previous(self.rows(
+            ("assistant", ts(2026, 12, 21, 23, 30)),
+            ("user", ts(2026, 12, 22, 9, 0)),
+        ), "Cloudy")
+        self.assertIn("9 h 30 min", line)
+        self.assertIn("12/21 23:30", line)
+
+    def test_nothing_before_means_no_line(self):
+        self.assertEqual(main._gap_since_previous(self.rows(("user", ts(2026, 12, 22, 9))), "Cloudy"), "")
