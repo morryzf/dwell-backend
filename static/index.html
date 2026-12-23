@@ -3947,24 +3947,32 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .mc-tag.mc-tag-main { background: color-mix(in srgb, var(--accent) 24%, var(--card)); color: var(--text); font-weight: 650; }
   /* 补全建议里新加的那一段 */
   .mc-added { padding: 0 2px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
-  /* 书签：她从聊天里圈的几句原话。和卡片同一个底，左边一道引文线、头上一个「书签」，看得出是原话不是整理过的 */
+  /* 记忆卡（bookmark）：她从聊天里圈的几句原话。和卡片同一个底，左边一道引文线，看得出是原话不是整理过的 */
   .mc-bm .mc-card-head { flex-wrap: nowrap; align-items: center; }
   .mc-bm-label { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; line-height: 1.5; word-break: break-word; }
   .mc-bm-label.dim { color: var(--dim); font-weight: 400; }
-  .mc-bm-badge { background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
   .mc-bm-more { flex: none; width: 32px; height: 26px; margin: -4px -6px -4px -2px; border-radius: 9px; color: var(--dim); font-size: 17px; line-height: 1; letter-spacing: 1px;
     transition: transform 120ms var(--mc-ease-out), background-color 160ms var(--mc-ease-out); }
   .mc-bm-more:active { transform: scale(.94); background: color-mix(in srgb, var(--dim) 12%, transparent); }
   .mc-bm-more[aria-expanded="true"] { color: var(--text); background: var(--card); }
+  /* 只写一个时间：第一句的 */
+  .mc-bm-when { margin-top: 2px; color: var(--dim); font-size: 11.5px; line-height: 1.4; font-variant-numeric: tabular-nums; }
   .mc-bm-lines { display: grid; gap: 8px; margin-top: 10px; padding-left: 11px; border-left: 2px solid color-mix(in srgb, var(--accent-soft) 60%, var(--line)); }
   .mc-bm-line { position: relative; min-width: 0; }
   .mc-bm-line.cont { margin-top: -4px; }
+  /* 和聊天页一样：Morry 的靠右，对方的靠左；换人才写名字 */
+  .mc-bm-line.me { text-align: right; }
   .mc-bm-who { color: var(--dim); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
   .mc-bm-text { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-  .mc-bm-line.open .mc-bm-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
-  .mc-bm-expand { padding: 0; margin-top: 2px; color: color-mix(in srgb, var(--accent) 78%, var(--text)); font-size: 12px; font-weight: 650; }
-  .mc-bm-expand[hidden] { display: none; }
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .mc-bm.editing .mc-bm-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  /* 定位针：图标 16px，点按区 44px（负边距收回去，不把标题行撑高） */
+  .mc-locate { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px -6px; padding: 0; border-radius: 12px; color: var(--dim);
+    transition: transform 120ms var(--mc-ease-out), background-color 160ms var(--mc-ease-out), color 160ms var(--mc-ease-out); }
+  .mc-locate svg { display: block; width: 16px; height: 16px; }
+  .mc-locate:active { transform: scale(.94); background: color-mix(in srgb, var(--dim) 12%, transparent); }
+  .mc-locate:disabled { opacity: .5; }
+  @media (hover: hover) { .mc-locate:hover { color: var(--text); } }
   .mc-bm-why { margin-top: 10px; color: var(--dim); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
   .mc-bm-actions { animation: mcTlIn 200ms var(--mc-ease-out) both; }
   .mc-bm-actions[hidden] { display: none; }
@@ -3987,10 +3995,12 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .mc-kind-filter .mc-chip { min-height: 26px; padding: 0 11px; background: transparent; box-shadow: none; transition: color 160ms var(--mc-ease-out), background-color 160ms var(--mc-ease-out); }
   .mc-kind-filter .mc-chip.on { color: #fff; background: var(--accent); }
   .mc-kind-n { margin-left: 3px; opacity: .72; font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { .mc-bm-actions { animation: none; } .mc-bm-more, .mc-bm-del, .mc-kind-filter .mc-chip { transition-duration: 0.01ms; } }
-  /* 待确认里的推荐书签：模型圈好的几句连同前后文摊开，点一句圈进来或去掉 */
-  .mc-bmd-kicker { display: flex; align-items: center; gap: 6px; color: var(--accent); font-size: 11.5px; font-weight: 700; }
-  .mc-bmd-mark { flex: none; width: 8px; height: 11px; background: var(--accent); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
+  @media (prefers-reduced-motion: reduce) { .mc-bm-actions { animation: none; } .mc-bm-more, .mc-bm-del, .mc-locate, .mc-kind-filter .mc-chip { transition-duration: 0.01ms; } }
+  /* 待确认里的推荐记忆卡：平常只列圈中的几句；点「调整句子」才连同前后文摊开，点一句圈进来或去掉 */
+  .mc-bmd-top { display: flex; align-items: center; gap: 8px; }
+  .mc-bmd-kicker { flex: 1; min-width: 0; color: var(--dim); font-size: 11.5px; font-weight: 400; }
+  .mc-bmd-lines > .mc-bm-lines { margin-top: 0; }
+  .mc-bmd-hint[hidden] { display: none; }
   .mc-bmd-label { display: block; width: 100%; margin-top: 6px; text-align: left; font-size: 13.5px; font-weight: 650; line-height: 1.5; word-break: break-word; }
   .mc-bmd-label.dim { color: var(--dim); font-weight: 400; }
   .mc-bmd-pen { margin-left: 5px; color: var(--dim); font-weight: 400; }
@@ -10478,7 +10488,8 @@ async function renderFindDay(list, day) {
   });
 }
 
-async function openSearchChatHit(hit) {
+// opts.flash：找到后像点引用那样滚过去亮一下；opts.missing：找不到那一句时提示的话（记忆卡的定位针在用）
+async function openSearchChatHit(hit, opts = {}) {
   try {
     const response = await fetch('api/chats', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -10503,13 +10514,15 @@ async function openSearchChatHit(hit) {
     var focusEl = document.querySelector('#log .row[data-message-id="' + CSS.escape(hit.message_id) + '"]');
     if (focusEl) {
       releaseBottomLock();                 // 这一趟是去找那句话的，别再扶着底
-      focusEl.scrollIntoView({ block: 'center' });
+      if (opts.flash) openQuoted(hit.message_id); else focusEl.scrollIntoView({ block: 'center' });
     } else {
       var focusUpto = await loadSaid(hit.message_id);
       if (focusUpto) cursor = focusUpto;
       releaseBottomLock();
-      document.querySelector('#log .row[data-message-id="' + CSS.escape(hit.message_id) + '"]')
-        ?.scrollIntoView({ block: 'center' });
+      focusEl = document.querySelector('#log .row[data-message-id="' + CSS.escape(hit.message_id) + '"]');
+      if (focusEl && opts.flash) openQuoted(hit.message_id);
+      else if (focusEl) focusEl.scrollIntoView({ block: 'center' });
+      else if (opts.missing) note(opts.missing, 'err');
     }
     poll();
   } catch { note('（没能打开这句话，再试一次）', 'err'); }
@@ -12893,8 +12906,8 @@ function systemLogAction(item) {
   const names = {
     chat_reply:'消息回复', regenerate:'重新生成回复', watch_reply:'观影消息',
     watch_proactive:'观影主动回复', summary_refresh:'更新摘要',
-    memory_card_generation:'整理记忆（推荐书签）', push_delivery:'手机通知',
-    bookmark_suggestion:'推荐书签', bookmark_label:'书签概括', diary_wake:'写日记'
+    memory_card_generation:'整理记忆（推荐记忆卡）', push_delivery:'手机通知',
+    bookmark_suggestion:'推荐记忆卡', bookmark_label:'记忆卡概括', diary_wake:'写日记'
   };
   return names[item.action] || item.action || '系统请求';
 }
@@ -14635,7 +14648,7 @@ async function openMemorySource(chatId, kind, id, content, full) {
     const msgs = d.messages || [];
     let hint = '';
     const bookmark = kind === 'bookmark';
-    if (bookmark) hint = full ? '整段原文，高亮的是收进书签的那几句。' : '高亮的是收进书签的那几句，前后各带几条上下文。';
+    if (bookmark) hint = full ? '整段原文，高亮的是收进记忆卡的那几句。' : '高亮的是收进记忆卡的那几句，前后各带几条上下文。';
     else if (!d.precise) hint = '这张卡是旧的整理方式生成的，只记得大概在这一段，没法标出具体哪几句。';
     else if (full) hint = '整段原文，高亮的是这张卡依据的那几条。';
     else hint = '高亮的是这张卡依据的原话，前后各带几条上下文。';
@@ -14750,6 +14763,43 @@ let memoryCurrentChatId = '';
 function memoryCardChatId(item, chat) {
   return (item && item.chat_id) || (chat && chat.id) || memoryCurrentChatId;
 }
+// 定位针：关掉记忆面板，回到那一句所在的聊天，滚过去亮一下。
+// 同一间、那句已经在屏幕上就直接滚（openQuoted）；别的窗口或更早的历史走搜索结果那条路（openSearchChatHit）。
+const MEMORY_LOCATE_MISSING = '没找到这一句，可能已经删掉了';
+function locateMemoryMessage(chatId, messageId) {
+  if (!messageId) { note(MEMORY_LOCATE_MISSING, 'err'); return; }
+  closeMemorySource();
+  stopLongContextPoll();
+  clearSheetKeyboardOffset(sheets.longContext);
+  sheets.longContext.classList.remove('open');
+  const target = chatId || memoryCurrentChatId;
+  if (target === memoryCurrentChatId && reactionRows(messageId).length) { openQuoted(messageId); return; }
+  openSearchChatHit({chat_id: target, message_id: messageId}, {flash: true, missing: MEMORY_LOCATE_MISSING});
+}
+async function locateMemoryButton(button) {
+  const chatId = button.dataset.chat || memoryCurrentChatId;
+  let messageId = button.dataset.msg || '';
+  if (button.dataset.card) {
+    // 旧的整理卡：问一下原文，跳到它依据的第一句，没标出依据就跳到这一段的第一句
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const d = await memoryJson('api/chats/' + encodeURIComponent(chatId) + '/memory-source?kind=card&id=' + encodeURIComponent(button.dataset.card), {cache: 'no-store'});
+      const msgs = (d.messages || []).filter(m => m.message_id);
+      const hit = msgs.find(m => m.cited) || msgs[0];
+      messageId = hit ? hit.message_id : '';
+    } catch (e) { messageId = ''; }
+    finally { button.disabled = false; }
+  }
+  locateMemoryMessage(chatId, messageId);
+}
+document.getElementById('longContextBody').addEventListener('click', event => {
+  const button = event.target.closest('[data-mc-locate]');
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  locateMemoryButton(button);
+});
 function memoryCardView(item, taxonomy, kind, recentIds, currentById) {
   const type = (taxonomy.types || {})[item.memory_type] || item.memory_type;
   // 重新分类的建议：只改 topics，把原来的标签一并显示出来，好判断这一改值不值。
@@ -14814,7 +14864,7 @@ function memoryCardView(item, taxonomy, kind, recentIds, currentById) {
   else if (kind === 'used') actions = '';
   else if (archived) actions = `<button class="mc-btn" data-memory-restore="${instructionEsc(item.id)}">恢复</button><button class="mc-btn quiet danger" data-memory-delete-permanent="${instructionEsc(item.id)}">永久删除</button>`;
   else actions = `<button class="mc-btn" data-memory-edit="${instructionEsc(item.id)}" data-kind="card">编辑</button><button class="mc-btn quiet" data-memory-pick="${instructionEsc(item.id)}">带进下一条消息</button>${item.thread_role === 'main' ? '' : `<button class="mc-btn quiet" data-memory-complete="${instructionEsc(item.id)}">补全</button>`}${item.thread_role === 'main' ? `<button class="mc-btn quiet" data-memory-history="${instructionEsc(item.id)}" aria-expanded="false">历史</button>` : ''}${canShare ? `<button class="mc-btn quiet" data-memory-share="${instructionEsc(item.id)}">共享</button>` : ''}<button class="mc-btn quiet" data-memory-toggle="${instructionEsc(item.id)}" data-status="${hidden ? 'active' : 'hidden'}">${hidden ? '重新启用' : '暂时隐藏'}</button><button class="mc-btn quiet danger" data-memory-archive="${instructionEsc(item.id)}">归档</button>`;
-  return `<article class="mc-card${hidden ? ' hidden' : ''}${kind === 'used' ? ' mc-used' : ''}" data-memory-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head"><div class="mc-content">${contentHtml}</div>${kind !== 'used' ? `<span class="mc-badge">${instructionEsc(type)}</span>` : ''}</div><div class="mc-meta">${threadTag}${topicTags}<span class="mc-tag">${instructionEsc(importance)}</span><span class="mc-tag">${instructionEsc(retention)}${until}</span>${hidden ? '<span class="mc-tag">已隐藏</span>' : ''}${foreign ? `<span class="mc-tag">来自 ${instructionEsc(item.chat_name || '别的窗口')}</span>` : ''}${sharedTag}${recentlyUsed ? '<span class="mc-tag">最近带入</span>' : ''}${retagOf ? '<span class="mc-tag">重新分类</span>' : ''}${splitOf ? '<span class="mc-tag">拆分</span>' : ''}${replaceOf ? '<span class="mc-tag">更新旧卡</span>' : ''}${reviseOf ? '<span class="mc-tag">补全</span>' : ''}${isAppend ? '<span class="mc-tag">时间线</span>' : ''}</div>${retagLine}${splitLine}${replaceLine}${reviseLine}${kind !== 'used' ? memorySourceHtml(item, kind) : ''}${actions ? `<div class="mc-actions">${actions}</div>` : ''}</div></article>`;
+  return `<article class="mc-card${hidden ? ' hidden' : ''}${kind === 'used' ? ' mc-used' : ''}" data-memory-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head"><div class="mc-content">${contentHtml}</div>${kind !== 'used' ? `<span class="mc-badge">${instructionEsc(type)}</span>` : ''}${kind === 'card' && Number(item.source_end_rowid || 0) ? memoryLocateButton(memoryCardChatId(item, null), '', item.id) : ''}</div><div class="mc-meta">${threadTag}${topicTags}<span class="mc-tag">${instructionEsc(importance)}</span><span class="mc-tag">${instructionEsc(retention)}${until}</span>${hidden ? '<span class="mc-tag">已隐藏</span>' : ''}${foreign ? `<span class="mc-tag">来自 ${instructionEsc(item.chat_name || '别的窗口')}</span>` : ''}${sharedTag}${recentlyUsed ? '<span class="mc-tag">最近带入</span>' : ''}${retagOf ? '<span class="mc-tag">重新分类</span>' : ''}${splitOf ? '<span class="mc-tag">拆分</span>' : ''}${replaceOf ? '<span class="mc-tag">更新旧卡</span>' : ''}${reviseOf ? '<span class="mc-tag">补全</span>' : ''}${isAppend ? '<span class="mc-tag">时间线</span>' : ''}</div>${retagLine}${splitLine}${replaceLine}${reviseLine}${kind !== 'used' ? memorySourceHtml(item, kind) : ''}${actions ? `<div class="mc-actions">${actions}</div>` : ''}</div></article>`;
 }
 // 新旧两段对一下：开头、结尾相同的部分照常显示，中间新写的那段包进 <mark>。按字（码点）比，不切坏 emoji。
 function memoryAddedHtml(oldText, newText) {
@@ -14911,35 +14961,49 @@ function memoryBookmarkLabel(item, animate) {
   if (item.label) return `<div class="mc-bm-label${enter}">${instructionEsc(item.label)}</div>`;
   return `<div class="mc-bm-label dim${enter}">${item.label_state === 'error' ? '没概括出来，点编辑自己写一句' : '还没有概括'}</div>`;
 }
-// 原话排成一小段对话：谁 · 几时，下面是那句。同一个人十分钟内接着说的，不再重复写抬头。
-function memoryBookmarkLines(item, editing) {
-  const lines = item.lines || [];
+// 原话排成和聊天一样的一小段对话：Morry 的靠右，对方的靠左；换了人才写名字。
+// 列表里只露前三句、每句最多三行（全文点「看原文」）；编辑时全部列出来，好逐句去掉。
+function memoryChatLines(lines, opts) {
+  const o = opts || {};
   let prev = null;
   return lines.map(line => {
-    const cont = prev && prev.role === line.role && Math.abs(Number(line.made || 0) - Number(prev.made || 0)) < 600;
+    const cont = prev && prev.role === line.role;
     prev = line;
-    const who = line.role === 'user' ? 'Morry' : assistantName;
-    const when = memorySourceTime(line.made);
-    return `<div class="mc-bm-line${cont ? ' cont' : ''}" data-bm-line="${instructionEsc(line.message_id)}">`
-      + (cont ? '' : `<div class="mc-bm-who">${instructionEsc(who)}${when ? ' · ' + instructionEsc(when) : ''}</div>`)
-      + `<div class="mc-bm-text">${instructionEsc(line.content || '')}</div><button type="button" class="mc-bm-expand" hidden>展开</button>`
-      // 只剩一句就不给 ×：不要这个书签就整个删掉
-      + (editing && lines.length > 1 ? `<button type="button" class="mc-bm-del" data-bm-del="${instructionEsc(line.message_id)}" aria-label="去掉这一句">×</button>` : '')
+    const me = line.role === 'user';
+    const who = me ? 'Morry' : assistantName;
+    return `<div class="mc-bm-line${me ? ' me' : ''}${cont ? ' cont' : ''}" data-bm-line="${instructionEsc(line.message_id)}">`
+      + (cont ? '' : `<div class="mc-bm-who">${instructionEsc(who)}</div>`)
+      + `<div class="mc-bm-text">${instructionEsc(line.content || '')}</div>`
+      + (o.del ? `<button type="button" class="mc-bm-del" data-bm-del="${instructionEsc(line.message_id)}" aria-label="去掉这一句">×</button>` : '')
       + '</div>';
   }).join('');
+}
+function memoryBookmarkLines(item, editing) {
+  const lines = item.lines || [];
+  // 只剩一句就不给 ×：不要这张记忆卡就整个删掉
+  return editing ? memoryChatLines(lines, {del: lines.length > 1}) : memoryChatLines(lines.slice(0, 3));
+}
+// 「在聊天里找到这段」：一个定位针。点了关掉记忆面板，回到聊天里那一句。
+function memoryLocateButton(chatId, messageId, cardId) {
+  const target = cardId ? ` data-card="${instructionEsc(cardId)}"` : ` data-msg="${instructionEsc(messageId || '')}"`;
+  return `<button type="button" class="mc-locate" data-mc-locate data-chat="${instructionEsc(chatId || '')}"${target} aria-label="在聊天里找到这段" title="在聊天里找到这段">`
+    + '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg></button>';
 }
 function memoryBookmarkView(item, editing) {
   const foreign = item.chat_id && memoryCurrentChatId && item.chat_id !== memoryCurrentChatId;
   const meta = foreign ? `<div class="mc-meta"><span class="mc-tag">来自 ${instructionEsc(item.chat_name || '别的窗口')}</span></div>` : '';
   if (editing) {
-    return `<article class="mc-card mc-bm editing" data-bm-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head"><div class="mc-bm-label dim">编辑书签</div><span class="mc-badge mc-bm-badge">书签</span></div>`
+    return `<article class="mc-card mc-bm editing" data-bm-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head"><div class="mc-bm-label dim">编辑记忆卡</div></div>`
       + `<form class="mc-bm-edit" data-bm-form><label>这段在讲什么<input class="ap-in" name="label" maxlength="80" value="${instructionEsc(item.label || '')}" placeholder="${item.label_state === 'pending' ? '正在概括…也可以自己写' : '一句话说说这段在讲什么'}"></label>`
       + `<div class="mc-bm-lines">${memoryBookmarkLines(item, true)}</div>`
       + `<label>为什么记<textarea class="ap-in" name="why" maxlength="600" rows="2" placeholder="可以不写">${instructionEsc(item.why || '')}</textarea></label>`
       + `<div class="ap-msg" data-bm-msg></div><div class="mc-actions"><button class="mc-btn primary" type="submit">保存</button><button class="mc-btn quiet" type="button" data-bm-cancel>取消</button></div></form>`
       + `${meta}</div></article>`;
   }
-  return `<article class="mc-card mc-bm" data-bm-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head">${memoryBookmarkLabel(item)}<span class="mc-badge mc-bm-badge">书签</span><button type="button" class="mc-bm-more" data-bm-more aria-expanded="false" aria-label="更多操作">⋯</button></div>`
+  const first = (item.lines || [])[0] || {};
+  const when = memorySourceTime(first.made);
+  return `<article class="mc-card mc-bm" data-bm-item="${instructionEsc(item.id)}"><div class="mc-card-view"><div class="mc-card-head">${memoryBookmarkLabel(item)}${memoryLocateButton(memoryCardChatId(item, null), first.message_id)}<button type="button" class="mc-bm-more" data-bm-more aria-expanded="false" aria-label="更多操作">⋯</button></div>`
+    + (when ? `<div class="mc-bm-when">${instructionEsc(when)}</div>` : '')
     + `<div class="mc-bm-lines">${memoryBookmarkLines(item, false)}</div>`
     + (item.why ? `<div class="mc-bm-why">为什么记：${instructionEsc(item.why)}</div>` : '')
     + meta
@@ -14953,13 +15017,8 @@ function memoryBookmarkReplace(card, item, chat, editing) {
   card.innerHTML = tmp.firstElementChild.innerHTML;
   wireMemoryBookmark(card, item, chat);
 }
-// 长的原话先收到四行：真被截了才露「展开」。
+// 编辑时每句右上角的 ×：点了直接去掉那一句。
 function wireMemoryBookmarkLines(card, item, chat) {
-  card.querySelectorAll('.mc-bm-line').forEach(line => {
-    const text = line.querySelector('.mc-bm-text'), more = line.querySelector('.mc-bm-expand');
-    more.hidden = !line.classList.contains('open') && text.scrollHeight <= text.clientHeight + 1;
-    more.onclick = () => { const open = line.classList.toggle('open'); more.textContent = open ? '收起' : '展开'; };
-  });
   card.querySelectorAll('[data-bm-del]').forEach(button => button.onclick = async () => {
     const msg = card.querySelector('[data-bm-msg]');
     card.querySelectorAll('[data-bm-del]').forEach(b => b.disabled = true);
@@ -14995,7 +15054,7 @@ function wireMemoryBookmark(card, item, chat) {
   if (source) source.onclick = () => openMemorySource(memoryCardChatId(item, chat), 'bookmark', item.id, item.label || '');
   const del = card.querySelector('[data-bm-delete]');
   if (del) del.onclick = async () => {
-    if (!confirm('删掉这个书签？聊天里的原话不受影响。')) return;
+    if (!confirm('删掉这张记忆卡？聊天里的原话不受影响。')) return;
     del.disabled = true;
     try {
       await memoryJson(memoryBookmarkUrl(item, chat), {method: 'DELETE'});
@@ -15036,8 +15095,13 @@ function memoryBookmarkDraftLabel(item) {
   const empty = item.label_state === 'pending' ? '正在概括…' : '还没有概括，点这里写一句';
   return `<button type="button" class="mc-bmd-label${text ? '' : ' dim'}" data-bmd-label aria-label="改这句概括">${instructionEsc(text || empty)}<span class="mc-bmd-pen" aria-hidden="true">✎</span></button>`;
 }
-// 和书签卡一样排成一小段对话（谁 · 几时）；同一个人十分钟内接着说的不再重复抬头。
-function memoryBookmarkDraftLines(item, picked) {
+// 平常只列圈中的句子（最多五句、每句最多三行），排法和记忆卡一样；
+// 点「调整句子」才摊开前后文、每句前面一个圈，点一句圈进来或去掉。
+function memoryBookmarkDraftLines(item, picked, adjusting) {
+  if (!adjusting) {
+    const chosen = (item.lines || []).filter(line => picked.has(Number(line.rowid))).slice(0, 5);
+    return `<div class="mc-bm-lines">${memoryChatLines(chosen)}</div>`;
+  }
   let prev = null;
   return (item.lines || []).map(line => {
     const cont = prev && prev.role === line.role && Math.abs(Number(line.made || 0) - Number(prev.made || 0)) < 600;
@@ -15051,15 +15115,20 @@ function memoryBookmarkDraftLines(item, picked) {
       + `<span class="mc-bmd-text">${instructionEsc(line.content || '')}</span></span></button>`;
   }).join('');
 }
+// 定位到圈中的第一句
+function memoryBookmarkDraftFirstId(item, picked) {
+  const line = (item.lines || []).find(value => picked.has(Number(value.rowid)));
+  return line ? line.message_id || '' : '';
+}
 function memoryBookmarkDraftView(item) {
   const picked = memoryBookmarkDraftPicked(item);
   return `<article class="mc-card mc-bmd" data-bmd-item="${instructionEsc(item.id)}"><div class="mc-card-view">`
-    + `<div class="mc-bmd-kicker"><span class="mc-bmd-mark" aria-hidden="true"></span>${item.origin === 'manual' ? '你圈的书签' : '推荐书签'}</div>`
+    + `<div class="mc-bmd-top"><div class="mc-bmd-kicker">${item.origin === 'manual' ? '你圈的 · 待确认' : '待确认'}</div>${memoryLocateButton(memoryCardChatId(item, null), memoryBookmarkDraftFirstId(item, picked))}</div>`
     + `<div data-bmd-label-wrap>${memoryBookmarkDraftLabel(item)}</div>`
-    + `<div class="mc-bmd-lines" role="group" aria-label="圈进书签的句子">${memoryBookmarkDraftLines(item, picked)}</div>`
+    + `<div class="mc-bmd-lines" role="group" aria-label="圈进记忆卡的句子">${memoryBookmarkDraftLines(item, picked, false)}</div>`
     + (String(item.why || '').trim() ? `<div class="mc-bm-why">为什么记：${instructionEsc(String(item.why).trim())}</div>` : '')
-    + '<div class="mc-bmd-hint">点一句把它圈进来或去掉</div><div class="ap-msg" data-bmd-msg></div>'
-    + '<div class="mc-actions"><button class="mc-btn primary" type="button" data-bmd-accept>收下</button><button class="mc-btn quiet" type="button" data-bmd-discard>忽略</button></div>'
+    + '<div class="mc-bmd-hint" hidden>点一句把它圈进来或去掉</div><div class="ap-msg" data-bmd-msg></div>'
+    + '<div class="mc-actions"><button class="mc-btn primary" type="button" data-bmd-accept>收下</button><button class="mc-btn quiet" type="button" data-bmd-discard>忽略</button><button class="mc-btn quiet" type="button" data-bmd-adjust aria-pressed="false">调整句子</button></div>'
     + '</div></article>';
 }
 function wireMemoryBookmarkDraft(card, item, chat, cardState) {
@@ -15068,9 +15137,22 @@ function wireMemoryBookmarkDraft(card, item, chat, cardState) {
   const say = (text, bad) => { msg.textContent = text; msg.className = text ? 'ap-msg on' + (bad ? ' bad' : '') : 'ap-msg'; };
   const linesBox = card.querySelector('.mc-bmd-lines');
   const labelWrap = card.querySelector('[data-bmd-label-wrap]');
-  let picked = memoryBookmarkDraftPicked(item), seq = 0, settled = 0;
+  const locate = card.querySelector('[data-mc-locate]');
+  const hint = card.querySelector('.mc-bmd-hint'), adjust = card.querySelector('[data-bmd-adjust]');
+  let picked = memoryBookmarkDraftPicked(item), seq = 0, settled = 0, adjusting = false;
   const sorted = () => [...picked].sort((a, b) => a - b);
-  const renderLines = () => { linesBox.innerHTML = memoryBookmarkDraftLines(item, picked); };
+  const renderLines = () => {
+    linesBox.innerHTML = memoryBookmarkDraftLines(item, picked, adjusting);
+    if (locate) locate.dataset.msg = memoryBookmarkDraftFirstId(item, picked);
+  };
+  // 「调整句子」⇄「完成」：摊开带圈的整段 / 收回只看圈中的几句
+  adjust.onclick = () => {
+    adjusting = !adjusting;
+    adjust.textContent = adjusting ? '完成' : '调整句子';
+    adjust.setAttribute('aria-pressed', String(adjusting));
+    hint.hidden = !adjusting;
+    renderLines();
+  };
   const showLabel = () => {
     labelWrap.innerHTML = memoryBookmarkDraftLabel(item);
     labelWrap.querySelector('[data-bmd-label]').onclick = editLabel;
@@ -15090,6 +15172,7 @@ function wireMemoryBookmarkDraft(card, item, chat, cardState) {
     else picked.add(rowid);
     const on = picked.has(rowid);
     line.classList.toggle('picked', on); line.setAttribute('aria-pressed', String(on));
+    if (locate) locate.dataset.msg = memoryBookmarkDraftFirstId(item, picked);
     card._bmdTouched = Date.now();
     const mine = ++seq;
     try {
@@ -15144,11 +15227,11 @@ function wireMemoryBookmarkDraft(card, item, chat, cardState) {
       await memoryJson(url + '/accept', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({rowids: sorted(), label})});
       cardState.drafts = (cardState.drafts || []).filter(value => value.id !== item.id);
       removeMemoryCard(card, 'review'); updateMemoryTabCount('cards', 1);
-      note('收进书签了');
+      note('收进记忆卡了');
     } catch (e) { accept.disabled = false; discard.disabled = false; say('没有收下：' + e.message, true); }
   };
   discard.onclick = async () => {
-    if (!confirm('忽略这条推荐书签？')) return;
+    if (!confirm('忽略这条推荐记忆卡？')) return;
     accept.disabled = true; discard.disabled = true;
     try {
       await memoryJson(url, {method: 'DELETE'});
@@ -15285,7 +15368,7 @@ function memorySettingsHtml(modelState, cardState, embeddingState, sigilloState,
     + `<div class="ap-section" id="memoryMcpBox"><div class="ap-section-title">跨平台记忆</div><div class="gnote">正在读取…</div></div>`
     + sigilloBlock
     + shopBlock
-    + `<div class="ap-section"><div class="ap-section-title">整理所用模型</div><div class="gnote">用来压缩长期摘要、推荐书签。</div>${modelOptions ? `<select class="ap-in" id="longContextModel" style="margin-top:10px">${modelOptions}</select><div class="ap-msg" id="longContextModelMsg"></div>` : '<div class="gnote">还没有可选模型。先在设置里为供应商添加模型。</div>'}</div>`
+    + `<div class="ap-section"><div class="ap-section-title">整理所用模型</div><div class="gnote">用来压缩长期摘要、推荐记忆卡。</div>${modelOptions ? `<select class="ap-in" id="longContextModel" style="margin-top:10px">${modelOptions}</select><div class="ap-msg" id="longContextModelMsg"></div>` : '<div class="gnote">还没有可选模型。先在设置里为供应商添加模型。</div>'}</div>`
     + `<div class="ap-section"><div class="ap-section-title">向量检索模型</div><div class="gnote">用于记忆卡的语义检索。设置后新采用或编辑的记忆卡会自动生成向量；已有卡片可以一键补全。</div>${eOptions ? `<select class="ap-in" id="embeddingModel" style="margin-top:10px"><option value="">不使用向量检索</option>${eOptions}</select><div class="ap-msg" id="embeddingModelMsg"></div><div class="mc-actions" style="margin-top:8px"><button class="mc-btn" id="embeddingBackfill">为已有卡片补全向量</button></div>` : '<div class="gnote">还没有常用模型。先在设置里把模型加入常用。</div>'}</div>`;
 }
 
@@ -15485,10 +15568,10 @@ async function loadLongContext(quiet) {
     let panel='';
     if(memoryConsoleTab==='summary') panel=memorySummaryHtml(summary);
     if(memoryConsoleTab==='settings') panel=memorySettingsHtml(model,cards,embeddingModel,sigilloState,shopState);
-    if(memoryConsoleTab==='review') panel=`<div class="mc-toolbar mc-review-actions"><button class="mc-btn primary" id="memoryGenerate" ${cardWorking?'disabled':''}>${cardWorking?'正在整理…':'整理还没处理过的聊天'}</button>${drafts.length?`<div class="mc-pair"><button class="mc-btn" id="memoryAcceptAll" ${cardWorking?'disabled':''}>采用全部（${drafts.length}）</button><button class="mc-btn quiet danger" id="memoryDiscardAll" ${cardWorking?'disabled':''}>全部忽略（${drafts.length}）</button></div>`:''}</div>${cards.state&&cards.state.error?`<div class="ap-msg on bad">${instructionEsc(cards.state.error)}</div>`:''}${(cards.state&&cards.state.note&&!cards.state.error)?`<div class="ap-msg on">${instructionEsc(cards.state.note)}</div>`:''}${drafts.length?`<div class="mc-stack">${drafts.map(item=>item.action==='bookmark'?memoryBookmarkDraftView(item):memoryCardView(item,cards.taxonomy,'draft',null,cardById)).join('')}</div>`:memoryEmpty(cardWorking?'正在整理候选':'没有待确认内容',cardWorking?'完成后会自动出现在这里。':'可以让模型检查尚未处理的新分段，推荐的书签会出现在这里，由你逐条收下。')}`;
+    if(memoryConsoleTab==='review') panel=`<div class="mc-toolbar mc-review-actions"><button class="mc-btn primary" id="memoryGenerate" ${cardWorking?'disabled':''}>${cardWorking?'正在整理…':'整理还没处理过的聊天'}</button>${drafts.length?`<div class="mc-pair"><button class="mc-btn" id="memoryAcceptAll" ${cardWorking?'disabled':''}>采用全部（${drafts.length}）</button><button class="mc-btn quiet danger" id="memoryDiscardAll" ${cardWorking?'disabled':''}>全部忽略（${drafts.length}）</button></div>`:''}</div>${cards.state&&cards.state.error?`<div class="ap-msg on bad">${instructionEsc(cards.state.error)}</div>`:''}${(cards.state&&cards.state.note&&!cards.state.error)?`<div class="ap-msg on">${instructionEsc(cards.state.note)}</div>`:''}${drafts.length?`<div class="mc-stack">${drafts.map(item=>item.action==='bookmark'?memoryBookmarkDraftView(item):memoryCardView(item,cards.taxonomy,'draft',null,cardById)).join('')}</div>`:memoryEmpty(cardWorking?'正在整理候选':'没有待确认内容',cardWorking?'完成后会自动出现在这里。':'可以让模型检查尚未处理的新分段，推荐的记忆卡会出现在这里，由你逐条收下。')}`;
     // 全部 / 卡片 / 书签：还没有书签时不摆出来，免得多一排用不上的东西
-    const kindFilter=(Number(counts.bookmarks||0)||memoryConsoleKind!=='all')?`<div class="mc-kind-filter" role="group" aria-label="按种类筛选">${[['all','全部'],['cards','卡片'],['bookmarks','书签']].map(([key,label])=>`<button type="button" class="mc-chip${memoryConsoleKind===key?' on':''}" data-mc-kind="${key}" aria-pressed="${memoryConsoleKind===key}">${label}${key==='bookmarks'&&counts.bookmarks?`<span class="mc-kind-n">${Number(counts.bookmarks)}</span>`:''}</button>`).join('')}</div>`:'';
-    if(memoryConsoleTab==='cards') panel=`${(()=>{ const lastUse=cards.last_injection; if(!lastUse||!(lastUse.items||[]).length) return ''; /* 最近一次带入是「结果」不是设置：放记忆卡顶上，折叠着不挡翻卡 */ return `<details class="mc-used-fold"><summary>最近一次带入 · ${instructionEsc(memoryDate(lastUse.used_at))} · ${lastUse.items.length} 条</summary><div class="mc-stack mc-used-scroll" style="margin-top:10px">${lastUse.items.map(item=>memoryCardView(item,cards.taxonomy,'used')).join('')}</div></details>`; })()}${memorySearchOpen?`<div class="mc-search-panel"><form class="mc-search-box" id="memorySearchForm" role="search"><select id="memoryStatus" aria-label="按状态筛选">${[['all','全部'],['active','可被挑选'],['hidden','已隐藏'],['high','固定保留'],['archived','已归档'+(counts.archived?' '+counts.archived:'')]].map(([key,label])=>`<option value="${key}"${memoryConsoleFilter===key?' selected':''}>${label}</option>`).join('')}</select><input id="memorySearch" type="search" enterkeyhint="search" placeholder="搜索记忆内容" value="${instructionEsc(memorySearchDraft)}"><button type="submit" class="mc-search-go" aria-label="搜索"><span class="ic" data-i="search"></span></button></form><div class="mc-filter-chips" role="group" aria-label="按类别筛选">${[['','全部类别'],...Object.entries(cards.taxonomy.topics||{})].map(([key,label])=>`<button type="button" class="mc-chip${memoryConsoleTopic===key?' on':''}" data-mc-topic="${key}">${instructionEsc(label)}</button>`).join('')}</div></div>`:''}${kindFilter}${memoryConsoleThread?`<div class="mc-filter-chips mc-thread-filter" role="group" aria-label="按事件筛选"><button type="button" class="mc-chip on" id="memoryThreadClear" aria-label="不再只看这件事">事件：${instructionEsc(memoryConsoleThread)} ×</button></div>`:''}<div id="memoryNewSlot"></div>${pageItems.length?`<div class="mc-stack">${pageItems.map(item=>item.kind==='bookmark'?memoryBookmarkView(item):memoryCardView(item,cards.taxonomy,'card',recentIds)).join('')}</div>${totalShown>pageItems.length?`<button type="button" class="mc-btn mc-more" id="memoryMore">再显示 ${Math.min(MEMORY_PAGE,totalShown-pageItems.length)} 条 · 还有 ${totalShown-pageItems.length} 条</button>`:''}`:(searching?`<div class="mc-empty"><strong>没有符合条件的记忆</strong>换个关键词或筛选条件看看。</div>`:memoryConsoleKind==='bookmarks'?memoryEmpty('还没有书签','在聊天里点一条消息，⋯ 里点「选择消息」，勾上几句再点「收进记忆」。'):memoryEmpty('还没有正式记忆卡','先到“待确认”生成候选，并逐条采用。'))}`;
+    const kindFilter=(Number(counts.bookmarks||0)||memoryConsoleKind!=='all')?`<div class="mc-kind-filter" role="group" aria-label="按种类筛选">${[['all','全部'],['cards','概括'],['bookmarks','原话']].map(([key,label])=>`<button type="button" class="mc-chip${memoryConsoleKind===key?' on':''}" data-mc-kind="${key}" aria-pressed="${memoryConsoleKind===key}">${label}${key==='bookmarks'&&counts.bookmarks?`<span class="mc-kind-n">${Number(counts.bookmarks)}</span>`:''}</button>`).join('')}</div>`:'';
+    if(memoryConsoleTab==='cards') panel=`${(()=>{ const lastUse=cards.last_injection; if(!lastUse||!(lastUse.items||[]).length) return ''; /* 最近一次带入是「结果」不是设置：放记忆卡顶上，折叠着不挡翻卡 */ return `<details class="mc-used-fold"><summary>最近一次带入 · ${instructionEsc(memoryDate(lastUse.used_at))} · ${lastUse.items.length} 条</summary><div class="mc-stack mc-used-scroll" style="margin-top:10px">${lastUse.items.map(item=>memoryCardView(item,cards.taxonomy,'used')).join('')}</div></details>`; })()}${memorySearchOpen?`<div class="mc-search-panel"><form class="mc-search-box" id="memorySearchForm" role="search"><select id="memoryStatus" aria-label="按状态筛选">${[['all','全部'],['active','可被挑选'],['hidden','已隐藏'],['high','固定保留'],['archived','已归档'+(counts.archived?' '+counts.archived:'')]].map(([key,label])=>`<option value="${key}"${memoryConsoleFilter===key?' selected':''}>${label}</option>`).join('')}</select><input id="memorySearch" type="search" enterkeyhint="search" placeholder="搜索记忆内容" value="${instructionEsc(memorySearchDraft)}"><button type="submit" class="mc-search-go" aria-label="搜索"><span class="ic" data-i="search"></span></button></form><div class="mc-filter-chips" role="group" aria-label="按类别筛选">${[['','全部类别'],...Object.entries(cards.taxonomy.topics||{})].map(([key,label])=>`<button type="button" class="mc-chip${memoryConsoleTopic===key?' on':''}" data-mc-topic="${key}">${instructionEsc(label)}</button>`).join('')}</div></div>`:''}${kindFilter}${memoryConsoleThread?`<div class="mc-filter-chips mc-thread-filter" role="group" aria-label="按事件筛选"><button type="button" class="mc-chip on" id="memoryThreadClear" aria-label="不再只看这件事">事件：${instructionEsc(memoryConsoleThread)} ×</button></div>`:''}<div id="memoryNewSlot"></div>${pageItems.length?`<div class="mc-stack">${pageItems.map(item=>item.kind==='bookmark'?memoryBookmarkView(item):memoryCardView(item,cards.taxonomy,'card',recentIds)).join('')}</div>${totalShown>pageItems.length?`<button type="button" class="mc-btn mc-more" id="memoryMore">再显示 ${Math.min(MEMORY_PAGE,totalShown-pageItems.length)} 条 · 还有 ${totalShown-pageItems.length} 条</button>`:''}`:(searching?`<div class="mc-empty"><strong>没有符合条件的记忆</strong>换个关键词或筛选条件看看。</div>`:memoryConsoleKind==='bookmarks'?memoryEmpty('还没有记忆卡','在聊天里点一条消息，⋯ 里点「选择消息」，勾上几句再点「收进记忆」。'):memoryEmpty('还没有正式记忆卡','先到“待确认”生成候选，并逐条采用。'))}`;
     
     body.innerHTML=`<div class="mc-intro"><h1>${instructionEsc(chat.name||'新对话')}</h1><p>记忆卡把重要细节拆成可以管理的小条目；摘要维持这段关系的连续性。</p><div class="mc-safety${cards.injection_enabled?'':' off'}"><span class="ic" data-i="${cards.injection_enabled?'check':'x'}"></span><span>${cards.injection_enabled?'按需记忆已开启：每轮最多带入 5 条相关卡片；隐藏、归档和过期内容会自动排除。':'按需记忆已暂停：AI 仍会看到长期摘要和最近原文，但不会看到记忆卡。'}</span></div></div><div class="mc-tabs" role="tablist" aria-label="记忆管理">${tabHtml}</div><section class="mc-panel${(memoryConsoleTab==='summary'||memoryConsoleTab==='settings')?' mc-flat':''}" role="tabpanel">${panel}</section>`;
     if(quiet) body.scrollTop=keepScroll;
@@ -15503,7 +15586,7 @@ async function loadLongContext(quiet) {
     body.querySelectorAll('[data-mc-kind]').forEach(chip=>chip.onclick=()=>{ const kind=chip.dataset.mcKind; if(kind===memoryConsoleKind)return; memoryConsoleKind=kind; if(kind==='bookmarks'){ memoryConsoleTopic=''; memoryConsoleThread=''; if(!['all','active'].includes(memoryConsoleFilter))memoryConsoleFilter='all'; } memoryCardLimit=MEMORY_PAGE; loadLongContext(true); });
     const generate=document.getElementById('memoryGenerate'); if(generate&&!cardWorking)generate.onclick=async()=>{generate.disabled=true;generate.textContent='正在开始…';try{await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-cards/generate',{method:'POST'});loadLongContext();}catch(e){generate.disabled=false;generate.textContent='整理还没处理过的聊天';alert('没有开始：'+e.message);}};
     const discardAll=document.getElementById('memoryDiscardAll'); if(discardAll&&!cardWorking)discardAll.onclick=async()=>{if(!confirm('忽略全部 '+drafts.length+' 条待确认？它们不会收进记忆，这些分段也不会再重新整理。'))return;discardAll.disabled=true;discardAll.textContent='正在忽略…';try{const result=await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-card-drafts/discard-all',{method:'POST'});note('（已忽略 '+result.discarded+' 条候选）');loadLongContext();}catch(e){discardAll.disabled=false;discardAll.textContent='全部忽略（'+drafts.length+'）';alert('没有全部忽略：'+e.message);}};
-    const acceptAll=document.getElementById('memoryAcceptAll'); if(acceptAll&&!cardWorking)acceptAll.onclick=async()=>{if(!confirm('采用全部 '+drafts.length+' 条待确认？推荐的书签按现在圈的句子收下，卡片按当前内容成为正式记忆卡。'))return;acceptAll.disabled=true;acceptAll.textContent='正在采用…';try{const result=await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-card-drafts/accept-all',{method:'POST'});note('（已采用 '+result.accepted+' 条记忆）');document.querySelectorAll('.mc-card').forEach(c=>removeMemoryCard(c,'review'));updateMemoryTabCount('cards',result.accepted);acceptAll.remove();}catch(e){acceptAll.disabled=false;acceptAll.textContent='采用全部（'+drafts.length+'）';alert('没有全部采用：'+e.message);}};
+    const acceptAll=document.getElementById('memoryAcceptAll'); if(acceptAll&&!cardWorking)acceptAll.onclick=async()=>{if(!confirm('采用全部 '+drafts.length+' 条待确认？推荐的记忆卡按现在圈的句子收下，卡片按当前内容成为正式记忆卡。'))return;acceptAll.disabled=true;acceptAll.textContent='正在采用…';try{const result=await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-card-drafts/accept-all',{method:'POST'});note('（已采用 '+result.accepted+' 条记忆）');document.querySelectorAll('.mc-card').forEach(c=>removeMemoryCard(c,'review'));updateMemoryTabCount('cards',result.accepted);acceptAll.remove();}catch(e){acceptAll.disabled=false;acceptAll.textContent='采用全部（'+drafts.length+'）';alert('没有全部采用：'+e.message);}};
     // 手动加卡：在列表上面摊开一张空表单，分类全自己选；正文原样存，不带日期。
     const newSlot=document.getElementById('memoryNewSlot');
     const headSearch=document.getElementById('memorySearchBtn');
@@ -17095,7 +17178,7 @@ function memPickCard(item) {
     ? (item.label || '') + ((item.lines || []).length ? '\n' + item.lines.map(l => l.content).join(' / ') : '')
     : (item.content || '');
   b.appendChild(text);
-  const tag = item.kind === 'bookmark' ? '书签' : memPickTag(item);
+  const tag = item.kind === 'bookmark' ? '记忆卡' : memPickTag(item);
   if (tag) { const t = document.createElement('span'); t.className = 'mp-tag'; t.textContent = tag; b.appendChild(t); }
   const check = document.createElement('span');
   check.className = 'mp-check'; check.setAttribute('aria-hidden', 'true');

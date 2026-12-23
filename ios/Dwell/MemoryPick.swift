@@ -186,7 +186,7 @@ struct MemoryPickSheet: View {
                             .font(.system(size: 12.5))
                             .foregroundStyle(Theme.dim)
                             .lineLimit(open ? nil : 2)
-                        Text("书签")
+                        Text("原话")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Theme.accent)
                     } else if !card.thread.isEmpty {

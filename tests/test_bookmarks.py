@@ -145,7 +145,7 @@ class BookmarkTest(unittest.TestCase):
         picked = main.select_memory_cards(pool, "布丁又来吵我了", limit=5)
         self.assertEqual(picked[0]["id"], item["id"])
         line = main._memory_card_line(picked[0])
-        self.assertIn("Morry 收藏的原话", line)
+        self.assertIn("记忆卡（当时的原话）", line)
         self.assertIn("Morry：布丁今天早上六点又把我床头的水碰翻了", line)
 
     def test_the_memory_list_can_show_cards_bookmarks_or_both(self):
