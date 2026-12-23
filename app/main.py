@@ -2060,7 +2060,11 @@ def _chat_stable_message_parts(
                        "今后有多个独立想法时请用独立段落表达；不要用单个空格把完整句子串在一起。",
         }]
     # 贴表情、引用不做成工具：写在回复里的记号，系统边说边处理（见 reply_marks）。
-    format_preference = format_preference + [{"role": "system", "content": REPLY_MARKS_GUIDE}]
+    format_preference = format_preference + [{"role": "system", "content": REPLY_MARKS_GUIDE}, {
+        "role": "system",
+        "content": "【聊天记录里的日期】每天第一句话前面有一行「—— 12月22日 周一 ——」，是系统按发送时间标的"
+                   "（北京时间，0 点算新的一天），用来分清哪些话是哪天说的。你回复时不用写这种行。",
+    }]
     format_preference = format_preference + _skills_message(chat_id)
     overview = _chat_overview(chat_id)
     memory_messages = []
@@ -2100,6 +2104,29 @@ def _quote_prefix(row: dict, assistant_name: str) -> str:
     return f"（引用 {who}{when} 的话：{text}）\n"
 
 
+DAY_MARKER_SINCE_KEY = "day_marker_since"
+_WEEKDAYS = "一二三四五六日"
+
+
+def _day_marker(made: int) -> str:
+    day = datetime.fromtimestamp(int(made), db.CN_TZ)
+    return f"—— {day.month}月{day.day}日 周{_WEEKDAYS[day.weekday()]} ——\n"
+
+
+def _day_marker_since() -> int:
+    """从哪一刻起的消息才标日期（2026-12 加上这个功能那一刻）。
+
+    更早的那些原样不动：Claude Code 那条通道按原文对齐续会话，旧消息一改，
+    它就得从头重读一遍整段。只标新消息，旧的慢慢滑出窗口就行。
+    """
+    raw = db.setting_get(DAY_MARKER_SINCE_KEY, "")
+    if raw.isdigit():
+        return int(raw)
+    now = int(time.time())
+    db.setting_set(DAY_MARKER_SINCE_KEY, str(now))
+    return now
+
+
 def _chat_history_messages_from_rows(rows: list[dict]) -> list[dict]:
     names: dict[str, str] = {}
 
@@ -2108,13 +2135,24 @@ def _chat_history_messages_from_rows(rows: list[dict]) -> list[dict]:
             names[chat_id] = db.assistant_name(db.chat_assistant(chat_id)) if chat_id else "Cloudy"
         return names[chat_id]
 
-    return [
-        {"role": item["role"],
-         "content": _quote_prefix(item, name(str(item.get("chat_id") or ""))) + item["content"]
-         if item.get("quote_json") else item["content"]}
-        for item in rows
-        if item.get("content") and item.get("role") in {"user", "assistant", "system"}
-    ]
+    since = _day_marker_since()
+    out = []
+    last_day = None
+    for item in rows:
+        if not (item.get("content") and item.get("role") in {"user", "assistant", "system"}):
+            continue
+        content = item["content"]
+        if item.get("quote_json"):
+            content = _quote_prefix(item, name(str(item.get("chat_id") or ""))) + content
+        # 每天（0 点起）第一句前面标一行日期，窗口里最早那句也标：不然昨天和今天的话挨在一起，他分不出来。
+        made = int(item.get("made") or 0)
+        if made:
+            day = datetime.fromtimestamp(made, db.CN_TZ).date()
+            if day != last_day and made >= since:
+                content = _day_marker(made) + content
+            last_day = day
+        out.append({"role": item["role"], "content": content})
+    return out
 
 
 def _history_start(chat_id: str, base: int) -> int:

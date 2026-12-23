@@ -81,7 +81,7 @@ class VoiceReplyFlowTest(unittest.TestCase):
         self.assertNotIn(main.VOICE_REPLY_PROMPT, system_text)
         last = self.sent[0][-1]
         self.assertEqual(last["role"], "user")
-        self.assertEqual(last["content"][0]["text"], "想你了")
+        self.assertTrue(last["content"][0]["text"].endswith("想你了"))
         self.assertEqual(last["content"][-1]["text"], main.VOICE_REPLY_PROMPT)
         events = main._event_log.get(self.chat["id"], [])
         self.assertTrue(any(
