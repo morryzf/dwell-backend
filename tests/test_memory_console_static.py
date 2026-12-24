@@ -93,7 +93,9 @@ class MemoryConsoleStaticTest(unittest.TestCase):
         self.assertNotIn("收进记忆了，正在概括这段在讲什么", self.html)
 
     def test_bookmark_speaker_is_morry(self):
-        self.assertIn("line.role === 'user' ? 'Morry' : assistantName", self.html)
+        # 原话不写名字了：靠哪边就是谁说的（她的气泡靠右）
+        self.assertIn("const me = line.role === 'user';", self.html)
+        self.assertNotIn('class="mc-bm-who"', self.html)
         self.assertNotIn("line.role === 'user' ? '我' : assistantName", self.html)
 
 

@@ -28,7 +28,7 @@ struct BookmarkCardView: View {
                 }
             }
             // 只露前几句、每句最多三行；全部的在「看原文」里。
-            MemoryChatLines(lines: Array(card.lines.prefix(Self.previewLines)), assistantName: assistantName)
+            MemoryChatLines(lines: Array(card.lines.prefix(Self.previewLines)))
             if !card.why.isEmpty {
                 Text("为什么记：" + card.why)
                     .font(.system(size: 13))
@@ -344,13 +344,13 @@ struct BookmarkSuggestionView: View {
 
             if adjusting {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(card.lines.enumerated()), id: \.element.id) { index, line in
-                        lineRow(line, named: index == 0 || card.lines[index - 1].role != line.role)
+                    ForEach(card.lines) { line in
+                        lineRow(line)
                     }
                 }
             } else {
                 // 平时只列圈中的几句，最多 5 句。
-                MemoryChatLines(lines: Array(chosen.prefix(5)), assistantName: assistantName)
+                MemoryChatLines(lines: Array(chosen.prefix(5)))
                 if chosen.count > 5 {
                     Text("还有 \(chosen.count - 5) 句")
                         .font(.system(size: 11.5))
@@ -370,16 +370,17 @@ struct BookmarkSuggestionView: View {
                     .foregroundStyle(Theme.dim)
             }
 
+            // 调整在左，收下 / 忽略靠右，收下在最右边、拇指最顺手的地方。
             HStack(spacing: 8) {
-                Button("收下") { onKeep(picked.sorted(), card.content) }
-                    .buttonStyle(MemoryButtonStyle(kind: .primary))
-                Button("忽略", action: onIgnore)
-                    .buttonStyle(MemoryButtonStyle(kind: .quiet))
-                Spacer()
                 Button(adjusting ? "完成" : "调整句子") {
                     withAnimation(.easeOut(duration: 0.2)) { adjusting.toggle() }
                 }
                 .buttonStyle(MemoryButtonStyle(kind: adjusting ? .normal : .quiet))
+                Spacer()
+                Button("忽略", action: onIgnore)
+                    .buttonStyle(MemoryButtonStyle(kind: .quiet))
+                Button("收下") { onKeep(picked.sorted(), card.content) }
+                    .buttonStyle(MemoryButtonStyle(kind: .primary))
             }
         }
         .padding(16)
@@ -394,32 +395,19 @@ struct BookmarkSuggestionView: View {
     /// 圈中的那几句，按原来的先后。
     private var chosen: [BookmarkLine] { card.lines.filter { picked.contains($0.rowid) } }
 
-    private func lineRow(_ line: BookmarkLine, named: Bool) -> some View {
+    private func lineRow(_ line: BookmarkLine) -> some View {
         let on = picked.contains(line.rowid)
         return Button {
             toggle(line)
         } label: {
-            HStack(alignment: .top, spacing: 9) {
+            HStack(alignment: .center, spacing: 9) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15))
                     .foregroundStyle(on ? Theme.accent : Theme.dim.opacity(0.6))
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    if named {
-                        Text(line.role == "user" ? "Morry" : assistantName)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    Text(line.content)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(on ? 8 : 2)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
+                MemoryLineView(line: line, lineLimit: on ? 8 : 2)
             }
             .opacity(on ? 1 : 0.5)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -443,32 +431,56 @@ struct BookmarkSuggestionView: View {
 /// 卡上的几句原话：像聊天页一样，Morry 的靠右、他的靠左；同一个人连着说只在第一句上写名字。
 struct MemoryChatLines: View {
     let lines: [BookmarkLine]
-    let assistantName: String
-    var lineLimit: Int? = 3
+    var lineLimit: Int = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                let me = line.role == "user"
-                let named = index == 0 || lines[index - 1].role != line.role
-                VStack(alignment: me ? .trailing : .leading, spacing: 2) {
-                    if named {
-                        Text(me ? "Morry" : assistantName)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.dim)
-                    }
-                    Text(line.content)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(lineLimit)
-                        .multilineTextAlignment(me ? .trailing : .leading)
-                }
-                // 两边各让出一点，一眼看出是两个人。
-                .padding(me ? Edge.Set.leading : Edge.Set.trailing, 28)
-                .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
-                .padding(.top, named && index > 0 ? 4 : 0)
+                MemoryLineView(line: line, lineLimit: lineLimit)
+                    // 换人说话时多空一点。
+                    .padding(.top, index > 0 && lines[index - 1].role != line.role ? 4 : 0)
             }
         }
+    }
+}
+
+/// 记忆卡里的一句：她的是靠右的纯色气泡（用她聊天页气泡的颜色），他的靠左、不加气泡。
+/// *…* 跟聊天页一样画成淡一点的斜体，不露星号。
+struct MemoryLineView: View {
+    let line: BookmarkLine
+    var lineLimit: Int = 3
+    @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var appearance = Appearance.shared
+
+    var body: some View {
+        let me = line.role == "user"
+        let style = appearance.style("me", scheme == .dark ? "dark" : "light")
+        let color = me ? style.textColor : Theme.text
+        let rendered = Bubble.render(line.content)
+        Group {
+            if Bubble.hasEmphasis(rendered) {
+                SlantedText(text: rendered, color: UIColor(color), lines: lineLimit, size: 14)
+            } else {
+                Text(rendered)
+                    .font(.system(size: 14))
+                    .lineSpacing(3)
+                    .foregroundStyle(color)
+                    .lineLimit(lineLimit > 0 ? lineLimit : nil)
+            }
+        }
+        .padding(.horizontal, me ? 12 : 0)
+        .padding(.vertical, me ? 7 : 0)
+        .background {
+            if me {
+                RoundedRectangle(cornerRadius: min(style.radius, 16), style: .continuous)
+                    // 聊天页的气泡是半透明的玻璃，放在卡上会淡得看不见：这里用同一个颜色，但不透明。
+                    .fill(Color(hexString: style.background))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(me ? Edge.Set.leading : Edge.Set.trailing, me ? 40 : 16)
+        .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
+        .accessibilityLabel((me ? "Morry：" : "") + line.content)
     }
 }
 
