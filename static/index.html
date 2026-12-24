@@ -397,11 +397,11 @@ html[data-theme="dark"] .glass,
   .mdh2 { font-size: 22px; }
   .mdh3 { font-size: 18.5px; }
   
-  #log .gu strong, .bubble strong { font-weight: 700; }
-  #log .gu s, .bubble s { opacity: .55; }
+  #log .gu strong, .bubble strong, .mc-bm-text strong { font-weight: 700; }
+  #log .gu s, .bubble s, .mc-bm-text s { opacity: .55; }
   /* *斜体* 在气泡里是「小声说」：比正文淡一截。跟着气泡自己的字色走，
      自定义字色、暗色都不用另配；不用 opacity，免得连带里面的表情一起发灰 */
-  #log .gu em, #log .bubble em { font-style: italic; color: color-mix(in srgb, currentColor 60%, transparent); }
+  #log .gu em, #log .bubble em, .mc-bm-text em { font-style: italic; color: color-mix(in srgb, currentColor 60%, transparent); }
   .mdcode {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: .9em; padding: 1px 5px; border-radius: 5px;
@@ -3958,14 +3958,22 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   /* 只写一个时间：第一句的 */
   .mc-bm-when { margin-top: 2px; color: var(--dim); font-size: 11.5px; line-height: 1.4; font-variant-numeric: tabular-nums; }
   .mc-bm-lines { display: grid; gap: 8px; margin-top: 10px; padding-left: 11px; border-left: 2px solid color-mix(in srgb, var(--accent-soft) 60%, var(--line)); }
-  .mc-bm-line { position: relative; min-width: 0; }
+  /* 和聊天页一样：Morry 的是靠右的实色气泡（左边留 40px），对方的靠左、不套气泡（右边留 16px）；
+     不写名字，同一个人连着说只隔 4px，换人隔 8px */
+  .mc-bm-line { position: relative; display: flex; min-width: 0; padding-right: 16px; }
   .mc-bm-line.cont { margin-top: -4px; }
-  /* 和聊天页一样：Morry 的靠右，对方的靠左；换人才写名字 */
-  .mc-bm-line.me { text-align: right; }
-  .mc-bm-who { color: var(--dim); font-size: 11.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-  .mc-bm-text { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-  .mc-bm.editing .mc-bm-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .mc-bm-line.me { justify-content: flex-end; padding-left: 40px; padding-right: 0; }
+  .mc-bm-text { display: block; min-width: 0; max-width: 100%; box-sizing: border-box; text-align: left;
+    font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+  /* 她的气泡：底色、字色、圆角都吃聊天页她那边的 --msg-me-*（跟着亮/暗两套走），圆角最多 16px；
+     聊天页的底色是半透明的玻璃，这里垫一层 --user-bubble 变成实色 */
+  .mc-bm-line.me .mc-bm-text, .mc-bmd-line.me .mc-bm-text { padding: 7px 12px;
+    color: var(--msg-me-text, var(--text));
+    background: linear-gradient(var(--msg-me-bg, transparent), var(--msg-me-bg, transparent)), var(--user-bubble);
+    border-radius: min(16px, var(--msg-me-radius, 16px)); }
+  /* 三行截断截在气泡里面那层上，气泡的内边距不会漏出第四行 */
+  .mc-bm-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .mc-bm.editing .mc-bm-clamp, .mc-bmd-line.picked .mc-bm-clamp { display: block; -webkit-line-clamp: unset; overflow: visible; }
   /* 定位针：图标 16px，点按区 44px（负边距收回去，不把标题行撑高） */
   .mc-locate { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px -6px; padding: 0; border-radius: 12px; color: var(--dim);
     transition: transform 120ms var(--mc-ease-out), background-color 160ms var(--mc-ease-out), color 160ms var(--mc-ease-out); }
@@ -4010,15 +4018,19 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .mc-bmd-lines { display: grid; gap: 2px; margin-top: 10px; }
   .mc-bmd-line { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 6px 4px; border-radius: 10px; text-align: left; opacity: .5;
     transition: opacity 180ms var(--mc-ease-out), background-color 160ms var(--mc-ease-out); }
+  .mc-bmd-line.cont { padding-top: 2px; }
   .mc-bmd-line.picked { opacity: 1; }
   .mc-bmd-line:active { background: color-mix(in srgb, var(--dim) 10%, transparent); }
-  .mc-bmd-check { position: relative; flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--dim); }
+  .mc-bmd-check { position: relative; flex: none; width: 16px; height: 16px; margin-top: 4px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--dim); }
   .mc-bmd-line.picked .mc-bmd-check { background: var(--accent); box-shadow: none; }
   .mc-bmd-line.picked .mc-bmd-check::after { content: ''; position: absolute; left: 5.5px; top: 3px; width: 3.5px; height: 7px; border: solid #fff; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
-  .mc-bmd-body { display: block; flex: 1; min-width: 0; }
-  .mc-bmd-body .mc-bm-who { display: block; }
-  .mc-bmd-text { display: block; font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-  .mc-bmd-line:not(.picked) .mc-bmd-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* 圈后面那句和上面排法一样：她的气泡靠右，他的靠左 */
+  .mc-bmd-body { display: flex; flex: 1; min-width: 0; padding-right: 16px; }
+  .mc-bmd-line.me .mc-bmd-body { justify-content: flex-end; padding-left: 40px; padding-right: 0; }
+  .mc-bmd-line.me .mc-bmd-check { margin-top: 9px; }
+  .mc-bmd-line:not(.picked) .mc-bm-clamp { -webkit-line-clamp: 2; }
+  /* 调整句子 / 完成 在左；忽略、收下 靠右，收下在最右 */
+  .mc-bmd-actions [data-bmd-discard] { margin-left: auto; }
   .mc-bmd-hint { margin-top: 8px; color: var(--dim); font-size: 12px; }
   .mc-bmd .ap-msg { margin-top: 8px; }
   @media (prefers-reduced-motion: reduce) { .mc-bmd-line { transition-duration: 0.01ms; } }
@@ -14961,8 +14973,9 @@ function memoryBookmarkLabel(item, animate) {
   if (item.label) return `<div class="mc-bm-label${enter}">${instructionEsc(item.label)}</div>`;
   return `<div class="mc-bm-label dim${enter}">${item.label_state === 'error' ? '没概括出来，点编辑自己写一句' : '还没有概括'}</div>`;
 }
-// 原话排成和聊天一样的一小段对话：Morry 的靠右，对方的靠左；换了人才写名字。
+// 原话排成和聊天一样的一小段对话：Morry 的是靠右的实色气泡，对方的靠左、不套气泡；不写名字，换人时空大一点。
 // 列表里只露前三句、每句最多三行（全文点「看原文」）；编辑时全部列出来，好逐句去掉。
+// 气泡里套一层 .mc-bm-clamp 来截三行：直接在带内边距的气泡上截，第四行会从底边距里露出来。
 function memoryChatLines(lines, opts) {
   const o = opts || {};
   let prev = null;
@@ -14970,13 +14983,21 @@ function memoryChatLines(lines, opts) {
     const cont = prev && prev.role === line.role;
     prev = line;
     const me = line.role === 'user';
-    const who = me ? 'Morry' : assistantName;
     return `<div class="mc-bm-line${me ? ' me' : ''}${cont ? ' cont' : ''}" data-bm-line="${instructionEsc(line.message_id)}">`
-      + (cont ? '' : `<div class="mc-bm-who">${instructionEsc(who)}</div>`)
-      + `<div class="mc-bm-text">${instructionEsc(line.content || '')}</div>`
+      + memoryLineText(line.content)
       + (o.del ? `<button type="button" class="mc-bm-del" data-bm-del="${instructionEsc(line.message_id)}" aria-label="去掉这一句">×</button>` : '')
       + '</div>';
   }).join('');
+}
+// 一句原话的正文：*动作* 和聊天页一样变成淡一截的斜体（还有 **粗**、`码`、~~划掉~~）。
+// 复用聊天气泡的 appendInline——全用 createElement / textContent 拼，原文里的尖括号不会变成标签。
+function memoryLineHtml(text) {
+  const box = document.createElement('span');
+  appendInline(box, String(text == null ? '' : text));
+  return box.innerHTML;
+}
+function memoryLineText(text) {
+  return `<span class="mc-bm-text"><span class="mc-bm-clamp">${memoryLineHtml(text)}</span></span>`;
 }
 function memoryBookmarkLines(item, editing) {
   const lines = item.lines || [];
@@ -15102,17 +15123,16 @@ function memoryBookmarkDraftLines(item, picked, adjusting) {
     const chosen = (item.lines || []).filter(line => picked.has(Number(line.rowid))).slice(0, 5);
     return `<div class="mc-bm-lines">${memoryChatLines(chosen)}</div>`;
   }
+  // 摊开时也和上面一样排：圈在最左，她的气泡靠右、他的靠左；不写名字和时间
   let prev = null;
   return (item.lines || []).map(line => {
-    const cont = prev && prev.role === line.role && Math.abs(Number(line.made || 0) - Number(prev.made || 0)) < 600;
+    const cont = prev && prev.role === line.role;
     prev = line;
-    const who = line.role === 'user' ? 'Morry' : assistantName;
-    const when = memorySourceTime(line.made);
+    const me = line.role === 'user';
     const on = picked.has(Number(line.rowid));
-    return `<button type="button" class="mc-bmd-line${on ? ' picked' : ''}" data-bmd-row="${Number(line.rowid)}" aria-pressed="${on}">`
+    return `<button type="button" class="mc-bmd-line${me ? ' me' : ''}${cont ? ' cont' : ''}${on ? ' picked' : ''}" data-bmd-row="${Number(line.rowid)}" aria-pressed="${on}">`
       + '<span class="mc-bmd-check" aria-hidden="true"></span><span class="mc-bmd-body">'
-      + (cont ? '' : `<span class="mc-bm-who">${instructionEsc(who)}${when ? ' · ' + instructionEsc(when) : ''}</span>`)
-      + `<span class="mc-bmd-text">${instructionEsc(line.content || '')}</span></span></button>`;
+      + memoryLineText(line.content) + '</span></button>';
   }).join('');
 }
 // 定位到圈中的第一句
@@ -15128,7 +15148,7 @@ function memoryBookmarkDraftView(item) {
     + `<div class="mc-bmd-lines" role="group" aria-label="圈进记忆卡的句子">${memoryBookmarkDraftLines(item, picked, false)}</div>`
     + (String(item.why || '').trim() ? `<div class="mc-bm-why">为什么记：${instructionEsc(String(item.why).trim())}</div>` : '')
     + '<div class="mc-bmd-hint" hidden>点一句把它圈进来或去掉</div><div class="ap-msg" data-bmd-msg></div>'
-    + '<div class="mc-actions"><button class="mc-btn primary" type="button" data-bmd-accept>收下</button><button class="mc-btn quiet" type="button" data-bmd-discard>忽略</button><button class="mc-btn quiet" type="button" data-bmd-adjust aria-pressed="false">调整句子</button></div>'
+    + '<div class="mc-actions mc-bmd-actions"><button class="mc-btn quiet" type="button" data-bmd-adjust aria-pressed="false">调整句子</button><button class="mc-btn quiet" type="button" data-bmd-discard>忽略</button><button class="mc-btn primary" type="button" data-bmd-accept>收下</button></div>'
     + '</div></article>';
 }
 function wireMemoryBookmarkDraft(card, item, chat, cardState) {

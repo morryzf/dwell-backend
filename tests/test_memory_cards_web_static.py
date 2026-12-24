@@ -40,9 +40,18 @@ class MemoryCardsWebStaticTest(unittest.TestCase):
         self.assertNotIn("mc-bm-expand", self.code)
         self.assertIn('class="mc-bm-when"', self.code)
         self.assertIn("memoryChatLines(lines.slice(0, 3))", self.code)
-        self.assertIn(".mc-bm-line.me { text-align: right; }", self.code)
+        self.assertIn(".mc-bm-line.me { justify-content: flex-end; padding-left: 40px;", self.code)
         self.assertIn("-webkit-line-clamp: 3;", self.code)
         self.assertIn("const cont = prev && prev.role === line.role;", self.code)
+        # 她的句子是实色气泡，吃聊天页她那边的气泡变量，圆角最多 16px
+        self.assertIn("color: var(--msg-me-text, var(--text));", self.code)
+        self.assertIn("border-radius: min(16px, var(--msg-me-radius, 16px));", self.code)
+        # 不写名字、不写每句的时间
+        self.assertNotIn("mc-bm-who", self.code)
+        # *动作* 复用聊天气泡的 appendInline 变成斜体，截断截在气泡里面那层
+        self.assertIn("appendInline(box, String(text == null ? '' : text));", self.code)
+        self.assertIn('<span class="mc-bm-text"><span class="mc-bm-clamp">', self.code)
+        self.assertIn(".mc-bm-text em { font-style: italic;", self.code)
 
     def test_pending_bookmark_drafts(self):
         self.assertIn("'你圈的 · 待确认' : '待确认'", self.code)
@@ -50,6 +59,9 @@ class MemoryCardsWebStaticTest(unittest.TestCase):
         self.assertIn("adjust.textContent = adjusting ? '完成' : '调整句子'", self.code)
         self.assertIn("filter(line => picked.has(Number(line.rowid))).slice(0, 5)", self.code)
         self.assertIn('<div class="mc-bmd-hint" hidden>', self.code)
+        # 调整句子在左；忽略、收下靠右，收下在最右
+        self.assertIn('data-bmd-adjust aria-pressed="false">调整句子</button><button class="mc-btn quiet" type="button" data-bmd-discard>忽略</button><button class="mc-btn primary" type="button" data-bmd-accept>收下</button>', self.code)
+        self.assertIn(".mc-bmd-actions [data-bmd-discard] { margin-left: auto; }", self.code)
 
 
 if __name__ == "__main__":

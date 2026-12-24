@@ -1835,6 +1835,10 @@ struct TypingDots: View {
 struct SlantedText: UIViewRepresentable {
     let text: AttributedString
     let color: UIColor
+    /// 最多几行，0 是不限。记忆卡上每句只露 3 行。
+    var lines = 0
+    var size: CGFloat = 14.5
+    var alignment: NSTextAlignment = .natural
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
@@ -1845,7 +1849,9 @@ struct SlantedText: UIViewRepresentable {
     }
 
     func updateUIView(_ label: UILabel, context: Context) {
-        label.attributedText = Self.convert(text, color: color)
+        label.numberOfLines = lines
+        label.attributedText = Self.convert(text, color: color, size: size, alignment: alignment)
+        label.lineBreakMode = lines > 0 ? .byTruncatingTail : .byWordWrapping
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView label: UILabel, context: Context) -> CGSize? {
@@ -1854,10 +1860,11 @@ struct SlantedText: UIViewRepresentable {
         return CGSize(width: min(ceil(size.width), width), height: ceil(size.height))
     }
 
-    static func convert(_ text: AttributedString, color: UIColor) -> NSAttributedString {
-        let size: CGFloat = 14.5
+    static func convert(_ text: AttributedString, color: UIColor, size: CGFloat = 14.5,
+                        alignment: NSTextAlignment = .natural) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = Theme.bubbleLineSpacing
+        style.alignment = alignment
         let out = NSMutableAttributedString()
         // *…* 里多是动作、旁白，比正文淡一些，退到后面。按字色原本的透明度再打六折。
         var alpha: CGFloat = 1
