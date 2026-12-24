@@ -449,38 +449,45 @@ struct MemoryChatLines: View {
 struct MemoryLineView: View {
     let line: BookmarkLine
     var lineLimit: Int = 3
-    @Environment(\.colorScheme) private var scheme
-    @ObservedObject private var appearance = Appearance.shared
 
     var body: some View {
         let me = line.role == "user"
-        let style = appearance.style("me", scheme == .dark ? "dark" : "light")
-        let color = me ? style.textColor : Theme.text
-        let rendered = Bubble.render(line.content)
-        Group {
-            if Bubble.hasEmphasis(rendered) {
-                SlantedText(text: rendered, color: UIColor(color), lines: lineLimit, size: 14)
-            } else {
-                Text(rendered)
-                    .font(.system(size: 14))
-                    .lineSpacing(3)
-                    .foregroundStyle(color)
-                    .lineLimit(lineLimit > 0 ? lineLimit : nil)
+        MemoryRichText(text: line.content, color: me ? Theme.bubbleText : Theme.text, size: 14, lineLimit: lineLimit)
+            .padding(.horizontal, me ? 12 : 0)
+            .padding(.vertical, me ? 7 : 0)
+            .background {
+                // 跟「看原文」里的气泡一套颜色。
+                if me {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.bubble)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Theme.bubbleBorder, lineWidth: 1))
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(me ? Edge.Set.leading : Edge.Set.trailing, me ? 40 : 16)
+            .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
+            .accessibilityLabel((me ? "Morry：" : "") + line.content)
+    }
+}
+
+/// 一段话：*…* 画成聊天页那种淡一点的斜体，不露星号。lineLimit 0 是不限。
+struct MemoryRichText: View {
+    let text: String
+    let color: Color
+    var size: CGFloat = 14
+    var lineLimit: Int = 0
+
+    var body: some View {
+        let rendered = Bubble.render(text)
+        if Bubble.hasEmphasis(rendered) {
+            SlantedText(text: rendered, color: UIColor(color), lines: lineLimit, size: size)
+        } else {
+            Text(rendered)
+                .font(.system(size: size))
+                .lineSpacing(size >= 14.5 ? Theme.bubbleLineSpacing : 3)
+                .foregroundStyle(color)
+                .lineLimit(lineLimit > 0 ? lineLimit : nil)
         }
-        .padding(.horizontal, me ? 12 : 0)
-        .padding(.vertical, me ? 7 : 0)
-        .background {
-            if me {
-                RoundedRectangle(cornerRadius: min(style.radius, 16), style: .continuous)
-                    // 聊天页的气泡是半透明的玻璃，放在卡上会淡得看不见：这里用同一个颜色，但不透明。
-                    .fill(Color(hexString: style.background))
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(me ? Edge.Set.leading : Edge.Set.trailing, me ? 40 : 16)
-        .frame(maxWidth: .infinity, alignment: me ? .trailing : .leading)
-        .accessibilityLabel((me ? "Morry：" : "") + line.content)
     }
 }
 

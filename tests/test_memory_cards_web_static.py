@@ -43,15 +43,24 @@ class MemoryCardsWebStaticTest(unittest.TestCase):
         self.assertIn(".mc-bm-line.me { justify-content: flex-end; padding-left: 40px;", self.code)
         self.assertIn("-webkit-line-clamp: 3;", self.code)
         self.assertIn("const cont = prev && prev.role === line.role;", self.code)
-        # 她的句子是实色气泡，吃聊天页她那边的气泡变量，圆角最多 16px
-        self.assertIn("color: var(--msg-me-text, var(--text));", self.code)
-        self.assertIn("border-radius: min(16px, var(--msg-me-radius, 16px));", self.code)
+        # 她的句子是实色气泡，颜色和「看原文」的原文泡（.ms-msg）同一套，圆角最多 16px
+        self.assertIn(".ms-msg { padding:9px 12px; border:1px solid var(--line); border-radius:13px; background:var(--card);", self.code)
+        self.assertIn(".mc-bm-line.me .mc-bm-text, .mc-bmd-line.me .mc-bm-text { padding: 7px 12px;\n    color: var(--text);\n    background: var(--card);\n    border: 1px solid var(--line);\n    border-radius: min(16px, var(--msg-me-radius, 16px)); }", self.code)
+        self.assertNotIn("var(--msg-me-text, var(--text))", self.code)
+        self.assertNotIn("var(--msg-me-bg, transparent)), var(--user-bubble)", self.code)
         # 不写名字、不写每句的时间
         self.assertNotIn("mc-bm-who", self.code)
         # *动作* 复用聊天气泡的 appendInline 变成斜体，截断截在气泡里面那层
         self.assertIn("appendInline(box, String(text == null ? '' : text));", self.code)
         self.assertIn('<span class="mc-bm-text"><span class="mc-bm-clamp">', self.code)
-        self.assertIn(".mc-bm-text em { font-style: italic;", self.code)
+        self.assertIn(".mc-bm-text em, .ms-text em { font-style: italic;", self.code)
+
+    def test_memory_source_sheet_renders_inline(self):
+        # 看原文里的原文也走 appendInline：*动作* 是斜体，不再原样露星号，也不拼 innerHTML 原文
+        self.assertIn("<div class=\"ms-text\">${memoryLineHtml(g.texts.join('\\n\\n'))}</div>", self.code)
+        self.assertNotIn("<div class=\"ms-text\">${instructionEsc(", self.code)
+        self.assertIn(".mc-bm-text em, .ms-text em { font-style: italic;", self.code)
+        self.assertIn(".mc-bm-text strong, .ms-text strong { font-weight: 700; }", self.code)
 
     def test_pending_bookmark_drafts(self):
         self.assertIn("'你圈的 · 待确认' : '待确认'", self.code)
