@@ -397,11 +397,11 @@ html[data-theme="dark"] .glass,
   .mdh2 { font-size: 22px; }
   .mdh3 { font-size: 18.5px; }
   
-  #log .gu strong, .bubble strong, .mc-bm-text strong { font-weight: 700; }
-  #log .gu s, .bubble s, .mc-bm-text s { opacity: .55; }
+  #log .gu strong, .bubble strong, .mc-bm-text strong, .ms-text strong { font-weight: 700; }
+  #log .gu s, .bubble s, .mc-bm-text s, .ms-text s { opacity: .55; }
   /* *斜体* 在气泡里是「小声说」：比正文淡一截。跟着气泡自己的字色走，
      自定义字色、暗色都不用另配；不用 opacity，免得连带里面的表情一起发灰 */
-  #log .gu em, #log .bubble em, .mc-bm-text em { font-style: italic; color: color-mix(in srgb, currentColor 60%, transparent); }
+  #log .gu em, #log .bubble em, .mc-bm-text em, .ms-text em { font-style: italic; color: color-mix(in srgb, currentColor 60%, transparent); }
   .mdcode {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: .9em; padding: 1px 5px; border-radius: 5px;
@@ -3965,11 +3965,12 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .mc-bm-line.me { justify-content: flex-end; padding-left: 40px; padding-right: 0; }
   .mc-bm-text { display: block; min-width: 0; max-width: 100%; box-sizing: border-box; text-align: left;
     font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-  /* 她的气泡：底色、字色、圆角都吃聊天页她那边的 --msg-me-*（跟着亮/暗两套走），圆角最多 16px；
-     聊天页的底色是半透明的玻璃，这里垫一层 --user-bubble 变成实色 */
+  /* 她的气泡：和「看原文」里的原文泡（.ms-msg，不是高亮那种）同一套颜色——
+     底色 --card、1px --line 描边、正文字色；圆角吃聊天页的 --msg-me-radius，最多 16px */
   .mc-bm-line.me .mc-bm-text, .mc-bmd-line.me .mc-bm-text { padding: 7px 12px;
-    color: var(--msg-me-text, var(--text));
-    background: linear-gradient(var(--msg-me-bg, transparent), var(--msg-me-bg, transparent)), var(--user-bubble);
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
     border-radius: min(16px, var(--msg-me-radius, 16px)); }
   /* 三行截断截在气泡里面那层上，气泡的内边距不会漏出第四行 */
   .mc-bm-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
@@ -14666,6 +14667,7 @@ async function openMemorySource(chatId, kind, id, content, full) {
     else hint = '高亮的是这张卡依据的原话，前后各带几条上下文。';
     if ((d.missing || []).length) hint += ` 有 ${d.missing.length} 条依据的原文已经删除。`;
     // Cloudy 一口气发的几条（分条回复）在这里并回一个泡，读起来是一整段话。
+    // 正文走 memoryLineHtml（聊天页的 appendInline）：*动作* 是淡一截的斜体，原文里的尖括号照样只是字。
     const groups = [];
     msgs.forEach(m => {
       const last = groups[groups.length - 1];
@@ -14675,7 +14677,7 @@ async function openMemorySource(chatId, kind, id, content, full) {
         groups.push({role: m.role, made: m.made, texts: [m.content || ''], cited: m.cited});
       }
     });
-    const list = groups.length ? groups.map(g => `<div class="ms-msg${d.precise ? (g.cited ? ' cited' : '') : ' plain'}"><div class="ms-who"><span>${g.role === 'user' ? '我' : (g.role === 'assistant' ? assistantName : '系统')}</span><span>${instructionEsc(memorySourceTime(g.made))}</span></div><div class="ms-text">${instructionEsc(g.texts.join('\n\n'))}</div></div>`).join('') : '<div class="ms-hint">原文已经找不到了。</div>';
+    const list = groups.length ? groups.map(g => `<div class="ms-msg${d.precise ? (g.cited ? ' cited' : '') : ' plain'}"><div class="ms-who"><span>${g.role === 'user' ? '我' : (g.role === 'assistant' ? assistantName : '系统')}</span><span>${instructionEsc(memorySourceTime(g.made))}</span></div><div class="ms-text">${memoryLineHtml(g.texts.join('\n\n'))}</div></div>`).join('') : '<div class="ms-hint">原文已经找不到了。</div>';
     // 书签的概括在书签卡上改（这里的编辑框是改卡片正文的）；顶上只把概括亮一下，没有就不放。
     const head = bookmark
       ? (content ? `<div class="ms-card" style="padding-right:12px">${instructionEsc(content)}</div>` : '')
