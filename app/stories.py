@@ -1,0 +1,451 @@
+"""睡前故事：投稿箱、讲过的故事、写故事的设置，和每篇带多少上下文。
+
+她往投稿箱里投纸条（想听什么、用什么语言、这篇带哪些上下文）。点「讲一个」时，
+先用她点名的那张，没点名就用箱子里的下一张（置顶的先，然后按投进来的先后）；
+箱子空了，他按设置里那套默认自己挑题目。
+
+上下文的规矩照日记唤醒：总预算她来定；固定大小的几块（口吻、摘要、读书笔记、
+上一篇）先算，光这些就超了就直说，不硬塞；「最近聊的」从新往旧塞，塞不下的从
+最旧的省，并记下省了几条。写出来的故事另算，不占这份预算。
+
+长度按「听多久」定，再按语言换算：中文每分钟约 200 字，英文约 135 词。
+
+这里只管数据和不靠模型的计算；叫模型、朗读在 main.py。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime
+
+from . import db
+from .study import estimate_tokens
+
+LANGUAGES = ("zh", "en")
+LANGUAGE_NAMES = {"zh": "中文", "en": "English"}
+# 纸条上的板块。book 另外带一本书的 id。
+CHIPS = ("voice", "summary", "recent", "memory", "book", "previous")
+DEFAULT_CHIPS = {"voice": True, "summary": True, "recent": False, "memory": False,
+                 "book": False, "previous": False}
+
+DEFAULT_MINUTES = 15
+MINUTES_RANGE = (5, 40)
+DEFAULT_BUDGET = 24000
+BUDGET_RANGE = (12000, 80000)
+# 中文每分钟约 200 字，英文约 135 词（慢慢讲故事的语速）。
+PACE = {"zh": 200, "en": 135}
+# 开了「翻记忆卡」，给他翻出来的那些留的地方。
+MEMORY_RESERVE = 5000
+# 「最近聊的」最多往回看几天、每条最多算多长。
+RECENT_DAYS = 7
+RECENT_LINE_CHARS = 3000
+# 讲过的故事目录最多列几篇。
+CATALOG_LIMIT = 40
+MAX_SLIP_CHARS = 2000
+MAX_SLIPS = 200
+# 朗读一段最多多少字符（语音服务一次最多 4500），第一段短一点，按了播放快点出声。
+AUDIO_CHUNK_CHARS = 1400
+AUDIO_FIRST_CHUNK_CHARS = 500
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS story_slips (
+    id        TEXT PRIMARY KEY,
+    text      TEXT NOT NULL DEFAULT '',
+    language  TEXT NOT NULL DEFAULT 'zh',
+    context   TEXT NOT NULL DEFAULT '{}',
+    pinned    INTEGER NOT NULL DEFAULT 0,
+    story_id  TEXT NOT NULL DEFAULT '',
+    made      INTEGER NOT NULL,
+    updated   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stories (
+    id         TEXT PRIMARY KEY,
+    slip_id    TEXT NOT NULL DEFAULT '',
+    slip_text  TEXT NOT NULL DEFAULT '',
+    language   TEXT NOT NULL DEFAULT 'zh',
+    context    TEXT NOT NULL DEFAULT '{}',
+    minutes    INTEGER NOT NULL DEFAULT 15,
+    title      TEXT NOT NULL DEFAULT '',
+    synopsis   TEXT NOT NULL DEFAULT '',
+    outline    TEXT NOT NULL DEFAULT '',
+    headpiece  TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'queued',
+    error      TEXT NOT NULL DEFAULT '',
+    report     TEXT NOT NULL DEFAULT '{}',
+    made       INTEGER NOT NULL,
+    updated    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_stories_made ON stories(made DESC);
+"""
+
+# 正在写的几种状态。写到一半服务重启了，开机时改成出错，让她重讲。
+ACTIVE = ("queued", "outlining", "writing")
+
+
+def init_db() -> None:
+    with db.conn() as cx:
+        cx.executescript(SCHEMA)
+        cx.execute("UPDATE stories SET status='error', error='写到一半服务重启了，再讲一次吧', updated=? "
+                   "WHERE status IN ('queued','outlining','writing')", (int(time.time()),))
+
+
+# ---------------------------------------------------------------- 设置
+
+def _int_setting(key: str, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(db.setting_get(key, str(default)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_language(value, fallback: str = "zh") -> str:
+    value = str(value or "").strip().lower()
+    return value if value in LANGUAGES else fallback
+
+
+def normalize_context(raw, base: dict | None = None) -> dict:
+    """板块开关：只认 CHIPS 里的几个；book 开着就得带一本书的 id。"""
+    base = dict(base or DEFAULT_CHIPS)
+    out = {key: bool(base.get(key, DEFAULT_CHIPS[key])) for key in CHIPS}
+    out["book_id"] = str(base.get("book_id") or "")
+    if isinstance(raw, dict):
+        for key in CHIPS:
+            if key in raw:
+                out[key] = bool(raw[key])
+        if "book_id" in raw:
+            out["book_id"] = str(raw.get("book_id") or "").strip()[:64]
+    if not out["book"]:
+        out["book_id"] = ""
+    return out
+
+
+def config() -> dict:
+    try:
+        saved = json.loads(db.setting_get("story_defaults", "") or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    return {
+        "language": normalize_language(saved.get("language")),
+        "context": normalize_context(saved.get("context")),
+        "minutes": _int_setting("story_minutes", DEFAULT_MINUTES, *MINUTES_RANGE),
+        "budget": _int_setting("story_budget", DEFAULT_BUDGET, *BUDGET_RANGE),
+        "minutes_range": list(MINUTES_RANGE),
+        "budget_range": list(BUDGET_RANGE),
+        "pace": dict(PACE),
+    }
+
+
+def set_config(payload: dict) -> dict:
+    current = config()
+    if "minutes" in payload:
+        try:
+            minutes = int(payload["minutes"])
+        except (TypeError, ValueError):
+            raise ValueError("听多久不是有效数字")
+        if not MINUTES_RANGE[0] <= minutes <= MINUTES_RANGE[1]:
+            raise ValueError(f"听多久请设在 {MINUTES_RANGE[0]}–{MINUTES_RANGE[1]} 分钟")
+        db.setting_set("story_minutes", str(minutes))
+    if "budget" in payload:
+        try:
+            budget = int(payload["budget"])
+        except (TypeError, ValueError):
+            raise ValueError("上下文预算不是有效数字")
+        if not BUDGET_RANGE[0] <= budget <= BUDGET_RANGE[1]:
+            raise ValueError(f"上下文预算请设在 {BUDGET_RANGE[0]}–{BUDGET_RANGE[1]} tokens")
+        db.setting_set("story_budget", str(budget))
+    if "language" in payload or "context" in payload:
+        if "language" in payload and str(payload["language"] or "").strip().lower() not in LANGUAGES:
+            raise ValueError("语言只能是中文或 English")
+        saved = {
+            "language": normalize_language(payload.get("language"), current["language"]),
+            "context": normalize_context(payload.get("context"), current["context"]),
+        }
+        db.setting_set("story_defaults", json.dumps(saved, ensure_ascii=False))
+    return config()
+
+
+def target_length(language: str, minutes: int) -> int:
+    """这篇大约多长：中文是字数，英文是词数。"""
+    return int(round(PACE[normalize_language(language)] * minutes / 100.0)) * 100
+
+
+def length_text(language: str, minutes: int) -> str:
+    n = target_length(language, minutes)
+    return f"约 {n} 字" if normalize_language(language) == "zh" else f"about {n} words"
+
+
+# ---------------------------------------------------------------- 投稿箱
+
+def _slip_row(row) -> dict:
+    item = dict(row)
+    try:
+        item["context"] = normalize_context(json.loads(item.get("context") or "{}"))
+    except json.JSONDecodeError:
+        item["context"] = normalize_context({})
+    item["pinned"] = bool(item.get("pinned"))
+    return item
+
+
+def slip_list(include_used: bool = False) -> list[dict]:
+    sql = "SELECT * FROM story_slips"
+    if not include_used:
+        sql += " WHERE story_id=''"
+    sql += " ORDER BY story_id<>'', pinned DESC, made ASC"
+    with db.conn() as cx:
+        return [_slip_row(r) for r in cx.execute(sql).fetchall()]
+
+
+def slip_get(slip_id: str) -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM story_slips WHERE id=?", (slip_id,)).fetchone()
+    return _slip_row(row) if row else None
+
+
+def _clean_text(value) -> str:
+    text = str(value or "").replace("\r\n", "\n").strip()
+    if len(text) > MAX_SLIP_CHARS:
+        raise ValueError(f"纸条最多 {MAX_SLIP_CHARS} 个字")
+    return text
+
+
+def slip_add(payload: dict) -> dict:
+    defaults = config()
+    text = _clean_text(payload.get("text"))
+    if not text:
+        raise ValueError("纸条上写点想听什么吧")
+    with db.conn() as cx:
+        count = cx.execute("SELECT COUNT(*) FROM story_slips WHERE story_id=''").fetchone()[0]
+        if count >= MAX_SLIPS:
+            raise ValueError("投稿箱满了，先删掉几张")
+        now = int(time.time())
+        slip_id = db.new_id()
+        cx.execute(
+            "INSERT INTO story_slips (id,text,language,context,pinned,made,updated) VALUES (?,?,?,?,?,?,?)",
+            (slip_id, text, normalize_language(payload.get("language"), defaults["language"]),
+             json.dumps(normalize_context(payload.get("context"), defaults["context"]), ensure_ascii=False),
+             1 if payload.get("pinned") else 0, now, now))
+    return slip_get(slip_id)
+
+
+def slip_update(slip_id: str, payload: dict) -> dict:
+    slip = slip_get(slip_id)
+    if not slip:
+        raise LookupError("没有这张纸条")
+    if slip["story_id"]:
+        raise ValueError("这张已经讲过了，改不了")
+    text = _clean_text(payload["text"]) if "text" in payload else slip["text"]
+    if not text:
+        raise ValueError("纸条上写点想听什么吧")
+    with db.conn() as cx:
+        cx.execute(
+            "UPDATE story_slips SET text=?,language=?,context=?,pinned=?,updated=? WHERE id=?",
+            (text, normalize_language(payload.get("language"), slip["language"]),
+             json.dumps(normalize_context(payload.get("context"), slip["context"]), ensure_ascii=False),
+             (1 if payload["pinned"] else 0) if "pinned" in payload else int(slip["pinned"]),
+             int(time.time()), slip_id))
+    return slip_get(slip_id)
+
+
+def slip_delete(slip_id: str) -> bool:
+    with db.conn() as cx:
+        return cx.execute("DELETE FROM story_slips WHERE id=? AND story_id=''", (slip_id,)).rowcount > 0
+
+
+def next_slip() -> dict | None:
+    items = slip_list()
+    return items[0] if items else None
+
+
+# ---------------------------------------------------------------- 故事
+
+def _story_row(row, full: bool = True) -> dict:
+    item = dict(row)
+    for key in ("context", "report"):
+        try:
+            item[key] = json.loads(item.get(key) or "{}")
+        except json.JSONDecodeError:
+            item[key] = {}
+    if not full:
+        for key in ("body", "outline"):
+            item.pop(key, None)
+    return item
+
+
+def story_list() -> list[dict]:
+    with db.conn() as cx:
+        rows = cx.execute("SELECT * FROM stories ORDER BY made DESC").fetchall()
+    return [_story_row(r, full=False) for r in rows]
+
+
+def story_get(story_id: str) -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
+    return _story_row(row) if row else None
+
+
+def story_active() -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM stories WHERE status IN ('queued','outlining','writing') "
+                         "ORDER BY made DESC LIMIT 1").fetchone()
+    return _story_row(row, full=False) if row else None
+
+
+def story_create(slip: dict | None, language: str, context: dict, minutes: int) -> dict:
+    now = int(time.time())
+    story_id = db.new_id()
+    with db.conn() as cx:
+        cx.execute(
+            "INSERT INTO stories (id,slip_id,slip_text,language,context,minutes,status,made,updated) "
+            "VALUES (?,?,?,?,?,?,'queued',?,?)",
+            (story_id, (slip or {}).get("id", ""), (slip or {}).get("text", ""), normalize_language(language),
+             json.dumps(context, ensure_ascii=False), int(minutes), now, now))
+        if slip:
+            cx.execute("UPDATE story_slips SET story_id=?, updated=? WHERE id=?", (story_id, now, slip["id"]))
+    return story_get(story_id)
+
+
+STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report"}
+
+
+def story_update(story_id: str, **fields) -> None:
+    fields = {k: v for k, v in fields.items() if k in STORY_FIELDS}
+    if "report" in fields and not isinstance(fields["report"], str):
+        fields["report"] = json.dumps(fields["report"], ensure_ascii=False)
+    if not fields:
+        return
+    fields["updated"] = int(time.time())
+    keys = list(fields)
+    with db.conn() as cx:
+        cx.execute(f"UPDATE stories SET {','.join(k + '=?' for k in keys)} WHERE id=?",
+                   [fields[k] for k in keys] + [story_id])
+
+
+def story_delete(story_id: str) -> bool:
+    """删一篇：用过的那张纸条一起删掉（它已经讲过了，不放回箱子里）。"""
+    with db.conn() as cx:
+        row = cx.execute("SELECT status FROM stories WHERE id=?", (story_id,)).fetchone()
+        if not row:
+            return False
+        if row["status"] in ACTIVE:
+            raise ValueError("这篇还在写，写完再删")
+        cx.execute("DELETE FROM story_slips WHERE story_id=?", (story_id,))
+        cx.execute("DELETE FROM stories WHERE id=?", (story_id,))
+    return True
+
+
+def story_reset(story_id: str) -> dict:
+    """出错的那篇重讲：清掉写了一半的，状态回到排队。"""
+    story = story_get(story_id)
+    if not story:
+        raise LookupError("没有这篇故事")
+    if story["status"] in ACTIVE:
+        raise ValueError("这篇还在写")
+    story_update(story_id, title="", synopsis="", outline="", headpiece="", body="", status="queued",
+                 error="", report={})
+    return story_get(story_id)
+
+
+def catalog(exclude_id: str = "") -> list[dict]:
+    """讲过的故事：标题、一句梗概、语言，新的在前。"""
+    with db.conn() as cx:
+        rows = cx.execute(
+            "SELECT id,title,synopsis,language,made FROM stories WHERE status='done' AND id<>? "
+            "ORDER BY made DESC LIMIT ?", (exclude_id, CATALOG_LIMIT)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def previous_story(exclude_id: str = "") -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM stories WHERE status='done' AND id<>? ORDER BY made DESC LIMIT 1",
+                         (exclude_id,)).fetchone()
+    return _story_row(row) if row else None
+
+
+def catalog_text(items: list[dict]) -> str:
+    if not items:
+        return "(No stories yet — this is the first one.)"
+    lines = []
+    for item in items:
+        day = datetime.fromtimestamp(int(item["made"]), db.CN_TZ).strftime("%Y-%m-%d")
+        lines.append(f"- [{day} · {LANGUAGE_NAMES.get(item['language'], item['language'])}] "
+                     f"{item['title'] or '(untitled)'}: {item['synopsis'] or ''}".rstrip(": "))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 上下文预算
+
+def recent_fill(rows: list[dict], room: int) -> tuple[list[dict], int]:
+    """「最近聊的」从新往旧塞，塞不下就停。返回（按时间正序留下的，省掉几条）。"""
+    kept: list[dict] = []
+    for row in reversed(rows):
+        cost = row_cost(row)
+        if cost > room:
+            break
+        kept.insert(0, row)
+        room -= cost
+    return kept, len(rows) - len(kept)
+
+
+def row_cost(row: dict) -> int:
+    return estimate_tokens(str(row.get("content") or "")[:RECENT_LINE_CHARS]) + 8
+
+
+def plan_budget(budget: int, fixed: dict[str, int], recent_rows: list[dict] | None,
+                memory: bool) -> dict:
+    """算这篇带得下多少。
+
+    fixed：每块固定大小的 tokens（规矩、目录、口吻、摘要、读书笔记、上一篇）。
+    recent_rows：开了「最近聊的」才给，按时间正序。
+    返回 {ok, total, budget, parts, recent_kept, recent_dropped, recent_rows, reserve, detail}。
+    固定的几块加上留给翻记忆的就超了，ok=False，不硬塞。
+    """
+    reserve = MEMORY_RESERVE if memory else 0
+    used = sum(fixed.values()) + reserve
+    parts = dict(fixed)
+    if reserve:
+        parts["memory"] = reserve
+    out = {"ok": True, "budget": budget, "reserve": reserve, "parts": parts,
+           "recent_kept": 0, "recent_dropped": 0, "recent_total": 0, "recent_rows": [], "detail": ""}
+    if used > budget:
+        out.update(ok=False, total=used,
+                   detail=f"选的板块已经约 {used} tokens，超过预算 {budget}。少开几块，或者在设置里把预算调大。")
+        return out
+    if recent_rows is not None:
+        kept, dropped = recent_fill(recent_rows, budget - used)
+        cost = sum(row_cost(r) for r in kept)
+        parts["recent"] = cost
+        used += cost
+        out.update(recent_kept=len(kept), recent_dropped=dropped, recent_total=len(recent_rows),
+                   recent_rows=kept)
+    out["total"] = used
+    return out
+
+
+# ---------------------------------------------------------------- 朗读
+
+def audio_chunks(body: str) -> list[str]:
+    """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。"""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
+    pieces: list[str] = []
+    for para in paragraphs:
+        while len(para) > AUDIO_CHUNK_CHARS:
+            cut = max(para.rfind(mark, 0, AUDIO_CHUNK_CHARS) for mark in ("。", "！", "？", ". ", "! ", "? ", "，", ", "))
+            cut = cut + 1 if cut > AUDIO_CHUNK_CHARS // 3 else AUDIO_CHUNK_CHARS
+            pieces.append(para[:cut].strip())
+            para = para[cut:].strip()
+        if para:
+            pieces.append(para)
+    chunks: list[str] = []
+    for piece in pieces:
+        # 正在拼的是第一段，就按短的上限拼。
+        limit = AUDIO_FIRST_CHUNK_CHARS if len(chunks) == 1 else AUDIO_CHUNK_CHARS
+        if chunks and len(chunks[-1]) + 1 + len(piece) <= limit:
+            chunks[-1] = chunks[-1] + "\n" + piece
+        else:
+            chunks.append(piece)
+    return chunks
