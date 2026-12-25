@@ -2059,7 +2059,7 @@ html[data-theme="dark"] .composer {
   .st-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px; }
   .st-ctx .hrow { cursor: pointer; }
   .st-ctx .hrow .val { font-size: 12.5px; }
-  .st-ctx select { margin-top: 6px; width: 100%; border: 0; border-radius: 10px; padding: 8px 10px;
+  .st-ctx select, .st-select { margin-top: 6px; width: 100%; border: 0; border-radius: 10px; padding: 8px 10px;
     background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
   /* 「他的口吻」：开关一行，下面每条指令一行，右边打勾（跟聊天里挑指令的样子一样）。 */
   .st-voice { border-radius: 15px; background: var(--panel); overflow: hidden; }
@@ -2128,6 +2128,10 @@ html[data-theme="dark"] .composer {
   .st-art-err { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 0 4px 12px; }
   .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
     text-decoration: underline; cursor: pointer; }
+  .st-select { margin: 0; appearance: none; -webkit-appearance: none; padding: 12px 38px 12px 15px; border-radius: 15px;
+    font-size: 15px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 16px center;
+    text-overflow: ellipsis; }
+  .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; }
   .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
   .st-studio li { margin-left: 1.2em; }
   @media (prefers-reduced-motion: reduce) {
@@ -12946,9 +12950,11 @@ async function stRenderStory(first) {
 
 /* ---- 版头：故事写完他自己画（外形 → 试看稿 → 成稿），画不成就空着，她按「重画」 ---- */
 const ST_ART_ACTIVE = ['queued', 'painting'];
-const ST_ART_STAGE = { shape: ['外形', 1], proof: ['试看稿', 2], final: ['成稿', 3] };
+const ST_ART_STAGE = { shape: '外形', proof: '试看稿', final: '成稿' };
+const ST_EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra'], ['max', 'Max']];
+const stEffortName = id => (ST_EFFORTS.find(e => e[0] === id) || [id, id || 'High'])[1];
 let stArtKey = '';
-function stArtState(s) { return [s.art_status, s.art_stage, s.art_version, s.art_error].join('|'); }
+function stArtState(s) { return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error].join('|'); }
 
 function stArtImg(src, alt) {
   const img = new Image();
@@ -12966,7 +12972,7 @@ function stArt(s) {
     const box = stEl('div', 'st-art wip' + (v ? '' : ' empty'));
     const stage = ST_ART_STAGE[s.art_stage];
     const text = s.art_status === 'queued' ? '版头排着队…'
-      : '他在画版头' + (stage ? ' · 第 ' + stage[1] + ' / 3 稿：' + stage[0] : '…');
+      : '他在画版头' + (stage && s.art_round ? ' · 第 ' + s.art_round + ' / ' + (s.art_rounds || 3) + ' 稿：' + stage : '…');
     if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
     box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
     return [box, stEl('div', 'st-art-cap', text)];
@@ -13131,12 +13137,48 @@ async function stSettings() {
   stConfig = cfg; stTakeLists(cfg);
   if (stView !== 'settings') return;
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead('写故事的设置', '他用的是 Cloudy 聊天里选的模型。新纸条和箱子空了的时候，都用这里这套默认。'));
+  stBody.appendChild(nkHead('写故事的设置', '新纸条和箱子空了的时候，都用这里这套默认。'));
   const state = { language: cfg.language, context: Object.assign({}, cfg.context) };
   const save = async (body) => {
-    try { stConfig = await stSend('/settings', 'POST', body); }
+    try { stConfig = await stSend('/settings', 'POST', body); stTakeLists(stConfig); return stConfig; }
     catch (e) { note0(e.message); }
   };
+
+  // 用哪间聊天：上下文（摘要、最近聊的）和模型都从这间来。
+  stBody.appendChild(stEl('div', 'hsect', '用哪间聊天'));
+  const chatSel = stEl('select', 'st-select');
+  const chats = cfg.chats || [];
+  const currentChat = chats.find(c => c.id === cfg.current_chat_id);
+  chatSel.appendChild(new Option('跟着 Cloudy 当前那间' + (currentChat ? '（现在是「' + currentChat.name + '」）' : ''), ''));
+  chats.forEach(c => chatSel.appendChild(new Option(c.name + (c.archived ? '（已归档）' : ''), c.id)));
+  chatSel.value = cfg.chat_id || '';
+  const chatNote = stEl('div', 'st-note');
+  const paintChat = d => {
+    const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
+    const effort = d.effort ? stEffortName(d.effort) + '（这里选的）' : stEffortName(chat && chat.effort) + '（跟着这间聊天）';
+    chatNote.textContent = chat ? '摘要、最近聊的、模型都用这间的。模型：' + (chat.model_id || '还没选') + ' · effort ' + effort
+      : '摘要、最近聊的、模型都用这间的。';
+  };
+  chatSel.onchange = async () => { const d = await save({ chat_id: chatSel.value }); if (d) { paintChat(d); paintEffort(d); picker.refresh(); } };
+  stBody.append(chatSel, chatNote);
+
+  // effort：他动笔前想多久。跟着聊天，或者给故事单独定一个。
+  stBody.appendChild(stEl('div', 'hsect', 'Effort'));
+  const effRow = stEl('div', 'st-chips');
+  const effNote = stEl('div', 'st-note', 'Effort 是他动笔前想多久：越高想得越仔细，也越慢、越费。写故事和画版头都用这个。');
+  const effChips = [];
+  const paintEffort = d => {
+    const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
+    effChips.forEach(([id, c]) => c.classList.toggle('on', (d.effort || '') === id));
+    effChips[0][1].textContent = '跟着聊天' + (chat ? '（' + stEffortName(chat.effort) + '）' : '');
+  };
+  [['', '跟着聊天']].concat(ST_EFFORTS).forEach(([id, name]) => {
+    const c = stEl('button', 'chip', name); c.type = 'button';
+    c.onclick = async () => { const d = await save({ effort: id }); if (d) { paintEffort(d); paintChat(d); } };
+    effChips.push([id, c]); effRow.appendChild(c);
+  });
+  stBody.append(effRow, effNote);
+  paintChat(cfg); paintEffort(cfg);
 
   stBody.appendChild(stEl('div', 'hsect', '听多久'));
   const mins = stEl('div', 'st-chips');
@@ -13176,11 +13218,28 @@ async function stSettings() {
   stBody.appendChild(stEl('div', 'hsect', '版头画室'));
   const studioBox = stEl('div', 'st-studio', '看看画室装好了没有…');
   stBody.appendChild(studioBox);
+  stBody.appendChild(stEl('div', 'hsect', '版头画几稿'));
+  const roundsRow = stEl('div', 'st-chips');
+  const roundsNote = stEl('div', 'st-note');
+  const paintRounds = n => {
+    roundsNote.textContent = n === 3 ? '外形 → 试看稿 → 成稿。每稿他都看着上一稿的图改。'
+      : '外形 → 试看稿 ×' + (n - 2) + ' → 成稿。每稿他都看着上一稿的图改；稿数越多越费，也越久（每稿一两分钟到几分钟）。';
+  };
+  for (let n = cfg.paint_rounds_range[0]; n <= cfg.paint_rounds_range[1]; n++) {
+    const c = stEl('button', 'chip' + (cfg.paint_rounds === n ? ' on' : ''), n + ' 稿'); c.type = 'button';
+    c.onclick = async () => {
+      roundsRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+      paintRounds(n); await save({ paint_rounds: n });
+    };
+    roundsRow.appendChild(c);
+  }
+  paintRounds(cfg.paint_rounds);
+  stBody.append(roundsRow, roundsNote);
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';
     if (st.ready) {
-      studioBox.textContent = '装好了。故事写完，他会照构思时想好的那句话画一张版头：先看外形，再出试看稿，最后出成稿，几分钟。'
+      studioBox.textContent = '装好了。故事写完，他会照构思时想好的那句话画一张版头：先看外形，再出试看稿，最后出成稿。'
         + (st.fast ? '' : '（没有编好的 C 滤镜，会慢一点。）');
     } else {
       studioBox.appendChild(document.createTextNode('还没装好，故事照常写，只是没有版头。缺这些：'));

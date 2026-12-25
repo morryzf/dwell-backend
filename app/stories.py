@@ -44,6 +44,11 @@ RECENT_LINE_CHARS = 3000
 # 讲过的故事目录最多列几篇。
 CATALOG_LIMIT = 40
 MAX_SLIP_CHARS = 2000
+# 写故事、画版头用哪种 effort：空着是跟着那间聊天。
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# 版头画几稿：第一稿看外形，最后一稿是成稿，中间都是试看稿。
+DEFAULT_PAINT_ROUNDS = 3
+PAINT_ROUNDS_RANGE = (3, 6)
 # 「他的口吻」最多挑几条指令。
 MAX_INSTRUCTIONS = 50
 MAX_SLIPS = 200
@@ -83,6 +88,8 @@ CREATE TABLE IF NOT EXISTS stories (
     art_error  TEXT NOT NULL DEFAULT '',
     art_note   TEXT NOT NULL DEFAULT '',
     art_version INTEGER NOT NULL DEFAULT 0,
+    art_round  INTEGER NOT NULL DEFAULT 0,
+    art_rounds INTEGER NOT NULL DEFAULT 0,
     made       INTEGER NOT NULL,
     updated    INTEGER NOT NULL
 );
@@ -96,6 +103,7 @@ ART_COLUMNS = {
     "art_status": "TEXT NOT NULL DEFAULT ''", "art_stage": "TEXT NOT NULL DEFAULT ''",
     "art_error": "TEXT NOT NULL DEFAULT ''", "art_note": "TEXT NOT NULL DEFAULT ''",
     "art_version": "INTEGER NOT NULL DEFAULT 0",
+    "art_round": "INTEGER NOT NULL DEFAULT 0", "art_rounds": "INTEGER NOT NULL DEFAULT 0",
 }
 ART_ACTIVE = ("queued", "painting")
 # 给画版头的看，前面几篇的版头画了什么，免得摆法重复。
@@ -169,6 +177,11 @@ def config() -> dict:
         "context": normalize_context(saved.get("context")),
         "minutes": _int_setting("story_minutes", DEFAULT_MINUTES, *MINUTES_RANGE),
         "budget": _int_setting("story_budget", DEFAULT_BUDGET, *BUDGET_RANGE),
+        "chat_id": db.setting_get("story_chat_id", "") or "",
+        "effort": effort if (effort := db.setting_get("story_effort", "") or "") in EFFORTS else "",
+        "paint_rounds": _int_setting("story_paint_rounds", DEFAULT_PAINT_ROUNDS, *PAINT_ROUNDS_RANGE),
+        "paint_rounds_range": list(PAINT_ROUNDS_RANGE),
+        "efforts": list(EFFORTS),
         "minutes_range": list(MINUTES_RANGE),
         "budget_range": list(BUDGET_RANGE),
         "pace": dict(PACE),
@@ -193,6 +206,26 @@ def set_config(payload: dict) -> dict:
         if not BUDGET_RANGE[0] <= budget <= BUDGET_RANGE[1]:
             raise ValueError(f"上下文预算请设在 {BUDGET_RANGE[0]}–{BUDGET_RANGE[1]} tokens")
         db.setting_set("story_budget", str(budget))
+    if "chat_id" in payload:
+        chat_id = str(payload.get("chat_id") or "").strip()
+        if chat_id:
+            chat = db.chat_get(chat_id)
+            if not chat or db.clean_assistant(chat.get("assistant")) != db.DEFAULT_ASSISTANT:
+                raise ValueError("找不到这间聊天")
+        db.setting_set("story_chat_id", chat_id)
+    if "effort" in payload:
+        effort = str(payload.get("effort") or "").strip()
+        if effort and effort not in EFFORTS:
+            raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着聊天")
+        db.setting_set("story_effort", effort)
+    if "paint_rounds" in payload:
+        try:
+            rounds = int(payload["paint_rounds"])
+        except (TypeError, ValueError):
+            raise ValueError("画几稿不是有效数字")
+        if not PAINT_ROUNDS_RANGE[0] <= rounds <= PAINT_ROUNDS_RANGE[1]:
+            raise ValueError(f"版头请画 {PAINT_ROUNDS_RANGE[0]}–{PAINT_ROUNDS_RANGE[1]} 稿")
+        db.setting_set("story_paint_rounds", str(rounds))
     if "language" in payload or "context" in payload:
         if "language" in payload and str(payload["language"] or "").strip().lower() not in LANGUAGES:
             raise ValueError("语言只能是中文或 English")
@@ -345,7 +378,7 @@ def story_create(slip: dict | None, language: str, context: dict, minutes: int) 
 
 
 STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
-                "art_status", "art_stage", "art_error", "art_note", "art_version"}
+                "art_status", "art_stage", "art_error", "art_note", "art_version", "art_round", "art_rounds"}
 
 
 def story_update(story_id: str, **fields) -> None:

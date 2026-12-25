@@ -271,6 +271,27 @@ class TellTest(StoryTestBase):
         empty = self.client.post("/api/stories/preview", json={"context": {"instruction_ids": []}}).json()
         self.assertEqual(empty["parts"].get("voice", 0), 0)
 
+    def test_settings_pick_a_chat_and_effort(self):
+        other = db.chat_add("睡前那间", "cloudy")["id"]
+        db.message_add(other, "user", "OTHER ROOM LINE")
+        db.message_add(self.chat, "user", "CURRENT ROOM LINE")
+        d = self.client.get("/api/stories/settings").json()
+        self.assertEqual((d["chat_id"], d["effort"], d["story_chat_id"]), ("", "", self.chat))
+        self.assertIn(other, [c["id"] for c in d["chats"]])
+        self.assertEqual(self.client.post("/api/stories/settings", json={"chat_id": "nope"}).status_code, 400)
+        d = self.client.post("/api/stories/settings", json={"chat_id": other, "effort": "low"}).json()
+        self.assertEqual((d["story_chat_id"], d["effort"]), (other, "low"))
+        slip = stories.slip_add({"text": "x", "context": {"recent": True}})
+        self.rounds = [self._outline(), [{"type": "text", "text": "一。"}]]
+        self._tell()
+        prompt = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("OTHER ROOM LINE", prompt)
+        self.assertNotIn("CURRENT ROOM LINE", prompt)
+        self.assertEqual(self.seen[0]["reasoning_effort"], "low")
+        # 选的那间删了，就回到当前那间。
+        db.chat_del(other)
+        self.assertEqual(self.client.get("/api/stories/settings").json()["story_chat_id"], self.chat)
+
     def test_preview_counts_each_part(self):
         db.message_add(self.chat, "user", "晚安")
         d = self.client.post("/api/stories/preview", json={"context": {"recent": True, "summary": False}}).json()
