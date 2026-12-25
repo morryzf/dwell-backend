@@ -243,6 +243,7 @@ class TellTest(StoryTestBase):
         db.chat_instructions_set(self.chat, [a["id"], b["id"]])
         d = self.client.get("/api/stories/settings").json()
         self.assertEqual([i["name"] for i in d["instructions"]], ["温柔", "毒舌", "讲故事"])
+        self.assertEqual(d["instructions"][0]["preview"], "SPEAK SOFTLY")
         self.assertEqual(sorted(d["chat_instruction_ids"]), sorted([a["id"], b["id"]]))
         self.assertIsNone(d["context"]["instruction_ids"])
 

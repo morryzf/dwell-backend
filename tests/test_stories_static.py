@@ -26,7 +26,7 @@ class StoriesStaticTest(unittest.TestCase):
             self.assertIn(text, self.html)
 
     def test_voice_lets_her_pick_instructions(self):
-        for text in ("st-instr", "instruction_ids", "chat_instruction_ids", "挑几条指令带上"):
+        for text in ("st-instr-row", "instruction_ids", "chat_instruction_ids", "state.context.voice = next.length > 0"):
             self.assertIn(text, self.html)
 
     def test_headpiece_sits_above_the_title_and_can_be_repainted(self):

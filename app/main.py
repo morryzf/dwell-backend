@@ -5414,6 +5414,7 @@ def _story_instructions() -> dict:
     chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
     return {
         "instructions": [{"id": item["id"], "name": item["name"],
+                          "preview": " ".join(str(item.get("content") or "").split())[:40],
                           "tokens": study.estimate_tokens(item.get("content") or "")}
                          for item in db.instruction_list()],
         "chat_instruction_ids": db.chat_instruction_ids(chat_id),
