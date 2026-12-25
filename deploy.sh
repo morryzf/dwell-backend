@@ -32,6 +32,17 @@ if [ -d bridge/node_modules ]; then
 	(cd bridge && npm install --silent --no-audit --no-fund)
 fi
 
+# 版头画室（docs/studio.md）：装过才有 studio/.venv，没装就跳过，不影响部署。
+if [ -d studio/.venv ]; then
+	echo "==> 版头画室"
+	studio/.venv/bin/pip install -q -r studio/requirements.txt
+	(cd studio/impasto/pen && npm install --silent --no-audit --no-fund)
+	if command -v cc >/dev/null; then
+		cc -O3 -ffast-math -shared -fPIC -o studio/impasto/oleum/kuw.so studio/impasto/oleum/kuw.c -lm \
+			|| echo "  C 滤镜没编成：照样能画，慢一点"
+	fi
+fi
+
 echo "==> 重启服务"
 sudo systemctl restart dwell-bridge dwell
 

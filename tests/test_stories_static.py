@@ -25,6 +25,13 @@ class StoriesStaticTest(unittest.TestCase):
         for text in ("写故事的设置", "听多久", "上下文预算", "默认语言", "默认带哪些上下文"):
             self.assertIn(text, self.html)
 
+    def test_headpiece_sits_above_the_title_and_can_be_repainted(self):
+        for text in ("'/paint'", "'/art'", "?draft=1", "他在画版头", "重画版头", "画一张版头", "版头画室",
+                     "'/studio?force=1'", "docs/studio.md"):
+            self.assertIn(text, self.html)
+        render = self.html.split("async function stRenderStory(", 1)[1].split("\nfunction stFoot(", 1)[0]
+        self.assertLess(render.index("stArt(s)"), render.index("nkHead("))
+
 
 if __name__ == "__main__":
     unittest.main()

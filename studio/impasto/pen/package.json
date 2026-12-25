@@ -1,0 +1,9 @@
+{
+  "name": "impasto-pen",
+  "private": true,
+  "type": "module",
+  "description": "Canvas oil-brush renderer used by oleum/ictus.py to turn brushstrokes into a painted PNG.",
+  "dependencies": {
+    "sharp": "^0.34.5"
+  }
+}

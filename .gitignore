@@ -16,3 +16,6 @@ ios/build/
 ios/Payload/
 ios/*.ipa
 ios/Dwell/Info.plist
+
+# 版头画室：无头 Chrome 装在这里（docs/studio.md）
+studio/chrome/

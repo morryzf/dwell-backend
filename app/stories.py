@@ -76,6 +76,11 @@ CREATE TABLE IF NOT EXISTS stories (
     status     TEXT NOT NULL DEFAULT 'queued',
     error      TEXT NOT NULL DEFAULT '',
     report     TEXT NOT NULL DEFAULT '{}',
+    art_status TEXT NOT NULL DEFAULT '',
+    art_stage  TEXT NOT NULL DEFAULT '',
+    art_error  TEXT NOT NULL DEFAULT '',
+    art_note   TEXT NOT NULL DEFAULT '',
+    art_version INTEGER NOT NULL DEFAULT 0,
     made       INTEGER NOT NULL,
     updated    INTEGER NOT NULL
 );
@@ -84,13 +89,29 @@ CREATE INDEX IF NOT EXISTS ix_stories_made ON stories(made DESC);
 
 # 正在写的几种状态。写到一半服务重启了，开机时改成出错，让她重讲。
 ACTIVE = ("queued", "outlining", "writing")
+# 版头：art_status 空着是还没画；queued 排着队；painting 正在画（art_stage 是第几稿）；done / error。
+ART_COLUMNS = {
+    "art_status": "TEXT NOT NULL DEFAULT ''", "art_stage": "TEXT NOT NULL DEFAULT ''",
+    "art_error": "TEXT NOT NULL DEFAULT ''", "art_note": "TEXT NOT NULL DEFAULT ''",
+    "art_version": "INTEGER NOT NULL DEFAULT 0",
+}
+ART_ACTIVE = ("queued", "painting")
+# 给画版头的看，前面几篇的版头画了什么，免得摆法重复。
+ART_CATALOG_LIMIT = 12
 
 
 def init_db() -> None:
     with db.conn() as cx:
         cx.executescript(SCHEMA)
+        have = {row[1] for row in cx.execute("PRAGMA table_info(stories)")}
+        for column, kind in ART_COLUMNS.items():
+            if column not in have:
+                cx.execute(f"ALTER TABLE stories ADD COLUMN {column} {kind}")
+        now = int(time.time())
         cx.execute("UPDATE stories SET status='error', error='写到一半服务重启了，再讲一次吧', updated=? "
-                   "WHERE status IN ('queued','outlining','writing')", (int(time.time()),))
+                   "WHERE status IN ('queued','outlining','writing')", (now,))
+        cx.execute("UPDATE stories SET art_status='error', art_error='画到一半服务重启了，按重画再来', updated=? "
+                   "WHERE art_status IN ('queued','painting')", (now,))
 
 
 # ---------------------------------------------------------------- 设置
@@ -309,7 +330,8 @@ def story_create(slip: dict | None, language: str, context: dict, minutes: int) 
     return story_get(story_id)
 
 
-STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report"}
+STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
+                "art_status", "art_stage", "art_error", "art_note", "art_version"}
 
 
 def story_update(story_id: str, **fields) -> None:
@@ -328,11 +350,13 @@ def story_update(story_id: str, **fields) -> None:
 def story_delete(story_id: str) -> bool:
     """删一篇：用过的那张纸条一起删掉（它已经讲过了，不放回箱子里）。"""
     with db.conn() as cx:
-        row = cx.execute("SELECT status FROM stories WHERE id=?", (story_id,)).fetchone()
+        row = cx.execute("SELECT status,art_status FROM stories WHERE id=?", (story_id,)).fetchone()
         if not row:
             return False
         if row["status"] in ACTIVE:
             raise ValueError("这篇还在写，写完再删")
+        if row["art_status"] == "painting":
+            raise ValueError("版头还在画，画完再删")
         cx.execute("DELETE FROM story_slips WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM stories WHERE id=?", (story_id,))
     return True
@@ -357,6 +381,21 @@ def catalog(exclude_id: str = "") -> list[dict]:
             "SELECT id,title,synopsis,language,made FROM stories WHERE status='done' AND id<>? "
             "ORDER BY made DESC LIMIT ?", (exclude_id, CATALOG_LIMIT)).fetchall()
     return [dict(r) for r in rows]
+
+
+def art_catalog(exclude_id: str = "") -> list[dict]:
+    """前面几篇画过的版头：标题和那句「谁正在对谁做什么」，新的在前。"""
+    with db.conn() as cx:
+        rows = cx.execute(
+            "SELECT title,headpiece FROM stories WHERE art_status='done' AND id<>? AND headpiece<>'' "
+            "ORDER BY made DESC LIMIT ?", (exclude_id, ART_CATALOG_LIMIT)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def art_painting() -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM stories WHERE art_status='painting' ORDER BY updated DESC LIMIT 1").fetchone()
+    return _story_row(row, full=False) if row else None
 
 
 def previous_story(exclude_id: str = "") -> dict | None:

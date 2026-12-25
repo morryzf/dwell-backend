@@ -25,8 +25,12 @@ class StoryTestBase(unittest.TestCase):
         main.app.dependency_overrides[auth.require_auth] = lambda: None
         self.chat = db.chat_add("cloudy")["id"]
         db.setting_set(db.assistant_key(main.CURRENT_CHAT_KEY, "cloudy"), self.chat)
+        # 写完自动排版头：这里只测故事，画室另有 test_story_art.py。
+        self.paint_maybe = mock.patch.object(main, "_story_paint_maybe", mock.AsyncMock())
+        self.paint_maybe.start()
 
     def tearDown(self):
+        self.paint_maybe.stop()
         main.app.dependency_overrides.pop(auth.require_auth, None)
         db.DB_PATH = self.previous_path
         for suffix in ("", "-wal", "-shm"):

@@ -2094,9 +2094,28 @@ html[data-theme="dark"] .composer {
   .st-player .st-pl-bar i { display: block; height: 100%; width: 0; background: var(--sage); transition: width .4s; }
   .st-foot { font-size: 12px; color: var(--dim); line-height: 1.7; margin: 26px 4px 6px;
     border-top: 1px solid var(--line); padding-top: 14px; }
+  /* 版头：透明底的厚油彩，直接落在页面上，跟标题像印在同一张纸上。画着的时候垫一张半透明的草稿。 */
+  .st-art { position: relative; aspect-ratio: 2640 / 930; margin: 2px -6px 4px; }
+  .st-art img { display: block; width: 100%; height: 100%; object-fit: contain;
+    opacity: 0; transition: opacity 420ms var(--ease-out); }
+  .st-art img.in { opacity: 1; }
+  .st-art.wip img { border-radius: 14px; }
+  .st-art.wip img.in { opacity: .55; }
+  .st-art-cap { font-size: 12.5px; color: var(--dim); letter-spacing: .03em; text-align: center; margin: 2px 4px 12px; }
+  .st-art.wip.empty { border: 1px dashed var(--line); border-radius: 14px; margin: 6px 0 10px; }
+  .st-art-tx { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--dim); font-size: 12.5px; letter-spacing: .03em; pointer-events: none; }
+  .st-art-note { font-size: 12.5px; color: var(--dim); line-height: 1.65; font-style: italic;
+    margin: 0 4px 12px; white-space: pre-line; }
+  .st-art-err { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 0 4px 12px; }
+  .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
+    text-decoration: underline; cursor: pointer; }
+  .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
+  .st-studio li { margin-left: 1.2em; }
   @media (prefers-reduced-motion: reduce) {
     .st-tell, .st-actions button, .st-player button { transition: none; }
     .st-read .caret { animation: none; }
+    .st-art img { transition: none; }
   }
 
   .wh-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 10px; }
@@ -12794,7 +12813,10 @@ async function stRenderStory(first) {
   const keep = stBody.scrollTop;
   stBody.innerHTML = '';
   const busy = ['queued', 'outlining', 'writing'].includes(s.status);
+  const painting = ST_ART_ACTIVE.includes(s.art_status);
+  stArtKey = stArtState(s);
   const sub = [stDate(s.made), ST_LANG[s.language] || s.language, ST_STATUS[s.status]].filter(Boolean).join(' · ');
+  stArt(s).forEach(node => stBody.appendChild(node));
   stBody.appendChild(nkHead(s.title || (busy ? '正在构思…' : '没写成的一篇'), sub));
   if (s.slip_text) stBody.appendChild(stEl('div', 'st-slip', '纸条：' + s.slip_text));
   else stBody.appendChild(stEl('div', 'st-slip', '箱子空了，这篇是他自己挑的'));
@@ -12826,6 +12848,61 @@ async function stRenderStory(first) {
   if (!busy) stBody.appendChild(stFoot(s));
   stBody.scrollTop = keep;
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
+  else if (painting) stPoll = setTimeout(stArtCheck, 3000);
+}
+
+/* ---- 版头：故事写完他自己画（外形 → 试看稿 → 成稿），画不成就空着，她按「重画」 ---- */
+const ST_ART_ACTIVE = ['queued', 'painting'];
+const ST_ART_STAGE = { shape: ['外形', 1], proof: ['试看稿', 2], final: ['成稿', 3] };
+let stArtKey = '';
+function stArtState(s) { return [s.art_status, s.art_stage, s.art_version, s.art_error].join('|'); }
+
+function stArtImg(src, alt) {
+  const img = new Image();
+  img.alt = alt || '';
+  img.decoding = 'async';
+  img.onload = () => img.classList.add('in');
+  img.src = src;
+  return img;
+}
+
+function stArt(s) {
+  const url = 'api/stories/' + encodeURIComponent(s.id) + '/art';
+  const v = Number(s.art_version) || 0;
+  if (ST_ART_ACTIVE.includes(s.art_status)) {
+    const box = stEl('div', 'st-art wip' + (v ? '' : ' empty'));
+    const stage = ST_ART_STAGE[s.art_stage];
+    const text = s.art_status === 'queued' ? '版头排着队…'
+      : '他在画版头' + (stage ? ' · 第 ' + stage[1] + ' / 3 稿：' + stage[0] : '…');
+    if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
+    box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
+    return [box, stEl('div', 'st-art-cap', text)];
+  }
+  const out = [];
+  if (s.art_status === 'done' && v) {
+    const box = stEl('div', 'st-art');
+    box.appendChild(stArtImg(url + '?v=' + v, s.headpiece || '版头'));
+    out.push(box);
+    if (s.art_note) out.push(stEl('div', 'st-art-note', s.art_note));
+  }
+  if (s.art_error) out.push(stEl('div', 'st-art-err', (s.art_status === 'error' ? '版头没画成：' : '') + s.art_error));
+  return out;
+}
+
+async function stArtCheck() {
+  stPoll = null;
+  const id = stStoryId;
+  let d;
+  try { d = await stApi('/' + encodeURIComponent(id)); } catch { d = null; }
+  if (stView !== 'story' || stStoryId !== id || !sheets.story.classList.contains('open')) return;
+  if (d && stArtState(d.item) !== stArtKey) return stRenderStory();
+  stPoll = setTimeout(stArtCheck, 3000);
+}
+
+async function stPaint(s, btn) {
+  btn.disabled = true;
+  try { await stSend('/' + encodeURIComponent(s.id) + '/paint', 'POST'); stRenderStory(); }
+  catch (e) { note0(e.message || '这次没画成'); btn.disabled = false; }
 }
 
 function stFoot(s) {
@@ -12839,8 +12916,13 @@ function stFoot(s) {
   if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
   if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
   foot.textContent = bits.join('。');
-  const del = stEl('button', 'quiet', '删掉这篇'); del.type = 'button';
-  del.style.cssText = 'display:block;margin-top:10px;padding:0;border:0;background:none;color:var(--dim);font:inherit;font-size:12px;text-decoration:underline';
+  const links = stEl('div'); links.style.cssText = 'display:flex;gap:18px;margin-top:10px';
+  if (s.status === 'done' && !ST_ART_ACTIVE.includes(s.art_status)) {
+    const paint = stEl('button', 'st-link', s.art_status ? '重画版头' : '画一张版头'); paint.type = 'button';
+    paint.onclick = () => stPaint(s, paint);
+    links.appendChild(paint);
+  }
+  const del = stEl('button', 'st-link', '删掉这篇'); del.type = 'button';
   del.onclick = async () => {
     if (!confirm('删掉这篇故事吗？')) return;
     try {
@@ -12848,7 +12930,8 @@ function stFoot(s) {
       await stApi('/' + encodeURIComponent(s.id), { method: 'DELETE' }); stShelf();
     } catch (e) { note0(e.message); }
   };
-  foot.appendChild(del);
+  links.appendChild(del);
+  foot.appendChild(links);
   return foot;
 }
 
@@ -12996,6 +13079,23 @@ async function stSettings() {
     await save({ context: ctx });
   });
   stBody.appendChild(picker);
+
+  stBody.appendChild(stEl('div', 'hsect', '版头画室'));
+  const studioBox = stEl('div', 'st-studio', '看看画室装好了没有…');
+  stBody.appendChild(studioBox);
+  try {
+    const st = await stApi('/studio?force=1');
+    studioBox.innerHTML = '';
+    if (st.ready) {
+      studioBox.textContent = '装好了。故事写完，他会照构思时想好的那句话画一张版头：先看外形，再出试看稿，最后出成稿，几分钟。'
+        + (st.fast ? '' : '（没有编好的 C 滤镜，会慢一点。）');
+    } else {
+      studioBox.appendChild(document.createTextNode('还没装好，故事照常写，只是没有版头。缺这些：'));
+      const ul = stEl('ul');
+      (st.missing || []).forEach(m => ul.appendChild(stEl('li', '', m)));
+      studioBox.append(ul, document.createTextNode('装法在仓库的 docs/studio.md。'));
+    }
+  } catch (e) { studioBox.textContent = e.message || '没问到'; }
 }
 
 stBackBtn.onclick = () => {
