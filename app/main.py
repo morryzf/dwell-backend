@@ -8,6 +8,7 @@
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -27,7 +28,7 @@ import httpx
 from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
-from . import auth, db, file_make, file_text, focus_log, home_mcp, memory_mcp, provider_secrets, push_service, reply_marks, shop, sigillo, stories, study, subscription_usage
+from . import auth, db, file_make, file_text, focus_log, home_mcp, memory_mcp, provider_secrets, push_service, reply_marks, shop, sigillo, stories, studio, study, subscription_usage
 from app.pet_assets import ensure_pet_assets
 from app.agent_sdk_client import MEMORY_CARD_KEY, PROMPT_TAIL_KEY, clear_state as clear_agent_session
 from app import agent_sdk_client
@@ -155,6 +156,21 @@ MEMORY_SEARCH_TOOL = {"type": "function", "function": {
         "query": {"type": "string", "description": "What to look for, as keywords or a sentence (Chinese or English)"},
         "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "How many to return, default 5"},
     }, "required": ["query"], "additionalProperties": False},
+}}
+# 版头画室里翻画画引擎：只读、只在 studio/impasto 里面。
+STUDIO_READ_TOOL = {"type": "function", "function": {
+    "name": "DwellStudioRead",
+    "description": (
+        "Read the painting engine you are painting with: SKILL.md (its guide), oleum/ (the library: "
+        "minutiae.py, res.py, forma.py, ictus.py and the rest), pen/, and examples/ (finished pieces "
+        "worth copying from). A folder path lists what is in it. Long files come in parts of up to 300 "
+        "lines: give offset (the first line, from 1) and limit."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "path": {"type": "string", "description": "Relative to the engine, e.g. examples/first_leaf.py or oleum/. Empty lists the top."},
+        "offset": {"type": "integer", "minimum": 1},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 300},
+    }, "additionalProperties": False},
 }}
 # Skills：她写的做法说明。他手上只有名字和什么时候用，要用时调这把工具读正文。
 SKILL_TOOL = {"type": "function", "function": {
@@ -2428,6 +2444,8 @@ async def _run_chat_tool(chat_id: str, name: str, server: object,
             return _skill_tool(arguments), False
         if server == "builtin:diarywake":
             return await _diary_wake_tool(name, arguments)
+        if server == "builtin:studio":
+            return _studio_read_tool(arguments), False
         if not server:
             raise ValueError("模型请求了未启用的 MCP 工具")
         result = await mcp_call_tool(server, name.split("__", 2)[-1], arguments)
@@ -3516,12 +3534,15 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
 
     和普通聊天同一套：家里的工具、sigillo、网页工具、这间聊天挂的外部 MCP，
     开关都按这间聊天当下的设置。只读（心跳）沿用心跳那套筛法。
-    写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把；写睡前故事（scope=story）只有翻记忆。
+    写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把；写睡前故事（scope=story）只有翻记忆；
+    画版头（scope=studio）只有翻画画引擎。
     """
     if scope == "diary":
         tools, tool_map = DIARY_WAKE_TOOLS, {t["function"]["name"]: "builtin:diarywake" for t in DIARY_WAKE_TOOLS}
     elif scope == "story":
         tools, tool_map = [MEMORY_SEARCH_TOOL], {"DwellMemorySearch": "builtin:memory"}
+    elif scope == "studio":
+        tools, tool_map = [STUDIO_READ_TOOL], {"DwellStudioRead": "builtin:studio"}
     else:
         tools, tool_map = await _chat_tools(chat_id, list_tools=_cached_mcp_list_tools)
     visible = []
@@ -5359,6 +5380,7 @@ async def _story_run(story_id: str) -> None:
                                  outline=outline["outline"], headpiece=outline["headpiece"])
             body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
             stories.story_update(story_id, body=body, status="done")
+            await _story_paint_maybe(story_id)
         except asyncio.CancelledError:
             stories.story_update(story_id, status="error", error="写到一半停下了")
             raise
@@ -5414,6 +5436,12 @@ async def stories_preview(request: Request):
     except ValueError as exc:
         return {"ok": False, "detail": str(exc), "parts": {}, "total": 0, "budget": cfg["budget"],
                 "recent_kept": 0, "recent_dropped": 0, "recent_total": 0, "chips": []}
+
+
+# 画室装没装好（设置页看）。要排在 /api/stories/{story_id} 前面，不然 studio 会被当成一篇故事的 id。
+@app.get("/api/stories/studio", dependencies=authed)
+async def stories_studio(force: int = 0):
+    return {"ok": True, **(await studio.check(force=bool(force))), "painting": stories.art_painting()}
 
 
 @app.get("/api/stories/slips", dependencies=authed)
@@ -5501,6 +5529,7 @@ async def stories_delete(story_id: str):
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
+    studio.drop_art(story_id)
     return {"ok": True}
 
 
@@ -5541,6 +5570,276 @@ async def stories_audio_chunk(story_id: str, index: int):
         pass
     return FileResponse(path, media_type="audio/mpeg", filename=f"story-{index + 1}.mp3",
                         headers={"Cache-Control": "private, no-store"})
+
+
+# ---------------------------------------------------------------- 版头画室
+
+# 故事写完，他照构思时写下的那句「版头画什么」写一段画画的程序，在 studio.py 的沙盒里跑。
+# 三稿：外形 → 试看稿 → 成稿，每稿跑完把图给他看、他改。程序跑错了把出错信息给他改，不算一稿。
+# 一次只画一张（画画吃满一个核、一两个 G 内存）。画不成就空着，她按「重画」再来。
+_studio_lock = asyncio.Lock()
+_studio_tasks: dict[str, asyncio.Task] = {}
+STUDIO_READ_ROUNDS = 12          # 每一稿之前最多翻几轮引擎
+STUDIO_MAX_FAILURES = 4          # 跑错了让他改，最多几次
+STUDIO_JOB_SECONDS = 25 * 60     # 一整张最多画多久，连他想的时间
+STUDIO_REPLY_TOKENS = 24000
+STUDIO_STORY_CHARS = 6000
+
+STUDIO_RULES = """You just told Morry tonight's bedtime story. Now you paint its headpiece: a small picture printed at the top of the page, above the title. You paint it in code, with the impasto engine. Its own guide is below (in Chinese): the look it is after, how to choose what to paint, and the technical notes. Follow it.
+
+How painting works here:
+- You write one Python script. It runs in a locked sandbox: no network, no shell, nothing of the machine but the engine (read-only, at /studio) and the script's own folder. Don't try to install, download or open anything else.
+- These lines are put at the top for you, so start right after them:
+    import os, sys
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, "/studio/oleum")
+  Then `from minutiae import *`, your materials, `build(M)`, and end the way examples/first_leaf.py ends:
+    if __name__ == "__main__":
+        M = Manus(5); F = build(M); K = float(sys.argv[2])
+        if K <= 0: visus(F).save(sys.argv[1] + "-形.png")
+        else: pinge(F, sys.argv[1], K, extra=M.S, ...)
+- Three rounds, each a whole script: 1) shape, run at K=0, and you see the outline; 2) proof, K=1; 3) final, K=1.3 (the page shows it small, so that is plenty). After each run you see the picture and revise. If a run fails you get the error and fix it; that doesn't use up a round.
+- The server is small (two cores). Time limits: shape {shape}s, proof {proof}s, final {final}s. The examples are a good size; don't go far past them. If the final can't finish, the proof becomes the headpiece.
+- What the guide says about prova.sh, condere.sh, cum_textu.py, fonts/ and showing each draft to the person before going on doesn't apply here: the runs are done for you and nobody approves in between. You can't look things up online either: paint things you know well, and if you aren't sure what something really looks like, swap it for something you are sure of.
+- Read the engine with DwellStudioRead before writing: at least examples/first_leaf.py, and one example close to what you want (examples/ has several). oleum/minutiae.py and oleum/res.py hold the ready-made parts.
+- Reply with the whole script in one ```python block. In the last round, after the block, write two or three short lines for her in the story's language: what you painted (who is doing what to whom) and, if you hid something, where.
+
+—— The engine's guide ——
+{skill}"""
+
+STUDIO_STORY = """Tonight's story: {title}
+Synopsis: {synopsis}
+The headpiece you planned while writing it: {headpiece}
+Language of the story: {language}"""
+
+STUDIO_FIRST_ASK = """{story}
+
+The story ({cut}):
+{body}
+{earlier}
+Round 1 of 3, shape. Read what you need from the engine, then write the whole script. It will run at K=0 and you'll see the outline."""
+
+STUDIO_NEXT_ASK = {
+    "proof": ("Round 2 of 3, proof. The picture is what your script drew at K=0: shapes only, on the paper "
+              "colour. Check the pose and proportions, who covers whom, the one long curve, and how much paper "
+              "shows (six tenths or more). Then return the whole revised script; it will run at K=1."),
+    "final": ("Round 3 of 3, final. The picture is the proof at K=1 on the paper colour, shrunk. Check it the way "
+              "the guide's last list says: at page size, can you tell in three seconds who is doing what to whom; "
+              "does one long curve carry the eye; do the joints look grown together; are the smallest things clean "
+              "rather than a tangle of strokes. Return the whole final script; it will run at K=1.3. After the "
+              "block, two or three short lines for her."),
+}
+
+STUDIO_FIX_ASK = """The {stage} run failed. The end of its output:
+```
+{log}
+```
+Fix the script and return all of it; it will run again as the {stage} (K={K})."""
+
+STUDIO_NO_SCRIPT = "Your reply had no ```python block with the whole script in it."
+
+
+def _studio_read_tool(arguments: dict) -> str:
+    return studio.read_engine(str(arguments.get("path") or ""), arguments.get("offset") or 1,
+                              arguments.get("limit") or studio.READ_LINES)
+
+
+def _studio_rules() -> str:
+    try:
+        skill = (studio.ENGINE / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        skill = "(SKILL.md is missing; read the examples.)"
+    limits = {stage: spec["timeout"] for stage, spec in studio.STAGES.items()}
+    return (STUDIO_RULES.replace("{shape}", str(limits["shape"])).replace("{proof}", str(limits["proof"]))
+            .replace("{final}", str(limits["final"])).replace("{skill}", skill))
+
+
+def _studio_story_text(story: dict) -> str:
+    return STUDIO_STORY.format(
+        title=story.get("title") or "", synopsis=story.get("synopsis") or "",
+        headpiece=story.get("headpiece") or "(none; choose one from the story)",
+        language="中文" if stories.normalize_language(story.get("language")) == "zh" else "English")
+
+
+def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: str) -> list | str:
+    """这一稿发给他的那条消息：每一稿都从头说清楚，不靠前面几轮的对话。"""
+    spec = studio.STAGES[stage]
+    if not script and not failure:
+        body = story.get("body") or ""
+        cut = "the whole story"
+        if len(body) > STUDIO_STORY_CHARS:
+            head = STUDIO_STORY_CHARS * 3 // 4
+            body = body[:head] + "\n……\n" + body[-(STUDIO_STORY_CHARS - head):]
+            cut = "its beginning and its end"
+        earlier = stories.art_catalog(exclude_id=story["id"])
+        lines = "".join(f"\n- {item['title']}: {item['headpiece']}" for item in earlier)
+        earlier_text = (f"\nHeadpieces of earlier stories (use a different arrangement and different props):{lines}\n"
+                        if lines else "")
+        return STUDIO_FIRST_ASK.format(story=_studio_story_text(story), cut=cut, body=body, earlier=earlier_text)
+    parts = [_studio_story_text(story)]
+    if script:
+        parts.append(f"Your script so far:\n```python\n{script}\n```")
+    if failure:
+        parts.append(STUDIO_FIX_ASK.format(stage=stage, log=failure[-studio.LOG_TAIL:], K=spec["K"]))
+    else:
+        parts.append(STUDIO_NEXT_ASK[stage])
+    text = "\n\n".join(parts)
+    if not look or failure:
+        return text
+    image = "data:image/jpeg;base64," + base64.b64encode(look).decode("ascii")
+    return [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]
+
+
+async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: str) -> str:
+    """问他一稿。走 function tools 的通道在这里接他翻引擎；走 Claude Agent SDK 的由桥接回调。"""
+    messages = list(messages)
+    for round_no in range(STUDIO_READ_ROUNDS + 1):
+        parts: list[str] = []
+        calls: list[dict] = []
+        tools = [STUDIO_READ_TOOL] if round_no < STUDIO_READ_ROUNDS else None
+        async for event in stream_chat(
+            provider, selection["model_id"], messages, tools, max_tokens=STUDIO_REPLY_TOKENS,
+            reasoning_effort=selection.get("reasoning_effort"),
+            thinking_enabled=bool(selection.get("show_thinking", 1)),
+            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True, scope="studio"),
+        ):
+            if event.get("type") == "text":
+                parts.append(str(event.get("text") or ""))
+            elif event.get("type") == "reset":
+                parts.clear()
+            elif event.get("type") == "tool_calls":
+                calls.extend(event.get("calls") or [])
+        if not calls:
+            raw = "".join(parts).strip()
+            if raw.startswith(STORY_ERROR_PREFIXES):
+                raise RuntimeError(raw[:300])
+            return raw
+        assistant_calls = [{
+            "id": call.get("id") or f"studio-{round_no}-{index}", "type": "function",
+            "function": {"name": str(call.get("name") or ""), "arguments": str(call.get("arguments") or "{}")},
+        } for index, call in enumerate(calls)]
+        messages.append({"role": "assistant", "content": "", "tool_calls": assistant_calls})
+        for call in assistant_calls:
+            try:
+                if call["function"]["name"] != "DwellStudioRead":
+                    raise ValueError("画版头时只能翻画画引擎")
+                arguments = json.loads(call["function"]["arguments"])
+                if not isinstance(arguments, dict):
+                    raise ValueError("参数必须是对象")
+                result = _studio_read_tool(arguments)
+            except Exception as exc:
+                result = _tool_error_text(exc)
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+    raise RuntimeError("翻引擎的轮数太多了")
+
+
+async def _story_paint(story_id: str) -> None:
+    async with _studio_lock:
+        story = stories.story_get(story_id)
+        if not story or story["status"] != "done":
+            if story:
+                stories.story_update(story_id, art_status="", art_stage="")
+            return
+        stories.story_update(story_id, art_status="painting", art_stage="shape", art_error="", art_note="")
+        version = int(story.get("art_version") or 0)
+        started = time.monotonic()
+        job = None
+        have_proof = False
+        try:
+            selection, provider, chat_id = _story_model()
+            system = [{"role": "system", "content": _studio_rules()}]
+            job = studio.new_job(story_id)
+            script, look, failure = "", b"", ""
+            index = failures = 0
+            while index < len(studio.STAGE_ORDER):
+                stage = studio.STAGE_ORDER[index]
+                if time.monotonic() - started > STUDIO_JOB_SECONDS:
+                    raise RuntimeError("画得太久了，停下了")
+                stories.story_update(story_id, art_stage=stage)
+                messages = system + [{"role": "user", "content": _studio_content(story, stage, script, look, failure)}]
+                reply = await _studio_ask(messages, selection, provider, chat_id)
+                new_script, note = studio.parse_reply(reply)
+                if new_script:
+                    script = new_script
+                    result = await studio.paint(job, script, stage)
+                else:
+                    result = {"ok": False, "log": STUDIO_NO_SCRIPT}
+                if not result["ok"]:
+                    failures += 1
+                    failure = result["log"]
+                    if failures > STUDIO_MAX_FAILURES:
+                        raise RuntimeError(f"{studio.STAGES[stage]['label']}改了几次还是跑不通：{failure[-200:]}")
+                    continue
+                failure = ""
+                look = result["look"]
+                studio.save_art(story_id, result["draft"], draft=True)
+                if stage != "shape":
+                    studio.save_art(story_id, result["art"])
+                    studio.save_script(story_id, script)
+                    have_proof = True
+                version += 1
+                stories.story_update(story_id, art_version=version)
+                index += 1
+            stories.story_update(story_id, art_status="done", art_stage="", art_note=note[:400])
+        except asyncio.CancelledError:
+            stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
+                                 art_error="画到一半停下了" + ("，先放的是试看稿" if have_proof else ""))
+            raise
+        except Exception as exc:
+            reason = str(exc)[:300]
+            if have_proof:
+                stories.story_update(story_id, art_status="done", art_stage="",
+                                     art_error=f"成稿没画成（{reason}），先放的是试看稿")
+            else:
+                stories.story_update(story_id, art_status="error", art_stage="", art_error=reason)
+            _log_failure("story-art", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+        finally:
+            if job:
+                studio.drop_job(job)
+            studio.art_path(story_id, draft=True).unlink(missing_ok=True)
+
+
+def _story_paint_start(story_id: str) -> None:
+    stories.story_update(story_id, art_status="queued", art_stage="", art_error="")
+    task = asyncio.create_task(_story_paint(story_id))
+    _studio_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _studio_tasks.pop(key, None))
+
+
+async def _story_paint_maybe(story_id: str) -> None:
+    """故事写完就排上画版头；画室没装好就算了，不打扰故事。"""
+    try:
+        if (await studio.check())["ready"]:
+            _story_paint_start(story_id)
+    except Exception as exc:
+        _log_failure("story-art", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+
+
+@app.post("/api/stories/{story_id}/paint", dependencies=authed)
+async def stories_paint(story_id: str):
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事写完才能画版头")
+    if story.get("art_status") in stories.ART_ACTIVE:
+        raise HTTPException(409, "版头已经在画了")
+    ready = await studio.check()
+    if not ready["ready"]:
+        raise HTTPException(409, "画室还没装好：" + "；".join(ready["missing"]))
+    _story_paint_start(story_id)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.get("/api/stories/{story_id}/art", dependencies=authed)
+async def stories_art(story_id: str, draft: int = 0):
+    path = studio.art_path(story_id, draft=bool(draft))
+    if not path.is_file():
+        raise HTTPException(404, "还没有版头")
+    return FileResponse(path, media_type="image/jpeg" if draft else "image/webp", headers={
+        "Cache-Control": "private, no-store" if draft else "private, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 # ---------------------------------------------------------------- 模型目录与常用模型

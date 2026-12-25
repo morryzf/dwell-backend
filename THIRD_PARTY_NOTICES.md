@@ -49,3 +49,14 @@ Copyright (c) 2026 Emil Kowalski. Licensed under the MIT License; the full text 
 Dwell's chat weather effects (rain, snow, fog, sunny light) use `fx.html` and `sky.html` from [Corvus Weather FX](https://github.com/3265807971-cloud/corvus-weather-fx), copied unchanged into `static/vendor/weather-fx/` (commit `9af6c71`, 2026-11-24). The web app overlays them as iframes; the iOS app bundles the folder and shows them in a transparent `WKWebView`.
 
 They are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (attribution, non-commercial, share-alike). The full license is in `static/vendor/weather-fx/LICENSE.txt`, and the project's own third-party credits (including MIT-licensed frost artwork and the creators who inspired the effects) are in `static/vendor/weather-fx/THIRD-PARTY.md`. Dwell is a personal, non-commercial app. Any modified copies of these files are shared under the same license.
+
+## impasto, from Akira's atelier
+
+The headpiece studio's painting engine in `studio/impasto/` is the `impasto` skill from [akira-atelier](https://github.com/marikagura/akira-atelier) (commit `9dad29c`, 2026-12-25): the `oleum/` library, the `pen/` brush renderer, the `examples/` scripts and `SKILL.md`. Its sample paintings and banner are not included (they are under CC BY-NC 4.0, not the code license).
+
+Copyright (c) 2026 Akira (github.com/marikagura). Licensed under the MIT License; the full text is in `studio/impasto/LICENSE`, and the project's own credits for its source material are in `studio/impasto/NOTICE.md`.
+
+Dwell's changes, each marked "Dwell 改" in the file:
+- `oleum/solvo.py` loads a prebuilt `kuw.so` on Linux (built by `deploy.sh`) instead of compiling with clang on macOS only.
+- `pen/render-canvas.mjs` adds extra Chrome flags from `IMPASTO_CHROME_ARGS`, because Dwell runs the whole engine inside its own bubblewrap sandbox, where Chrome's sandbox can't start.
+- `oleum/cum_textu.py`, `oleum/prova.sh` and `oleum/condere.sh` (the page preview and proof tools) are left out; Dwell shows the picture on the story page itself.
