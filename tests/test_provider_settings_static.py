@@ -60,8 +60,8 @@ class ProviderSettingsStaticTest(unittest.TestCase):
             self.ui,
         )
 
-    def test_eight_drawer_tools_use_the_larger_label_size(self):
-        self.assertEqual(self.ui.count('class="item drawer-tool"'), 8)
+    def test_nine_drawer_tools_use_the_larger_label_size(self):
+        self.assertEqual(self.ui.count('class="item drawer-tool"'), 9)
         self.assertIn(
             '#drawer .nav .drawer-tool-grid .drawer-tool {',
             self.ui,

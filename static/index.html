@@ -2038,6 +2038,67 @@ html[data-theme="dark"] .composer {
     .nk-study-watch:active { transform: none; }
   }
 
+  /* 睡前故事：书架、投稿箱、纸条、读故事。零件照家里那套（sh-head / hsect / hrow / chip / sw），
+     读的那一页照书房的纸书字号；英文不首行缩进。 */
+  .st-tell { width: 100%; border: 0; border-radius: 15px; padding: 15px; font: inherit; font-size: 16px;
+    background: var(--text); color: var(--bg); letter-spacing: .04em;
+    transition: transform 150ms cubic-bezier(.23,1,.32,1), opacity 150ms ease; }
+  .st-tell:active:not(:disabled) { transform: scale(.97); }
+  .st-tell:disabled { opacity: .4; }
+  .st-next { font-size: 12.5px; color: var(--dim); text-align: center; margin: 9px 6px 0; line-height: 1.55;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .hrow .tx .st-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .st-tag { display: inline-block; font-size: 11px; color: var(--dim); border: 1px solid var(--line);
+    border-radius: 999px; padding: 0 7px; margin-right: 6px; line-height: 17px; vertical-align: 1px; }
+  .st-tag.warn { color: var(--amber); border-color: currentColor; }
+  .st-pin { color: var(--accent); }
+  .st-ta { width: 100%; min-height: 96px; border: 0; outline: 0; resize: vertical; border-radius: 15px;
+    background: var(--panel); color: var(--text); font: inherit; font-size: 16px; line-height: 1.6;
+    padding: 13px 15px; box-sizing: border-box; }
+  .st-ta::placeholder { color: var(--dim); opacity: .75; }
+  .st-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px; }
+  .st-ctx .hrow { cursor: pointer; }
+  .st-ctx .hrow .val { font-size: 12.5px; }
+  .st-ctx select { margin-top: 6px; width: 100%; border: 0; border-radius: 10px; padding: 8px 10px;
+    background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+  .st-total { font-size: 12.5px; color: var(--dim); margin: 10px 6px 0; line-height: 1.6;
+    font-variant-numeric: tabular-nums; }
+  .st-total.over { color: var(--amber); }
+  .st-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  .st-actions button { flex: 1 1 auto; border: 0; border-radius: 13px; padding: 13px 14px; font: inherit;
+    font-size: 15px; background: var(--panel); color: var(--text);
+    transition: transform 150ms cubic-bezier(.23,1,.32,1); }
+  .st-actions button.primary { background: var(--text); color: var(--bg); }
+  .st-actions button.quiet { flex: 0 0 auto; background: none; color: var(--dim); }
+  .st-actions button:active:not(:disabled) { transform: scale(.97); }
+  .st-actions button:disabled { opacity: .4; }
+  .st-num { width: 120px; border: 0; border-radius: 10px; padding: 8px 10px; background: var(--bg);
+    color: var(--text); font: inherit; font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; }
+  .st-read { font-size: 17.5px; line-height: 2.05; color: var(--text); padding: 0 2px; }
+  .st-read p { margin: 0 0 1.15em; }
+  .st-read.zh p { text-indent: 2em; }
+  .st-read .caret { display: inline-block; width: 2px; height: 1.1em; vertical-align: -3px; margin-left: 2px;
+    background: var(--accent-soft); animation: blink 1s steps(2) infinite; }
+  .st-wait { text-align: center; color: var(--dim); font-size: 14.5px; padding: 34px 0; line-height: 1.8; }
+  .st-slip { font-size: 13px; color: var(--dim); line-height: 1.6; margin: -4px 4px 18px; white-space: pre-wrap; }
+  .st-player { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px;
+    padding: 10px 14px; margin: 0 0 20px; border-radius: 15px; background: var(--panel); }
+  .st-player button { width: 38px; height: 38px; border: 0; border-radius: 999px; flex: none;
+    display: flex; align-items: center; justify-content: center; background: var(--text); color: var(--bg);
+    transition: transform 150ms cubic-bezier(.23,1,.32,1); }
+  .st-player button:active { transform: scale(.94); }
+  .st-player button .ic { width: 16px; height: 16px; }
+  .st-player .st-pl-tx { flex: 1; min-width: 0; font-size: 13px; color: var(--dim); line-height: 1.45;
+    font-variant-numeric: tabular-nums; }
+  .st-player .st-pl-bar { height: 3px; border-radius: 999px; background: var(--line); margin-top: 6px; overflow: hidden; }
+  .st-player .st-pl-bar i { display: block; height: 100%; width: 0; background: var(--sage); transition: width .4s; }
+  .st-foot { font-size: 12px; color: var(--dim); line-height: 1.7; margin: 26px 4px 6px;
+    border-top: 1px solid var(--line); padding-top: 14px; }
+  @media (prefers-reduced-motion: reduce) {
+    .st-tell, .st-actions button, .st-player button { transition: none; }
+    .st-read .caret { animation: none; }
+  }
+
   .wh-list { display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 10px; }
   .wh { max-width: 82%; padding: 12px 14px; border-radius: 16px; font-size: 15.5px;
     line-height: 1.68; white-space: pre-wrap; word-break: break-word;
@@ -3536,6 +3597,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   #drawer .nav .drawer-timeline .drawer-tool:nth-child(6) { grid-row: 6 / span 2; }
   #drawer .nav .drawer-timeline .drawer-tool:nth-child(7) { grid-row: 7 / span 2; }
   #drawer .nav .drawer-timeline .drawer-tool:nth-child(8) { grid-row: 8 / span 2; }
+  #drawer .nav .drawer-timeline .drawer-tool:nth-child(9) { grid-row: 9 / span 2; }
   #drawer .nav .drawer-timeline .dt-title {
     font-family: "Ephesis", cursive; font-size: 27px; line-height: 1; letter-spacing: .01em;
   }
@@ -3544,7 +3606,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     white-space: nowrap;
   }
   /* 中间那一列月相：从新月到满月再亏回去，月亮之间一颗小星两个点。
-     一整张 SVG 叠在中轴上，不跟着按钮走；高度和格子一样（14 + 9×40 + 10）。 */
+     一整张 SVG 叠在中轴上，不跟着按钮走；高度和格子一样（14 + 10×40 + 10）。
+     最后一站 Bedtime 落在又一个新月上。 */
   #drawer .nav .drawer-timeline .dt-sky {
     position: absolute; left: 50%; top: 0; transform: translateX(-50%);
     color: var(--brand-ink); fill: currentColor; pointer-events: none;
@@ -3552,11 +3615,12 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   /* ChatGPT 那边没有 Journal 和 Library：剩下六站按原来的一左一右重新排，
      月相只露到第六颗之后那颗小星，Recents 照样贴上来。 */
   html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navWall,
-  html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navNook { display: none; }
+  html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navNook,
+  html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navStory { display: none; }
   html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navRepo { grid-column: 3; grid-row: 4 / span 2; align-items: flex-start; text-align: left; padding: 4px 4px 4px 12px; }
   html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navHeartbeat { grid-column: 1; grid-row: 5 / span 2; align-items: flex-end; text-align: right; padding: 4px 12px 4px 4px; }
   html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline #navUsage { grid-column: 3; grid-row: 6 / span 2; }
-  html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline .dt-sky { clip-path: inset(0 0 98px 0); }
+  html[data-assistant="chatgpt"] #drawer .nav .drawer-timeline .dt-sky { clip-path: inset(0 0 138px 0); }
   /* 时间线底下本来就留着两颗收尾的小点，Recents 直接贴上来，不再另空一大段。 */
   #drawer .nav .drawer-timeline + .drawer-section-head { padding-top: 0; margin-top: -10px; }
   #drawer .nav .drawer-tool:active {
@@ -5071,7 +5135,8 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
         <button class="item drawer-tool" id="navRepo"><span class="dt-title">Archive</span><span class="dt-sub">chats, tucked away</span></button>
         <button class="item drawer-tool" id="navHeartbeat"><span class="dt-title">Heartbeat</span><span class="dt-sub">when he reaches out</span></button>
         <button class="item drawer-tool" id="navUsage"><span class="dt-title">Usage</span><span class="dt-sub">what it all costs</span></button>
-        <svg class="dt-sky" width="40" height="384" viewBox="0 0 40 384" aria-hidden="true" focusable="false"><path d="M20 26Q20.72 29.28 24 30Q20.72 30.72 20 34Q19.28 30.72 16 30Q19.28 29.28 20 26Z"/><circle cx="20" cy="54" r="6.2" fill="none" stroke="currentColor" stroke-width=".9"/><circle cx="20" cy="68" r="0.8"/><path d="M20 72.2Q20.32 73.68 21.8 74Q20.32 74.32 20 75.8Q19.68 74.32 18.2 74Q19.68 73.68 20 72.2Z"/><circle cx="20" cy="80" r="0.8"/><path d="M20 87.8A6.2 6.2 0 1 1 20 100.2A3.84 6.2 0 1 0 20 87.8Z"/><circle cx="20" cy="108" r="0.8"/><path d="M20 112.2Q20.32 113.68 21.8 114Q20.32 114.32 20 115.8Q19.68 114.32 18.2 114Q19.68 113.68 20 112.2Z"/><circle cx="20" cy="120" r="0.8"/><circle cx="20" cy="134" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 127.8A6.2 6.2 0 1 1 20 140.2A0.01 6.2 0 1 0 20 127.8Z"/><circle cx="20" cy="148" r="0.8"/><path d="M20 152.2Q20.32 153.68 21.8 154Q20.32 154.32 20 155.8Q19.68 154.32 18.2 154Q19.68 153.68 20 152.2Z"/><circle cx="20" cy="160" r="0.8"/><circle cx="20" cy="174" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 167.8A6.2 6.2 0 1 1 20 180.2A3.47 6.2 0 1 1 20 167.8Z"/><circle cx="20" cy="188" r="0.8"/><path d="M20 192.2Q20.32 193.68 21.8 194Q20.32 194.32 20 195.8Q19.68 194.32 18.2 194Q19.68 193.68 20 192.2Z"/><circle cx="20" cy="200" r="0.8"/><circle cx="20" cy="214" r="6.2"/><circle cx="20" cy="228" r="0.8"/><path d="M20 232.2Q20.32 233.68 21.8 234Q20.32 234.32 20 235.8Q19.68 234.32 18.2 234Q19.68 233.68 20 232.2Z"/><circle cx="20" cy="240" r="0.8"/><circle cx="20" cy="254" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 247.8A6.2 6.2 0 1 0 20 260.2A3.47 6.2 0 1 0 20 247.8Z"/><circle cx="20" cy="268" r="0.8"/><path d="M20 272.2Q20.32 273.68 21.8 274Q20.32 274.32 20 275.8Q19.68 274.32 18.2 274Q19.68 273.68 20 272.2Z"/><circle cx="20" cy="280" r="0.8"/><circle cx="20" cy="294" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 287.8A6.2 6.2 0 1 0 20 300.2A0.01 6.2 0 1 1 20 287.8Z"/><circle cx="20" cy="308" r="0.8"/><path d="M20 312.2Q20.32 313.68 21.8 314Q20.32 314.32 20 315.8Q19.68 314.32 18.2 314Q19.68 313.68 20 312.2Z"/><circle cx="20" cy="320" r="0.8"/><path d="M20 327.8A6.2 6.2 0 1 0 20 340.2A3.84 6.2 0 1 1 20 327.8Z"/><circle cx="20" cy="356" r="0.9"/><circle cx="20" cy="368" r="0.7"/></svg>
+        <button class="item drawer-tool" id="navStory"><span class="dt-title">Bedtime</span><span class="dt-sub">a story before sleep</span></button>
+        <svg class="dt-sky" width="40" height="424" viewBox="0 0 40 424" aria-hidden="true" focusable="false"><path d="M20 26Q20.72 29.28 24 30Q20.72 30.72 20 34Q19.28 30.72 16 30Q19.28 29.28 20 26Z"/><circle cx="20" cy="54" r="6.2" fill="none" stroke="currentColor" stroke-width=".9"/><circle cx="20" cy="68" r="0.8"/><path d="M20 72.2Q20.32 73.68 21.8 74Q20.32 74.32 20 75.8Q19.68 74.32 18.2 74Q19.68 73.68 20 72.2Z"/><circle cx="20" cy="80" r="0.8"/><path d="M20 87.8A6.2 6.2 0 1 1 20 100.2A3.84 6.2 0 1 0 20 87.8Z"/><circle cx="20" cy="108" r="0.8"/><path d="M20 112.2Q20.32 113.68 21.8 114Q20.32 114.32 20 115.8Q19.68 114.32 18.2 114Q19.68 113.68 20 112.2Z"/><circle cx="20" cy="120" r="0.8"/><circle cx="20" cy="134" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 127.8A6.2 6.2 0 1 1 20 140.2A0.01 6.2 0 1 0 20 127.8Z"/><circle cx="20" cy="148" r="0.8"/><path d="M20 152.2Q20.32 153.68 21.8 154Q20.32 154.32 20 155.8Q19.68 154.32 18.2 154Q19.68 153.68 20 152.2Z"/><circle cx="20" cy="160" r="0.8"/><circle cx="20" cy="174" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 167.8A6.2 6.2 0 1 1 20 180.2A3.47 6.2 0 1 1 20 167.8Z"/><circle cx="20" cy="188" r="0.8"/><path d="M20 192.2Q20.32 193.68 21.8 194Q20.32 194.32 20 195.8Q19.68 194.32 18.2 194Q19.68 193.68 20 192.2Z"/><circle cx="20" cy="200" r="0.8"/><circle cx="20" cy="214" r="6.2"/><circle cx="20" cy="228" r="0.8"/><path d="M20 232.2Q20.32 233.68 21.8 234Q20.32 234.32 20 235.8Q19.68 234.32 18.2 234Q19.68 233.68 20 232.2Z"/><circle cx="20" cy="240" r="0.8"/><circle cx="20" cy="254" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 247.8A6.2 6.2 0 1 0 20 260.2A3.47 6.2 0 1 0 20 247.8Z"/><circle cx="20" cy="268" r="0.8"/><path d="M20 272.2Q20.32 273.68 21.8 274Q20.32 274.32 20 275.8Q19.68 274.32 18.2 274Q19.68 273.68 20 272.2Z"/><circle cx="20" cy="280" r="0.8"/><circle cx="20" cy="294" r="6.2" fill="none" stroke="currentColor" stroke-width=".6" opacity=".45"/><path d="M20 287.8A6.2 6.2 0 1 0 20 300.2A0.01 6.2 0 1 1 20 287.8Z"/><circle cx="20" cy="308" r="0.8"/><path d="M20 312.2Q20.32 313.68 21.8 314Q20.32 314.32 20 315.8Q19.68 314.32 18.2 314Q19.68 313.68 20 312.2Z"/><circle cx="20" cy="320" r="0.8"/><path d="M20 327.8A6.2 6.2 0 1 0 20 340.2A3.84 6.2 0 1 1 20 327.8Z"/><circle cx="20" cy="348" r="0.8"/><path d="M20 352.2Q20.32 353.68 21.8 354Q20.32 354.32 20 355.8Q19.68 354.32 18.2 354Q19.68 353.68 20 352.2Z"/><circle cx="20" cy="360" r="0.8"/><circle cx="20" cy="374" r="6.2" fill="none" stroke="currentColor" stroke-width=".9"/><circle cx="20" cy="396" r="0.9"/><circle cx="20" cy="408" r="0.7"/></svg>
       </div>
       <div class="drawer-section-head">
         <span id="drawerChatHeading">Recents</span>
@@ -5505,6 +5570,19 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
       <button class="hbtn" id="nookToc" style="display:none">目录</button>
     </div>
     <div class="body" id="nookBody"></div>
+  </div>
+</div>
+
+<div class="sheetWrap page" id="storySheet">
+  <div class="shade" data-close="story"></div>
+  <div class="sheet">
+    <div class="grabber"></div>
+    <div class="head">
+      <button class="hbtn" id="storyBack" title="返回" aria-label="返回"><span class="ic" data-i="chevL"></span></button>
+      <div class="ht"></div>
+      <button class="hbtn" id="storySet" title="写故事的设置" aria-label="写故事的设置"><span class="ic" data-i="sliders"></span></button>
+    </div>
+    <div class="body" id="storyBody"></div>
   </div>
 </div>
 
@@ -9678,6 +9756,7 @@ const sheets = {
   todo: document.getElementById('todoSheet'),
   news: document.getElementById('newsSheet'),
   nook: document.getElementById('nookSheet'),
+  story: document.getElementById('storySheet'),
   nkanno: document.getElementById('nkAnnoSheet'),
   wall: document.getElementById('wallSheet'),
   note: document.getElementById('noteSheet'),
@@ -12429,6 +12508,505 @@ document.getElementById('navNook').onclick = () => {
 if (new URLSearchParams(location.search).get('study') === '1') {
   setTimeout(() => { sheets.nook.classList.add('open'); loadShelf(); }, 700);
 }
+
+/* ============ 睡前故事 ============
+   书架 → 投稿箱 → 纸条；讲一个；读故事（写的时候每秒来看一次）；按段朗读；写故事的设置。 */
+const stBody = document.getElementById('storyBody');
+const stBackBtn = document.getElementById('storyBack');
+const stSetBtn = document.getElementById('storySet');
+const ST_CHIPS = [
+  ['voice', '他的口吻', '聊天里给他的指令'],
+  ['summary', '我们的事', '长期摘要'],
+  ['recent', '最近聊的', '这一周的聊天原文，从新往旧塞'],
+  ['memory', '翻记忆卡', '构思时他可以搜记忆卡'],
+  ['book', '书房', '一本书的读书笔记'],
+  ['previous', '接着上一篇', '上一篇故事全文，可以写连载'],
+];
+const ST_LANG = { zh: '中文', en: 'English' };
+const ST_STATUS = { queued: '排队中', outlining: '正在构思', writing: '正在写', done: '', error: '没写成' };
+let stView = 'shelf', stStoryId = '', stPoll = null, stBooks = [], stConfig = null, stSlipBack = 'box';
+const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false };
+
+async function stApi(path, opts) {
+  const r = await fetch('api/stories' + path, Object.assign({ cache: 'no-store' }, opts || {}));
+  let d = {};
+  try { d = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(d.detail || ('出错了（' + r.status + '）'));
+  return d;
+}
+const stSend = (path, method, body) => stApi(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+function stEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function stDate(ts) {
+  const d = new Date(Number(ts || 0) * 1000);
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+}
+function stStopPoll() { if (stPoll) { clearTimeout(stPoll); stPoll = null; } }
+function stClear(view) {
+  stStopPoll(); stView = view; stBody.innerHTML = ''; stBody.scrollTop = 0;
+}
+function stWait(text) { stBody.innerHTML = ''; stBody.appendChild(stEl('div', 'st-wait', text)); }
+
+async function stShelf() {
+  stClear('shelf'); stWait('翻开故事书…');
+  let d;
+  try { d = await stApi(''); } catch (e) { return stWait(e.message || '那头没应声'); }
+  stConfig = d.config;
+  if (stView !== 'shelf') return;
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead('睡前故事', d.slips ? ('投稿箱里还有 ' + d.slips + ' 张') : '投稿箱空了，他会自己挑'));
+  const tell = stEl('button', 'st-tell', d.active ? (ST_STATUS[d.active.status] || '正在写') + '…' : '讲一个');
+  tell.type = 'button';
+  if (d.active) tell.onclick = () => stOpenStory(d.active.id);
+  else tell.onclick = () => stTell('', tell);
+  stBody.appendChild(tell);
+  const next = d.next_slip ? ('下一张：' + d.next_slip.text) : '箱子空了：他按设置里那套默认，自己挑一个';
+  if (!d.active) stBody.appendChild(stEl('div', 'st-next', next));
+
+  stBody.appendChild(stEl('div', 'hsect', '投稿箱'));
+  const box = stEl('div', 'hcard');
+  const open = stEl('button', 'hrow'); open.type = 'button';
+  const tx = stEl('span', 'tx', '投稿箱'); tx.appendChild(stEl('small', '', '置顶的先讲，其余按投进来的先后'));
+  open.append(tx, stEl('span', 'val', d.slips + ' 张'));
+  open.onclick = stBox;
+  const add = stEl('button', 'hplus'); add.type = 'button';
+  add.innerHTML = '<span class="ic" data-i="plus"></span>'; add.appendChild(document.createTextNode('投一张'));
+  add.onclick = () => { stSlipBack = 'shelf'; stSlip(null); };
+  box.append(open, add); fillIcons(box);
+  stBody.appendChild(box);
+
+  stBody.appendChild(stEl('div', 'hsect', '讲过的'));
+  const list = stEl('div', 'hcard');
+  if (!d.items.length) list.appendChild(stEl('div', 'st-wait', '还没有讲过故事'));
+  d.items.forEach(item => list.appendChild(stStoryRow(item)));
+  stBody.appendChild(list);
+}
+
+function stStoryRow(item) {
+  const row = stEl('button', 'hrow'); row.type = 'button';
+  const tx = stEl('span', 'tx');
+  tx.appendChild(stEl('span', 'st-clamp', item.title || (item.status === 'error' ? '没写成的一篇' : '还没有标题')));
+  const small = stEl('small');
+  small.appendChild(stEl('span', 'st-tag', ST_LANG[item.language] || item.language));
+  if (ST_STATUS[item.status]) small.appendChild(stEl('span', 'st-tag' + (item.status === 'error' ? ' warn' : ''), ST_STATUS[item.status]));
+  small.appendChild(document.createTextNode(stDate(item.made) + (item.synopsis ? ' · ' + item.synopsis : '')));
+  tx.appendChild(small);
+  row.appendChild(tx);
+  row.onclick = () => stOpenStory(item.id);
+  return row;
+}
+
+async function stTell(slipId, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '叫他来了…'; }
+  try {
+    const d = await stSend('/tell', 'POST', slipId ? { slip_id: slipId } : {});
+    stOpenStory(d.item.id);
+  } catch (e) {
+    note0(e.message || '这次没讲成');
+    if (btn) { btn.disabled = false; btn.textContent = slipId ? '用这张讲' : '讲一个'; }
+  }
+}
+
+async function stBox() {
+  stClear('box'); stWait('打开投稿箱…');
+  let d;
+  try { d = await stApi('/slips'); } catch (e) { return stWait(e.message); }
+  stBooks = d.books || [];
+  if (stView !== 'box') return;
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead('投稿箱', '置顶的先讲，其余按投进来的先后。箱子空了他自己挑。'));
+  const list = stEl('div', 'hcard');
+  const add = stEl('button', 'hplus'); add.type = 'button';
+  add.innerHTML = '<span class="ic" data-i="plus"></span>'; add.appendChild(document.createTextNode('投一张'));
+  add.onclick = () => { stSlipBack = 'box'; stSlip(null); };
+  list.appendChild(add);
+  d.items.forEach(slip => {
+    const row = stEl('button', 'hrow'); row.type = 'button';
+    const tx = stEl('span', 'tx');
+    tx.appendChild(stEl('span', 'st-clamp', slip.text));
+    const small = stEl('small');
+    small.appendChild(stEl('span', 'st-tag', ST_LANG[slip.language] || slip.language));
+    if (slip.pinned) small.appendChild(stEl('span', 'st-tag st-pin', '置顶'));
+    small.appendChild(document.createTextNode(ST_CHIPS.filter(c => slip.context[c[0]]).map(c => c[1]).join(' · ') || '什么都不带'));
+    tx.appendChild(small);
+    row.appendChild(tx);
+    row.onclick = () => { stSlipBack = 'box'; stSlip(slip); };
+    list.appendChild(row);
+  });
+  fillIcons(list);
+  stBody.appendChild(list);
+}
+
+/* 一排板块开关，每个后面写大约多少 tokens；下面一行合计。onChange 拿到新的 context。 */
+function stContextPicker(state, getText, onChange) {
+  const wrap = stEl('div', 'st-ctx');
+  const card = stEl('div', 'hcard');
+  const vals = {};
+  const total = stEl('div', 'st-total');
+  let timer = null, seq = 0;
+  ST_CHIPS.forEach(([key, label, desc]) => {
+    const row = stEl('div', 'hrow');
+    row.setAttribute('role', 'switch');
+    const tx = stEl('span', 'tx', label); const small = stEl('small', '', desc); tx.appendChild(small);
+    const val = stEl('span', 'val', ''); vals[key] = val;
+    const sw = stEl('span', 'sw' + (state.context[key] ? ' on' : ''));
+    row.append(tx, val, sw);
+    if (key === 'book') {
+      const sel = stEl('select');
+      sel.appendChild(new Option(stBooks.length ? '选一本书' : '书房里还没有书', ''));
+      stBooks.forEach(b => sel.appendChild(new Option('《' + b.title + '》' + (b.author ? ' ' + b.author : ''), b.id)));
+      sel.value = state.context.book_id || '';
+      sel.style.display = state.context.book ? '' : 'none';
+      sel.onclick = e => e.stopPropagation();
+      sel.onchange = () => { state.context.book_id = sel.value; changed(); };
+      tx.appendChild(sel);
+      row._sel = sel;
+    }
+    row.onclick = () => {
+      state.context[key] = !state.context[key];
+      sw.classList.toggle('on', state.context[key]);
+      row.setAttribute('aria-checked', String(state.context[key]));
+      if (row._sel) row._sel.style.display = state.context[key] ? '' : 'none';
+      changed();
+    };
+    row.setAttribute('aria-checked', String(!!state.context[key]));
+    card.appendChild(row);
+  });
+  wrap.append(card, total);
+  function changed() { onChange && onChange(state.context); refresh(); }
+  function refresh() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      let d;
+      try { d = await stSend('/preview', 'POST', { context: state.context, language: state.language, text: getText ? getText() : '' }); }
+      catch (e) { return; }
+      if (my !== seq) return;
+      ST_CHIPS.forEach(([key]) => {
+        const n = (d.parts || {})[key];
+        vals[key].textContent = state.context[key] && n != null ? '约 ' + n.toLocaleString() : '';
+      });
+      if (state.context.recent && d.recent_total != null && vals.recent.textContent)
+        vals.recent.textContent += ' · ' + d.recent_kept + '/' + d.recent_total + ' 条';
+      const fixed = ((d.parts || {}).rules || 0) + ((d.parts || {}).catalog || 0) + ((d.parts || {}).slip || 0);
+      total.classList.toggle('over', !d.ok);
+      total.textContent = d.ok
+        ? '合计约 ' + Number(d.total || 0).toLocaleString() + ' / 预算 ' + Number(d.budget || 0).toLocaleString()
+          + ' tokens（含讲故事的规矩和讲过的目录约 ' + fixed.toLocaleString() + '）'
+          + (d.recent_dropped ? '。最近聊的省掉了较早的 ' + d.recent_dropped + ' 条' : '')
+        : (d.detail || '算不出来');
+    }, 250);
+  }
+  refresh();
+  wrap.refresh = refresh;
+  return wrap;
+}
+
+function stLangChips(state, onChange) {
+  const row = stEl('div', 'st-chips');
+  Object.entries(ST_LANG).forEach(([key, label]) => {
+    const c = stEl('button', 'chip' + (state.language === key ? ' on' : ''), label); c.type = 'button';
+    c.onclick = () => {
+      state.language = key;
+      row.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+      onChange && onChange(key);
+    };
+    row.appendChild(c);
+  });
+  return row;
+}
+
+async function stSlip(slip) {
+  stClear('slip');
+  if (!stConfig) { try { stConfig = (await stApi('/settings')); stBooks = stConfig.books || stBooks; } catch (e) {} }
+  if (!stBooks.length) { try { stBooks = (await stApi('/settings')).books || []; } catch (e) {} }
+  if (stView !== 'slip') return;
+  const cfg = stConfig || { language: 'zh', context: {} };
+  const state = {
+    text: slip ? slip.text : '', language: slip ? slip.language : cfg.language,
+    context: Object.assign({}, slip ? slip.context : cfg.context), pinned: slip ? slip.pinned : false,
+  };
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', '想听什么、用什么语言、这篇带哪些上下文，都在这张纸条上'));
+  const ta = stEl('textarea', 'st-ta'); ta.value = state.text; ta.maxLength = 2000;
+  ta.placeholder = '一个题目、一句话，或者「想听一个关于……的」';
+  stBody.appendChild(ta);
+  stBody.appendChild(stEl('div', 'hsect', '语言'));
+  let picker;
+  stBody.appendChild(stLangChips(state, () => picker && picker.refresh()));
+  stBody.appendChild(stEl('div', 'hsect', '这篇带哪些上下文'));
+  picker = stContextPicker(state, () => ta.value);
+  stBody.appendChild(picker);
+  const actions = stEl('div', 'st-actions');
+  const save = stEl('button', 'primary', '保存'); save.type = 'button';
+  const payload = () => ({ text: ta.value, language: state.language, context: state.context, pinned: state.pinned });
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      if (slip) await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload());
+      else await stSend('/slips', 'POST', payload());
+      stSlipBack === 'shelf' ? stShelf() : stBox();
+    } catch (e) { note0(e.message); save.disabled = false; }
+  };
+  const tellNow = stEl('button', '', '用这张讲'); tellNow.type = 'button';
+  tellNow.onclick = async () => {
+    tellNow.disabled = true;
+    try {
+      const saved = slip ? await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload())
+                         : await stSend('/slips', 'POST', payload());
+      await stTell(saved.item.id, tellNow);
+    } catch (e) { note0(e.message); tellNow.disabled = false; }
+  };
+  const pin = stEl('button', 'quiet', state.pinned ? '取消置顶' : '置顶'); pin.type = 'button';
+  pin.onclick = () => { state.pinned = !state.pinned; pin.textContent = state.pinned ? '取消置顶' : '置顶'; };
+  actions.append(save, tellNow, pin);
+  if (slip) {
+    const del = stEl('button', 'quiet', '删掉'); del.type = 'button';
+    del.onclick = async () => {
+      if (!confirm('删掉这张纸条吗？')) return;
+      try { await stApi('/slips/' + encodeURIComponent(slip.id), { method: 'DELETE' }); stBox(); }
+      catch (e) { note0(e.message); }
+    };
+    actions.appendChild(del);
+  }
+  stBody.appendChild(actions);
+  if (!slip) setTimeout(() => ta.focus(), 260);
+}
+
+async function stOpenStory(id) {
+  stClear('story'); stStoryId = id;
+  stWait('翻到这一页…');
+  await stRenderStory(true);
+}
+
+async function stRenderStory(first) {
+  const id = stStoryId;
+  let d;
+  try { d = await stApi('/' + encodeURIComponent(id)); }
+  catch (e) { if (first) stWait(e.message); return; }
+  if (stView !== 'story' || stStoryId !== id || !sheets.story.classList.contains('open')) return;
+  const s = d.item;
+  const keep = stBody.scrollTop;
+  stBody.innerHTML = '';
+  const busy = ['queued', 'outlining', 'writing'].includes(s.status);
+  const sub = [stDate(s.made), ST_LANG[s.language] || s.language, ST_STATUS[s.status]].filter(Boolean).join(' · ');
+  stBody.appendChild(nkHead(s.title || (busy ? '正在构思…' : '没写成的一篇'), sub));
+  if (s.slip_text) stBody.appendChild(stEl('div', 'st-slip', '纸条：' + s.slip_text));
+  else stBody.appendChild(stEl('div', 'st-slip', '箱子空了，这篇是他自己挑的'));
+  if (s.status === 'done') stBody.appendChild(stPlayerBar(s));
+  if (s.status === 'error') {
+    stBody.appendChild(stEl('div', 'st-wait', s.error || '没写成'));
+    const actions = stEl('div', 'st-actions');
+    const retry = stEl('button', 'primary', '再讲一次'); retry.type = 'button';
+    retry.onclick = async () => {
+      retry.disabled = true;
+      try { await stSend('/' + encodeURIComponent(id) + '/retry', 'POST'); stRenderStory(); }
+      catch (e) { note0(e.message); retry.disabled = false; }
+    };
+    actions.style.marginBottom = '26px';
+    actions.appendChild(retry); stBody.appendChild(actions);
+  }
+  if (s.body || s.status === 'writing') {
+    const read = stEl('div', 'st-read ' + (s.language === 'zh' ? 'zh' : 'en'));
+    String(s.body || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).forEach(p => read.appendChild(stEl('p', '', p)));
+    if (busy) {
+      let last = read.lastElementChild;
+      if (!last) { last = stEl('p'); read.appendChild(last); }
+      last.appendChild(stEl('span', 'caret'));
+    }
+    stBody.appendChild(read);
+  } else if (busy) {
+    stBody.appendChild(stEl('div', 'st-wait', s.status === 'queued' ? '他来了…' : '他在想这个故事讲什么、怎么收尾…'));
+  }
+  if (!busy) stBody.appendChild(stFoot(s));
+  stBody.scrollTop = keep;
+  if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
+}
+
+function stFoot(s) {
+  const foot = stEl('div', 'st-foot');
+  const r = s.report || {};
+  const names = (r.chips || []).map(k => (ST_CHIPS.find(c => c[0] === k) || [k, k])[1]);
+  const bits = [];
+  if (names.length) bits.push('这篇带了：' + names.map(n => n === '最近聊的' && r.recent_total != null
+    ? n + ' ' + r.recent_kept + ' 条' + (r.recent_dropped ? '（省掉 ' + r.recent_dropped + ' 条）' : '') : n).join(' · '));
+  else if (r.total) bits.push('这篇没带额外的上下文');
+  if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
+  if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
+  foot.textContent = bits.join('。');
+  const del = stEl('button', 'quiet', '删掉这篇'); del.type = 'button';
+  del.style.cssText = 'display:block;margin-top:10px;padding:0;border:0;background:none;color:var(--dim);font:inherit;font-size:12px;text-decoration:underline';
+  del.onclick = async () => {
+    if (!confirm('删掉这篇故事吗？')) return;
+    try {
+      if (stPlayer.storyId === s.id) stPlayerStop();
+      await stApi('/' + encodeURIComponent(s.id), { method: 'DELETE' }); stShelf();
+    } catch (e) { note0(e.message); }
+  };
+  foot.appendChild(del);
+  return foot;
+}
+
+/* ---- 朗读：一个 Audio 来回换 src（锁屏后也能接着放），当前一段开始放就去取下一段 ---- */
+function stPlayerBar(s) {
+  const bar = stEl('div', 'st-player');
+  const btn = stEl('button'); btn.type = 'button';
+  btn.innerHTML = '<span class="ic" data-i="mediaPlay"></span>';
+  const tx = stEl('div', 'st-pl-tx');
+  const line = stEl('div', '', '用他的声音读给你听');
+  const track = stEl('div', 'st-pl-bar'); track.appendChild(stEl('i'));
+  tx.append(line, track);
+  bar.append(btn, tx);
+  bar._btn = btn; bar._line = line; bar._fill = track.firstChild;
+  btn.onclick = () => {
+    const finished = stPlayer.storyId === s.id && stPlayer.audio && stPlayer.audio.ended && stPlayer.index + 1 >= stPlayer.chunks;
+    if (finished) stPlayerStart(s);
+    else if (stPlayer.storyId === s.id && stPlayer.playing) stPlayerPause();
+    else if (stPlayer.storyId === s.id && stPlayer.audio && stPlayer.audio.src && !stPlayer.loading) stPlayerResume();
+    else stPlayerStart(s);
+  };
+  stPlayer.bar = bar;
+  stPlayerPaint();
+  fillIcons(bar);
+  return bar;
+}
+function stPlayerPaint() {
+  const bar = stPlayer.bar;
+  if (!bar || !bar.isConnected) return;
+  const mine = stPlayer.storyId === stStoryId;
+  const icon = bar._btn.querySelector('.ic');
+  if (icon) { icon.dataset.i = mine && stPlayer.playing ? 'mediaPause' : 'mediaPlay'; fillIcons(bar._btn); }
+  if (!mine || !stPlayer.chunks) { bar._line.textContent = '用他的声音读给你听'; bar._fill.style.width = '0'; return; }
+  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + '第 ' + (stPlayer.index + 1) + ' / ' + stPlayer.chunks + ' 段';
+  bar._fill.style.width = Math.round(stPlayer.index / stPlayer.chunks * 100) + '%';
+}
+async function stChunkUrl(storyId, i) {
+  const key = storyId + ':' + i;
+  if (!stPlayer.urls[key]) {
+    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/audio/' + i, { cache: 'no-store' })
+      .then(async r => {
+        if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.detail || '这一段没念出来'); }
+        return URL.createObjectURL(await r.blob());
+      });
+    stPlayer.urls[key].catch(() => { delete stPlayer.urls[key]; });
+  }
+  return stPlayer.urls[key];
+}
+async function stPlayerStart(s) {
+  stPlayerStop();
+  if (!stPlayer.audio) {
+    stPlayer.audio = new Audio();
+    stPlayer.audio.onended = () => stPlayerNext();
+    stPlayer.audio.onpause = () => { if (!stPlayer.loading && !stPlayer.audio.ended) { stPlayer.playing = false; stPlayerPaint(); } };
+    stPlayer.audio.onplay = () => { stPlayer.playing = true; stPlayerPaint(); };
+  }
+  Object.assign(stPlayer, { storyId: s.id, title: s.title || '睡前故事', index: 0, chunks: 0, loading: true, playing: true });
+  stPlayerPaint();
+  try {
+    const info = await stApi('/' + encodeURIComponent(s.id) + '/audio');
+    stPlayer.chunks = info.chunks;
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: stPlayer.title, artist: 'Cloudy' });
+      navigator.mediaSession.setActionHandler('pause', stPlayerPause);
+      navigator.mediaSession.setActionHandler('play', stPlayerResume);
+    }
+    await stPlayerLoad(0);
+  } catch (e) { stPlayer.loading = false; stPlayer.playing = false; stPlayerPaint(); note0(e.message); }
+}
+async function stPlayerLoad(i) {
+  const id = stPlayer.storyId;
+  stPlayer.index = i; stPlayer.loading = true; stPlayerPaint();
+  const url = await stChunkUrl(id, i);
+  if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
+  stPlayer.audio.src = url;
+  stPlayer.loading = false;
+  await stPlayer.audio.play();
+  stPlayerPaint();
+  if (i + 1 < stPlayer.chunks) stChunkUrl(id, i + 1).catch(() => {});
+}
+async function stPlayerNext() {
+  if (stPlayer.index + 1 >= stPlayer.chunks) { stPlayer.playing = false; stPlayer.index = stPlayer.chunks - 1; stPlayerPaint(); return; }
+  try { await stPlayerLoad(stPlayer.index + 1); }
+  catch (e) { stPlayer.playing = false; stPlayer.loading = false; stPlayerPaint(); note0(e.message); }
+}
+function stPlayerPause() { stPlayer.playing = false; if (stPlayer.audio) stPlayer.audio.pause(); stPlayerPaint(); }
+function stPlayerResume() {
+  if (!stPlayer.audio) return;
+  stPlayer.playing = true;
+  if (stPlayer.audio.ended) return stPlayerNext();
+  stPlayer.audio.play().catch(e => { stPlayer.playing = false; note0(e.message); stPlayerPaint(); });
+  stPlayerPaint();
+}
+function stPlayerStop() {
+  if (stPlayer.audio) { stPlayer.audio.pause(); stPlayer.audio.removeAttribute('src'); }
+  Object.values(stPlayer.urls).forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {}));
+  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false });
+}
+
+async function stSettings() {
+  stClear('settings'); stWait('打开设置…');
+  let cfg;
+  try { cfg = await stApi('/settings'); } catch (e) { return stWait(e.message); }
+  stConfig = cfg; stBooks = cfg.books || [];
+  if (stView !== 'settings') return;
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead('写故事的设置', '他用的是 Cloudy 聊天里选的模型。新纸条和箱子空了的时候，都用这里这套默认。'));
+  const state = { language: cfg.language, context: Object.assign({}, cfg.context) };
+  const save = async (body) => {
+    try { stConfig = await stSend('/settings', 'POST', body); }
+    catch (e) { note0(e.message); }
+  };
+
+  stBody.appendChild(stEl('div', 'hsect', '听多久'));
+  const mins = stEl('div', 'st-chips');
+  const lenLine = stEl('div', 'st-total');
+  const paintLen = m => { lenLine.textContent = '中文约 ' + Math.round(cfg.pace.zh * m / 100) * 100 + ' 字 · English about ' + Math.round(cfg.pace.en * m / 100) * 100 + ' words'; };
+  [10, 15, 20, 25, 30].forEach(m => {
+    const c = stEl('button', 'chip' + (cfg.minutes === m ? ' on' : ''), m + ' 分钟'); c.type = 'button';
+    c.onclick = async () => {
+      mins.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+      paintLen(m); await save({ minutes: m });
+    };
+    mins.appendChild(c);
+  });
+  paintLen(cfg.minutes);
+  stBody.append(mins, lenLine);
+
+  stBody.appendChild(stEl('div', 'hsect', '上下文预算'));
+  const budgetCard = stEl('div', 'hcard');
+  const brow = stEl('label', 'hrow');
+  const btx = stEl('span', 'tx', '每篇最多带多少'); btx.appendChild(stEl('small', '', cfg.budget_range[0] + '–' + cfg.budget_range[1] + ' tokens，写出来的故事不算在里面'));
+  const num = stEl('input', 'st-num'); num.type = 'number'; num.inputMode = 'numeric';
+  num.min = cfg.budget_range[0]; num.max = cfg.budget_range[1]; num.step = 1000; num.value = cfg.budget;
+  num.onchange = async () => { await save({ budget: Number(num.value) }); picker.refresh(); };
+  brow.append(btx, num); budgetCard.appendChild(brow);
+  stBody.appendChild(budgetCard);
+
+  stBody.appendChild(stEl('div', 'hsect', '默认语言'));
+  stBody.appendChild(stLangChips(state, async lang => { await save({ language: lang }); picker.refresh(); }));
+
+  stBody.appendChild(stEl('div', 'hsect', '默认带哪些上下文'));
+  const picker = stContextPicker(state, null, async ctx => {
+    if (ctx.book && !ctx.book_id) return;
+    await save({ context: ctx });
+  });
+  stBody.appendChild(picker);
+}
+
+stBackBtn.onclick = () => {
+  if (stView === 'slip') return stSlipBack === 'shelf' ? stShelf() : stBox();
+  if (stView !== 'shelf') return stShelf();
+  stStopPoll(); sheets.story.classList.remove('open'); openDrawer();
+};
+stSetBtn.onclick = () => stSettings();
+document.getElementById('navStory').onclick = () => {
+  closeDrawer(); sheets.story.classList.add('open'); stShelf();
+};
 
 async function loadNews(date) {
   newsBody.innerHTML = '<div class="paper"><div class="censor-note">印刷机转起来了…</div></div>';
