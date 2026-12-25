@@ -193,6 +193,28 @@ class PaintLoopTest(ArtTestBase):
         self.assertIn("# proof try", fix_ask)
         self.assertIn("Round 3 of 3", self.seen[4]["messages"][1]["content"][1]["text"])
 
+    def test_five_rounds_means_three_proofs(self):
+        self.client.post("/api/stories/settings", json={"paint_rounds": 5})
+        self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(5)]
+        story = self.paint()
+        self.assertEqual([stage for stage, _ in self.runs], ["shape", "proof", "proof", "proof", "final"])
+        self.assertEqual(story["art_status"], "done")
+        self.assertEqual(story["art_rounds"], 5)
+        self.assertIn("5 rounds", self.seen[0]["messages"][0]["content"])
+        self.assertIn("rounds 2 to 4 are proofs", self.seen[0]["messages"][0]["content"])
+        self.assertIn("Round 1 of 5", self.seen[0]["messages"][1]["content"])
+        self.assertIn("Round 2 of 5, proof.", self.seen[1]["messages"][1]["content"][1]["text"])
+        self.assertIn("Round 3 of 5, another proof", self.seen[2]["messages"][1]["content"][1]["text"])
+        self.assertIn("Round 5 of 5, final", self.seen[4]["messages"][1]["content"][1]["text"])
+        self.assertEqual(self.client.post("/api/stories/settings", json={"paint_rounds": 9}).status_code, 400)
+
+    def test_story_effort_overrides_the_chat(self):
+        self.client.post("/api/stories/settings", json={"effort": "max"})
+        self.rounds = [reply(SCRIPT)] * 3
+        self.paint()
+        self.assertEqual(self.seen[0]["reasoning_effort"], "max")
+        self.assertEqual(self.client.post("/api/stories/settings", json={"effort": "huge"}).status_code, 400)
+
     def test_final_failing_keeps_the_proof(self):
         self.rounds = [reply(SCRIPT)] * 10
         self.results = [self._ok("shape"), self._ok("proof")] + [

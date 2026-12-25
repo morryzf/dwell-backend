@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import os
 import unittest
 import uuid
@@ -233,6 +234,65 @@ class TellTest(StoryTestBase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("超过预算", r.json()["detail"])
 
+    def test_voice_takes_only_the_instructions_she_picked(self):
+        a = db.instruction_upsert("", "温柔", "SPEAK SOFTLY")
+        b = db.instruction_upsert("", "毒舌", "BE SNARKY")
+        c = db.instruction_upsert("", "讲故事", "TELL IT SLOWLY")
+        with db.conn() as cx:
+            for n, item in enumerate((a, b, c)):
+                cx.execute("UPDATE instruction_presets SET made=? WHERE id=?", (1000 + n, item["id"]))
+        db.chat_instructions_set(self.chat, [a["id"], b["id"]])
+        d = self.client.get("/api/stories/settings").json()
+        self.assertEqual([i["name"] for i in d["instructions"]], ["温柔", "毒舌", "讲故事"])
+        self.assertEqual(d["instructions"][0]["preview"], "SPEAK SOFTLY")
+        self.assertEqual(sorted(d["chat_instruction_ids"]), sorted([a["id"], b["id"]]))
+        self.assertIsNone(d["context"]["instruction_ids"])
+
+        # 没挑过：跟着聊天里挂着的。
+        self.rounds = [self._outline(), [{"type": "text", "text": "一。"}]]
+        self._tell()
+        system = json.dumps(self.seen[0]["messages"][:-1], ensure_ascii=False)
+        self.assertIn("SPEAK SOFTLY", system)
+        self.assertIn("BE SNARKY", system)
+        self.assertNotIn("TELL IT SLOWLY", system)
+
+        # 纸条上挑了两条（一条不在聊天里），按指令库的先后带。
+        self.seen.clear()
+        stories.slip_add({"text": "x", "context": {"instruction_ids": [c["id"], a["id"], "gone"]}})
+        self.rounds = [self._outline(), [{"type": "text", "text": "二。"}]]
+        self._tell()
+        system = json.dumps(self.seen[0]["messages"][:-1], ensure_ascii=False)
+        self.assertLess(system.index("SPEAK SOFTLY"), system.index("TELL IT SLOWLY"))
+        self.assertNotIn("BE SNARKY", system)
+
+        # 设置里的默认也能挑，新纸条跟着默认。
+        self.client.post("/api/stories/settings", json={"context": {"instruction_ids": [b["id"]]}})
+        self.assertEqual(stories.slip_add({"text": "y"})["context"]["instruction_ids"], [b["id"]])
+        # 挑了零条：口吻这块就是空的。
+        empty = self.client.post("/api/stories/preview", json={"context": {"instruction_ids": []}}).json()
+        self.assertEqual(empty["parts"].get("voice", 0), 0)
+
+    def test_settings_pick_a_chat_and_effort(self):
+        other = db.chat_add("睡前那间", "cloudy")["id"]
+        db.message_add(other, "user", "OTHER ROOM LINE")
+        db.message_add(self.chat, "user", "CURRENT ROOM LINE")
+        d = self.client.get("/api/stories/settings").json()
+        self.assertEqual((d["chat_id"], d["effort"], d["story_chat_id"]), ("", "", self.chat))
+        self.assertIn(other, [c["id"] for c in d["chats"]])
+        self.assertEqual(self.client.post("/api/stories/settings", json={"chat_id": "nope"}).status_code, 400)
+        d = self.client.post("/api/stories/settings", json={"chat_id": other, "effort": "low"}).json()
+        self.assertEqual((d["story_chat_id"], d["effort"]), (other, "low"))
+        slip = stories.slip_add({"text": "x", "context": {"recent": True}})
+        self.rounds = [self._outline(), [{"type": "text", "text": "一。"}]]
+        self._tell()
+        prompt = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("OTHER ROOM LINE", prompt)
+        self.assertNotIn("CURRENT ROOM LINE", prompt)
+        self.assertEqual(self.seen[0]["reasoning_effort"], "low")
+        # 选的那间删了，就回到当前那间。
+        db.chat_del(other)
+        self.assertEqual(self.client.get("/api/stories/settings").json()["story_chat_id"], self.chat)
+
     def test_preview_counts_each_part(self):
         db.message_add(self.chat, "user", "晚安")
         d = self.client.post("/api/stories/preview", json={"context": {"recent": True, "summary": False}}).json()
@@ -255,19 +315,49 @@ class AudioEndpointTest(StoryTestBase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"ID3")
 
+        tts, keep = main.Path(self.path + "-tts"), main.Path(self.path + "-story-audio")
+        self.addCleanup(shutil.rmtree, tts, True)
+        self.addCleanup(shutil.rmtree, keep, True)
+        # 以前存在聊天语音缓存里的，第一次用到时搬过去。
+        legacy = tts / ("story-" + story["id"])
+        legacy.mkdir(parents=True)
+        (legacy / "old.mp3").write_bytes(b"ID3")
         with mock.patch.object(main, "_tts_config", lambda *a: cfg), \
                 mock.patch.object(main, "_tts_render", fake_render), \
-                mock.patch.object(main, "TTS_CACHE_DIR", main.Path(self.path + "-tts")):
+                mock.patch.object(main, "TTS_CACHE_DIR", tts), mock.patch.object(main, "STORY_AUDIO_DIR", keep), \
+                mock.patch.object(main, "TTS_CACHE_MAX_BYTES", 0):
             info = self.client.get(f"/api/stories/{story['id']}/audio").json()
             self.assertGreater(info["chunks"], 1)
+            self.assertEqual(len(info["parts"]), info["chunks"])
+            self.assertEqual([p[0] for chunk in info["parts"] for p in chunk][:2], [0, 1])
             r = self.client.get(f"/api/stories/{story['id']}/audio/0")
             self.assertEqual(r.status_code, 200)
             self.client.get(f"/api/stories/{story['id']}/audio/0")
-            self.assertEqual(len(rendered), 1)          # 第二次走缓存
+            self.assertEqual(len(rendered), 1)          # 第二次走存好的
+            folder = keep / story["id"]
+            self.assertTrue((folder / "old.mp3").exists())
+            self.assertFalse(legacy.exists())
+            # 聊天语音的缓存满了要清，也清不到故事的朗读。
+            main._tts_prune_cache()
+            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
+            # 换了音色重念，这一段旧的那份不留。
+            cfg["voice_id"] = "v2"
+            self.client.get(f"/api/stories/{story['id']}/audio/0")
+            self.assertEqual(len(rendered), 2)
+            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
             self.assertEqual(self.client.get(f"/api/stories/{story['id']}/audio/99").status_code, 404)
-        import shutil
-        shutil.rmtree(self.path + "-tts", ignore_errors=True)
+            self.client.delete(f"/api/stories/{story['id']}")
+            self.assertFalse(folder.exists())
 
+    def test_audio_layout_points_back_to_paragraphs(self):
+        body = "短的一段。\n\n" + "很长的一段。" * 300 + "\n\n最后一段。"
+        layout = stories.audio_layout(body)
+        self.assertEqual([c["text"] for c in layout], stories.audio_chunks(body))
+        paras = stories.paragraphs(body)
+        for chunk in layout:
+            for para, start, length in chunk["parts"]:
+                self.assertIn(chunk["text"][start:start + length], paras[para])
+        self.assertEqual(layout[-1]["parts"][-1][0], 2)
 
 if __name__ == "__main__":
     unittest.main()

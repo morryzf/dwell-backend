@@ -35,8 +35,10 @@ sudo dnf install -y bubblewrap gcc python3 nss atk at-spi2-atk libXcomposite lib
 
 ## 2. 画室自己的东西（在仓库目录里，用平时跑 `./deploy.sh` 的那个用户）
 
+平时用 `sudo -u ubuntu bash -lc 'cd … && ./deploy.sh'` 部署的话，下面每条也这样套着跑，不然装出来的文件归 root。
+
 ```bash
-cd ~/dwell-backend            # 换成你仓库的实际位置
+cd ~/dwell-backend            # 换成你仓库的实际位置，也就是平时跑 ./deploy.sh 的文件夹
 python3 -m venv studio/.venv
 studio/.venv/bin/pip install -r studio/requirements.txt
 (cd studio/impasto/pen && npm install)
@@ -64,7 +66,7 @@ Chrome 装在 `studio/chrome/` 里（不进仓库），Dwell 会自己找到。�
 
 ## 可能遇到的
 
-**沙盒起不来：`setting up uid map: Permission denied` 或 `No permissions to create a new namespace`**
+**沙盒起不来：`loopback: Failed RTM_NEWADDR: Operation not permitted`、`setting up uid map: Permission denied` 或 `No permissions to create a new namespace`**
 
 Ubuntu 24.04 默认不让普通程序开用户命名空间。给 bwrap 一份 AppArmor 配置：
 
@@ -78,8 +80,10 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
   include if exists <local/bwrap>
 }
 EOF
-sudo systemctl reload apparmor
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
 ```
+
+试一下（用跑 Dwell 的那个用户）：`bwrap --unshare-all --ro-bind / / true && echo sandbox ok`。
 
 **沙盒里缺 chrome**：多半是少了上面第 1 步的某个库。看缺哪个：
 

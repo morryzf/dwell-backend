@@ -44,6 +44,13 @@ RECENT_LINE_CHARS = 3000
 # 讲过的故事目录最多列几篇。
 CATALOG_LIMIT = 40
 MAX_SLIP_CHARS = 2000
+# 写故事、画版头用哪种 effort：空着是跟着那间聊天。
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# 版头画几稿：第一稿看外形，最后一稿是成稿，中间都是试看稿。
+DEFAULT_PAINT_ROUNDS = 3
+PAINT_ROUNDS_RANGE = (3, 6)
+# 「他的口吻」最多挑几条指令。
+MAX_INSTRUCTIONS = 50
 MAX_SLIPS = 200
 # 朗读一段最多多少字符（语音服务一次最多 4500），第一段短一点，按了播放快点出声。
 AUDIO_CHUNK_CHARS = 1400
@@ -81,6 +88,8 @@ CREATE TABLE IF NOT EXISTS stories (
     art_error  TEXT NOT NULL DEFAULT '',
     art_note   TEXT NOT NULL DEFAULT '',
     art_version INTEGER NOT NULL DEFAULT 0,
+    art_round  INTEGER NOT NULL DEFAULT 0,
+    art_rounds INTEGER NOT NULL DEFAULT 0,
     made       INTEGER NOT NULL,
     updated    INTEGER NOT NULL
 );
@@ -94,6 +103,7 @@ ART_COLUMNS = {
     "art_status": "TEXT NOT NULL DEFAULT ''", "art_stage": "TEXT NOT NULL DEFAULT ''",
     "art_error": "TEXT NOT NULL DEFAULT ''", "art_note": "TEXT NOT NULL DEFAULT ''",
     "art_version": "INTEGER NOT NULL DEFAULT 0",
+    "art_round": "INTEGER NOT NULL DEFAULT 0", "art_rounds": "INTEGER NOT NULL DEFAULT 0",
 }
 ART_ACTIVE = ("queued", "painting")
 # 给画版头的看，前面几篇的版头画了什么，免得摆法重复。
@@ -128,17 +138,29 @@ def normalize_language(value, fallback: str = "zh") -> str:
     return value if value in LANGUAGES else fallback
 
 
+def _instruction_ids(value) -> list[str] | None:
+    """「他的口吻」带哪几条指令。None 是跟着聊天里挂着的走；列表是她挑的那几条。"""
+    if not isinstance(value, list):
+        return None
+    ids = [str(item).strip()[:64] for item in value if isinstance(item, str) and str(item).strip()]
+    return list(dict.fromkeys(ids))[:MAX_INSTRUCTIONS]
+
+
 def normalize_context(raw, base: dict | None = None) -> dict:
-    """板块开关：只认 CHIPS 里的几个；book 开着就得带一本书的 id。"""
+    """板块开关：只认 CHIPS 里的几个；book 开着就得带一本书的 id；
+    voice 可以带 instruction_ids（挑哪几条指令，没有就跟着聊天）。"""
     base = dict(base or DEFAULT_CHIPS)
     out = {key: bool(base.get(key, DEFAULT_CHIPS[key])) for key in CHIPS}
     out["book_id"] = str(base.get("book_id") or "")
+    out["instruction_ids"] = _instruction_ids(base.get("instruction_ids"))
     if isinstance(raw, dict):
         for key in CHIPS:
             if key in raw:
                 out[key] = bool(raw[key])
         if "book_id" in raw:
             out["book_id"] = str(raw.get("book_id") or "").strip()[:64]
+        if "instruction_ids" in raw:
+            out["instruction_ids"] = _instruction_ids(raw.get("instruction_ids"))
     if not out["book"]:
         out["book_id"] = ""
     return out
@@ -155,6 +177,11 @@ def config() -> dict:
         "context": normalize_context(saved.get("context")),
         "minutes": _int_setting("story_minutes", DEFAULT_MINUTES, *MINUTES_RANGE),
         "budget": _int_setting("story_budget", DEFAULT_BUDGET, *BUDGET_RANGE),
+        "chat_id": db.setting_get("story_chat_id", "") or "",
+        "effort": effort if (effort := db.setting_get("story_effort", "") or "") in EFFORTS else "",
+        "paint_rounds": _int_setting("story_paint_rounds", DEFAULT_PAINT_ROUNDS, *PAINT_ROUNDS_RANGE),
+        "paint_rounds_range": list(PAINT_ROUNDS_RANGE),
+        "efforts": list(EFFORTS),
         "minutes_range": list(MINUTES_RANGE),
         "budget_range": list(BUDGET_RANGE),
         "pace": dict(PACE),
@@ -179,6 +206,26 @@ def set_config(payload: dict) -> dict:
         if not BUDGET_RANGE[0] <= budget <= BUDGET_RANGE[1]:
             raise ValueError(f"上下文预算请设在 {BUDGET_RANGE[0]}–{BUDGET_RANGE[1]} tokens")
         db.setting_set("story_budget", str(budget))
+    if "chat_id" in payload:
+        chat_id = str(payload.get("chat_id") or "").strip()
+        if chat_id:
+            chat = db.chat_get(chat_id)
+            if not chat or db.clean_assistant(chat.get("assistant")) != db.DEFAULT_ASSISTANT:
+                raise ValueError("找不到这间聊天")
+        db.setting_set("story_chat_id", chat_id)
+    if "effort" in payload:
+        effort = str(payload.get("effort") or "").strip()
+        if effort and effort not in EFFORTS:
+            raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着聊天")
+        db.setting_set("story_effort", effort)
+    if "paint_rounds" in payload:
+        try:
+            rounds = int(payload["paint_rounds"])
+        except (TypeError, ValueError):
+            raise ValueError("画几稿不是有效数字")
+        if not PAINT_ROUNDS_RANGE[0] <= rounds <= PAINT_ROUNDS_RANGE[1]:
+            raise ValueError(f"版头请画 {PAINT_ROUNDS_RANGE[0]}–{PAINT_ROUNDS_RANGE[1]} 稿")
+        db.setting_set("story_paint_rounds", str(rounds))
     if "language" in payload or "context" in payload:
         if "language" in payload and str(payload["language"] or "").strip().lower() not in LANGUAGES:
             raise ValueError("语言只能是中文或 English")
@@ -331,7 +378,7 @@ def story_create(slip: dict | None, language: str, context: dict, minutes: int) 
 
 
 STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
-                "art_status", "art_stage", "art_error", "art_note", "art_version"}
+                "art_status", "art_stage", "art_error", "art_note", "art_version", "art_round", "art_rounds"}
 
 
 def story_update(story_id: str, **fields) -> None:
@@ -467,24 +514,38 @@ def plan_budget(budget: int, fixed: dict[str, int], recent_rows: list[dict] | No
 
 # ---------------------------------------------------------------- 朗读
 
-def audio_chunks(body: str) -> list[str]:
-    """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。"""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
-    pieces: list[str] = []
-    for para in paragraphs:
+def paragraphs(body: str) -> list[str]:
+    """正文的自然段，跟网页上一段一个 <p> 的切法一样（下标对得上）。"""
+    return [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
+
+
+def audio_layout(body: str) -> list[dict]:
+    """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。
+
+    每段带着 parts：[[第几个自然段, 在这段音频文字里从第几个字起, 多长], ...]，
+    网页按播放进度估算读到哪个自然段、长按从哪个自然段开始读，都靠它。
+    """
+    pieces: list[tuple[int, str]] = []
+    for index, para in enumerate(paragraphs(body)):
         while len(para) > AUDIO_CHUNK_CHARS:
             cut = max(para.rfind(mark, 0, AUDIO_CHUNK_CHARS) for mark in ("。", "！", "？", ". ", "! ", "? ", "，", ", "))
             cut = cut + 1 if cut > AUDIO_CHUNK_CHARS // 3 else AUDIO_CHUNK_CHARS
-            pieces.append(para[:cut].strip())
+            pieces.append((index, para[:cut].strip()))
             para = para[cut:].strip()
         if para:
-            pieces.append(para)
-    chunks: list[str] = []
-    for piece in pieces:
+            pieces.append((index, para))
+    chunks: list[dict] = []
+    for index, piece in pieces:
         # 正在拼的是第一段，就按短的上限拼。
         limit = AUDIO_FIRST_CHUNK_CHARS if len(chunks) == 1 else AUDIO_CHUNK_CHARS
-        if chunks and len(chunks[-1]) + 1 + len(piece) <= limit:
-            chunks[-1] = chunks[-1] + "\n" + piece
+        if chunks and len(chunks[-1]["text"]) + 1 + len(piece) <= limit:
+            last = chunks[-1]
+            last["parts"].append([index, len(last["text"]) + 1, len(piece)])
+            last["text"] = last["text"] + "\n" + piece
         else:
-            chunks.append(piece)
+            chunks.append({"text": piece, "parts": [[index, 0, len(piece)]]})
     return chunks
+
+
+def audio_chunks(body: str) -> list[str]:
+    return [chunk["text"] for chunk in audio_layout(body)]

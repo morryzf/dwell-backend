@@ -47,6 +47,8 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 TTS_CONFIG_KEY = "tts_config_v1"
 TTS_CACHE_DIR = Path(os.environ.get("DWELL_TTS_CACHE_DIR", "./data/tts-cache"))
 TTS_MAX_TEXT_CHARS = 4500
+# 故事的朗读单独存、不自动清，删故事时才跟着删（聊天语音的缓存满了会清最久没听的）。
+STORY_AUDIO_DIR = Path(os.environ.get("DWELL_STORY_AUDIO_DIR", "./data/story-audio"))
 TTS_CACHE_MAX_BYTES = int(os.environ.get("DWELL_TTS_CACHE_MAX_BYTES", str(500 * 1024 * 1024)))
 OPENROUTER_FX_SETTING_KEY = "openrouter_usd_cny_rate_v1"
 OPENROUTER_FX_TTL_SECONDS = 24 * 60 * 60
@@ -5193,7 +5195,7 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
     返回 plan_budget 的结果，另加 system（系统消息）、sections（给他看的几段）、chat_id。
     """
     cfg = stories.config()
-    chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+    chat_id = _story_chat_id()
     tokens = study.estimate_tokens
     now = db.cn_now()
     rules = STORY_PROMPT + "\n\n" + _story_language_rule(language, minutes)
@@ -5201,7 +5203,7 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
     system: list[dict] = []
     if context.get("voice"):
         instructions = [{"role": "system", "content": item["content"]}
-                        for item in db.chat_instructions(chat_id) if item.get("content", "").strip()]
+                        for item in _story_instruction_rows(context, chat_id) if item.get("content", "").strip()]
         if instructions:
             system += instructions + [{"role": "system", "content": STORY_VOICE_NOTE}]
         fixed["voice"] = sum(tokens(m["content"]) + 12 for m in system)
@@ -5272,13 +5274,39 @@ def _story_json(raw: str) -> dict:
 STORY_ERROR_PREFIXES = ("[配置错误]", "[供应商错误", "[网络错误]", "[桥接错误]")
 
 
+def _story_chat_id() -> str:
+    """故事用哪间聊天的上下文和模型：设置里选了一间就用那间（还在、是 Cloudy 的），
+    没选或那间删掉了，就跟着 Cloudy 当前那间（她最后打开的）。"""
+    chosen = stories.config()["chat_id"]
+    if chosen:
+        chat = db.chat_get(chosen)
+        if chat and db.clean_assistant(chat.get("assistant")) == db.DEFAULT_ASSISTANT:
+            return chosen
+    return _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+
+
 def _story_model() -> tuple[dict, dict, str]:
-    chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
-    selection = db.chat_model_get(chat_id)
+    """那间聊天的模型；effort 在故事设置里另选了就用选的。"""
+    chat_id = _story_chat_id()
+    selection = dict(db.chat_model_get(chat_id))
     provider = db.provider_get(selection.get("provider_id") or "")
     if not provider or not provider.get("enabled") or not selection.get("model_id"):
-        raise RuntimeError("Cloudy 的聊天还没有可用模型")
+        raise RuntimeError("讲故事用的那间聊天还没有可用模型")
+    effort = stories.config()["effort"]
+    if effort:
+        selection["reasoning_effort"] = effort
     return selection, provider, chat_id
+
+
+def _story_chats() -> dict:
+    """设置页选聊天用：Cloudy 的每间聊天（名字、模型、effort），和「当前那间」是哪间。"""
+    current = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+    items = []
+    for chat in db.chat_list("", current, db.DEFAULT_ASSISTANT):
+        selection = db.chat_model_get(chat["id"])
+        items.append({"id": chat["id"], "name": chat.get("name") or "对话", "archived": bool(chat.get("archived")),
+                      "model_id": selection.get("model_id") or "", "effort": selection.get("reasoning_effort") or ""})
+    return {"chats": items, "current_chat_id": current, "story_chat_id": _story_chat_id()}
 
 
 async def _story_outline(plan: dict, memory: bool, selection: dict, provider: dict, chat_id: str) -> dict:
@@ -5386,7 +5414,7 @@ async def _story_run(story_id: str) -> None:
             raise
         except Exception as exc:
             stories.story_update(story_id, status="error", error=str(exc)[:500])
-            _log_failure("story", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+            _log_failure("story", exc, chat_id=_story_chat_id())
 
 
 def _story_start(story_id: str) -> None:
@@ -5398,6 +5426,27 @@ def _story_start(story_id: str) -> None:
 def _story_books() -> list[dict]:
     return [{"id": b["id"], "title": b["title"], "author": b.get("author") or ""}
             for b in study.books()]
+
+
+def _story_instruction_rows(context: dict, chat_id: str) -> list[dict]:
+    """「他的口吻」带的指令：她挑过就用挑的那几条（按指令库里的先后），没挑过就跟着聊天里挂着的。"""
+    ids = context.get("instruction_ids")
+    if ids is None:
+        return db.chat_instructions(chat_id)
+    chosen = set(ids)
+    return [item for item in db.instruction_list() if item["id"] in chosen]
+
+
+def _story_instructions() -> dict:
+    """给纸条和设置页挑指令用：指令库里每条的名字、大约多少 tokens，和聊天里现在挂着哪几条。"""
+    chat_id = _story_chat_id()
+    return {
+        "instructions": [{"id": item["id"], "name": item["name"],
+                          "preview": " ".join(str(item.get("content") or "").split())[:40],
+                          "tokens": study.estimate_tokens(item.get("content") or "")}
+                         for item in db.instruction_list()],
+        "chat_instruction_ids": db.chat_instruction_ids(chat_id),
+    }
 
 
 def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "") -> dict:
@@ -5414,13 +5463,14 @@ async def stories_home():
 
 @app.get("/api/stories/settings", dependencies=authed)
 async def stories_settings_get():
-    return {"ok": True, **stories.config(), "books": _story_books()}
+    return {"ok": True, **stories.config(), "books": _story_books(), **_story_instructions(), **_story_chats()}
 
 
 @app.post("/api/stories/settings", dependencies=authed)
 async def stories_settings_set(request: Request):
     try:
-        return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books()}
+        return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books(),
+                **_story_instructions(), **_story_chats()}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -5446,7 +5496,7 @@ async def stories_studio(force: int = 0):
 
 @app.get("/api/stories/slips", dependencies=authed)
 async def stories_slips():
-    return {"ok": True, "items": stories.slip_list(), "books": _story_books()}
+    return {"ok": True, "items": stories.slip_list(), "books": _story_books(), **_story_instructions()}
 
 
 @app.post("/api/stories/slips", dependencies=authed)
@@ -5528,9 +5578,24 @@ async def stories_delete(story_id: str):
             raise HTTPException(404, "没有这篇故事")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    shutil.rmtree(_story_audio_dir(story_id), ignore_errors=True)
     shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
     studio.drop_art(story_id)
     return {"ok": True}
+
+
+def _story_audio_dir(story_id: str) -> Path:
+    """这篇的朗读放哪。以前放在聊天语音的缓存里，第一次用到时搬过来。"""
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "", story_id)
+    folder = STORY_AUDIO_DIR / safe
+    legacy = TTS_CACHE_DIR / ("story-" + safe)
+    if not folder.exists() and legacy.is_dir():
+        try:
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(legacy), str(folder))
+        except OSError:
+            pass
+    return folder
 
 
 def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
@@ -5550,8 +5615,10 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
 
 @app.get("/api/stories/{story_id}/audio", dependencies=authed)
 async def stories_audio_info(story_id: str):
-    _, chunks, _ = _story_audio_parts(story_id)
-    return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks]}
+    story, chunks, _ = _story_audio_parts(story_id)
+    layout = stories.audio_layout(story["body"])
+    return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks],
+            "parts": [chunk["parts"] for chunk in layout]}
 
 
 @app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)
@@ -5561,9 +5628,13 @@ async def stories_audio_chunk(story_id: str, index: int):
         raise HTTPException(404, "没有这一段")
     spoken = chunks[index]
     key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken]).encode("utf-8")).hexdigest()[:16]
-    path = TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story["id"])) / f"{index:03d}-{key}.mp3"
+    path = _story_audio_dir(story["id"]) / f"{index:03d}-{key}.mp3"
     if not path.exists():
         await _tts_render(cfg, spoken, path)
+        # 换了音色重念的：这一段旧的那份不留。
+        for old in path.parent.glob(f"{index:03d}-*.mp3"):
+            if old != path:
+                old.unlink(missing_ok=True)
     try:
         path.touch()
     except OSError:
@@ -5581,7 +5652,8 @@ _studio_lock = asyncio.Lock()
 _studio_tasks: dict[str, asyncio.Task] = {}
 STUDIO_READ_ROUNDS = 12          # 每一稿之前最多翻几轮引擎
 STUDIO_MAX_FAILURES = 4          # 跑错了让他改，最多几次
-STUDIO_JOB_SECONDS = 25 * 60     # 一整张最多画多久，连他想的时间
+STUDIO_JOB_SECONDS = 10 * 60     # 一整张最多画多久，连他想的时间：这一段，
+STUDIO_ROUND_SECONDS = 5 * 60    # 再每稿加这么多（三稿 25 分钟，六稿 40 分钟）
 STUDIO_REPLY_TOKENS = 24000
 STUDIO_STORY_CHARS = 6000
 
@@ -5598,7 +5670,7 @@ How painting works here:
         M = Manus(5); F = build(M); K = float(sys.argv[2])
         if K <= 0: visus(F).save(sys.argv[1] + "-形.png")
         else: pinge(F, sys.argv[1], K, extra=M.S, ...)
-- Three rounds, each a whole script: 1) shape, run at K=0, and you see the outline; 2) proof, K=1; 3) final, K=1.3 (the page shows it small, so that is plenty). After each run you see the picture and revise. If a run fails you get the error and fix it; that doesn't use up a round.
+- {rounds} rounds, each a whole script: round 1 is the shape, run at K=0, and you see the outline; {proofs}; the last round is the final, K=1.3 (the page shows it small, so that is plenty). After each run you see the picture and revise. If a run fails you get the error and fix it; that doesn't use up a round.
 - The server is small (two cores). Time limits: shape {shape}s, proof {proof}s, final {final}s. The examples are a good size; don't go far past them. If the final can't finish, the proof becomes the headpiece.
 - What the guide says about prova.sh, condere.sh, cum_textu.py, fonts/ and showing each draft to the person before going on doesn't apply here: the runs are done for you and nobody approves in between. You can't look things up online either: paint things you know well, and if you aren't sure what something really looks like, swap it for something you are sure of.
 - Read the engine with DwellStudioRead before writing: at least examples/first_leaf.py, and one example close to what you want (examples/ has several). oleum/minutiae.py and oleum/res.py hold the ready-made parts.
@@ -5617,13 +5689,18 @@ STUDIO_FIRST_ASK = """{story}
 The story ({cut}):
 {body}
 {earlier}
-Round 1 of 3, shape. Read what you need from the engine, then write the whole script. It will run at K=0 and you'll see the outline."""
+Round 1 of {rounds}, shape. Read what you need from the engine, then write the whole script. It will run at K=0 and you'll see the outline."""
 
 STUDIO_NEXT_ASK = {
-    "proof": ("Round 2 of 3, proof. The picture is what your script drew at K=0: shapes only, on the paper "
+    "proof": ("Round {round} of {rounds}, proof. The picture is what your script drew at K=0: shapes only, on the paper "
               "colour. Check the pose and proportions, who covers whom, the one long curve, and how much paper "
               "shows (six tenths or more). Then return the whole revised script; it will run at K=1."),
-    "final": ("Round 3 of 3, final. The picture is the proof at K=1 on the paper colour, shrunk. Check it the way "
+    "again": ("Round {round} of {rounds}, another proof. The picture is your last proof at K=1 on the paper colour, "
+              "shrunk. Check it the way the guide's last list says: at page size, can you tell in three seconds who "
+              "is doing what to whom; does one long curve carry the eye; do the joints look grown together; are the "
+              "smallest things clean rather than a tangle of strokes. Fix what is weakest, keep what already works, "
+              "and return the whole revised script; it will run at K=1 again."),
+    "final": ("Round {round} of {rounds}, final. The picture is the proof at K=1 on the paper colour, shrunk. Check it the way "
               "the guide's last list says: at page size, can you tell in three seconds who is doing what to whom; "
               "does one long curve carry the eye; do the joints look grown together; are the smallest things clean "
               "rather than a tangle of strokes. Return the whole final script; it will run at K=1.3. After the "
@@ -5644,13 +5721,22 @@ def _studio_read_tool(arguments: dict) -> str:
                               arguments.get("limit") or studio.READ_LINES)
 
 
-def _studio_rules() -> str:
+def _studio_plan(rounds: int) -> list[str]:
+    """画几稿就排几稿：第一稿外形，最后一稿成稿，中间都是试看稿。"""
+    rounds = max(stories.PAINT_ROUNDS_RANGE[0], min(stories.PAINT_ROUNDS_RANGE[1], int(rounds)))
+    return ["shape"] + ["proof"] * (rounds - 2) + ["final"]
+
+
+def _studio_rules(rounds: int = stories.DEFAULT_PAINT_ROUNDS) -> str:
     try:
         skill = (studio.ENGINE / "SKILL.md").read_text(encoding="utf-8")
     except OSError:
         skill = "(SKILL.md is missing; read the examples.)"
     limits = {stage: spec["timeout"] for stage, spec in studio.STAGES.items()}
-    return (STUDIO_RULES.replace("{shape}", str(limits["shape"])).replace("{proof}", str(limits["proof"]))
+    proofs = ("round 2 is a proof, K=1" if rounds == 3 else
+              f"rounds 2 to {rounds - 1} are proofs, K=1, each one revised from the last")
+    return (STUDIO_RULES.replace("{rounds}", str(rounds)).replace("{proofs}", proofs)
+            .replace("{shape}", str(limits["shape"])).replace("{proof}", str(limits["proof"]))
             .replace("{final}", str(limits["final"])).replace("{skill}", skill))
 
 
@@ -5661,7 +5747,8 @@ def _studio_story_text(story: dict) -> str:
         language="中文" if stories.normalize_language(story.get("language")) == "zh" else "English")
 
 
-def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: str) -> list | str:
+def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: str,
+                    round_no: int = 1, rounds: int = stories.DEFAULT_PAINT_ROUNDS) -> list | str:
     """这一稿发给他的那条消息：每一稿都从头说清楚，不靠前面几轮的对话。"""
     spec = studio.STAGES[stage]
     if not script and not failure:
@@ -5675,14 +5762,16 @@ def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: 
         lines = "".join(f"\n- {item['title']}: {item['headpiece']}" for item in earlier)
         earlier_text = (f"\nHeadpieces of earlier stories (use a different arrangement and different props):{lines}\n"
                         if lines else "")
-        return STUDIO_FIRST_ASK.format(story=_studio_story_text(story), cut=cut, body=body, earlier=earlier_text)
+        return STUDIO_FIRST_ASK.format(story=_studio_story_text(story), cut=cut, body=body, earlier=earlier_text,
+                                       rounds=rounds)
     parts = [_studio_story_text(story)]
     if script:
         parts.append(f"Your script so far:\n```python\n{script}\n```")
     if failure:
         parts.append(STUDIO_FIX_ASK.format(stage=stage, log=failure[-studio.LOG_TAIL:], K=spec["K"]))
     else:
-        parts.append(STUDIO_NEXT_ASK[stage])
+        key = "again" if stage == "proof" and round_no > 2 else stage
+        parts.append(STUDIO_NEXT_ASK[key].format(round=round_no, rounds=rounds))
     text = "\n\n".join(parts)
     if not look or failure:
         return text
@@ -5747,16 +5836,19 @@ async def _story_paint(story_id: str) -> None:
         have_proof = False
         try:
             selection, provider, chat_id = _story_model()
-            system = [{"role": "system", "content": _studio_rules()}]
+            plan = _studio_plan(stories.config()["paint_rounds"])
+            rounds = len(plan)
+            system = [{"role": "system", "content": _studio_rules(rounds)}]
             job = studio.new_job(story_id)
             script, look, failure = "", b"", ""
             index = failures = 0
-            while index < len(studio.STAGE_ORDER):
-                stage = studio.STAGE_ORDER[index]
-                if time.monotonic() - started > STUDIO_JOB_SECONDS:
+            while index < rounds:
+                stage = plan[index]
+                if time.monotonic() - started > STUDIO_JOB_SECONDS + STUDIO_ROUND_SECONDS * rounds:
                     raise RuntimeError("画得太久了，停下了")
-                stories.story_update(story_id, art_stage=stage)
-                messages = system + [{"role": "user", "content": _studio_content(story, stage, script, look, failure)}]
+                stories.story_update(story_id, art_stage=stage, art_round=index + 1, art_rounds=rounds)
+                messages = system + [{"role": "user", "content": _studio_content(
+                    story, stage, script, look, failure, index + 1, rounds)}]
                 reply = await _studio_ask(messages, selection, provider, chat_id)
                 new_script, note = studio.parse_reply(reply)
                 if new_script:
@@ -5780,7 +5872,7 @@ async def _story_paint(story_id: str) -> None:
                 version += 1
                 stories.story_update(story_id, art_version=version)
                 index += 1
-            stories.story_update(story_id, art_status="done", art_stage="", art_note=note[:400])
+            stories.story_update(story_id, art_status="done", art_stage="", art_round=0, art_note=note[:400])
         except asyncio.CancelledError:
             stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
                                  art_error="画到一半停下了" + ("，先放的是试看稿" if have_proof else ""))
@@ -5792,7 +5884,7 @@ async def _story_paint(story_id: str) -> None:
                                      art_error=f"成稿没画成（{reason}），先放的是试看稿")
             else:
                 stories.story_update(story_id, art_status="error", art_stage="", art_error=reason)
-            _log_failure("story-art", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+            _log_failure("story-art", exc, chat_id=_story_chat_id())
         finally:
             if job:
                 studio.drop_job(job)
@@ -5812,7 +5904,7 @@ async def _story_paint_maybe(story_id: str) -> None:
         if (await studio.check())["ready"]:
             _story_paint_start(story_id)
     except Exception as exc:
-        _log_failure("story-art", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+        _log_failure("story-art", exc, chat_id=_story_chat_id())
 
 
 @app.post("/api/stories/{story_id}/paint", dependencies=authed)
