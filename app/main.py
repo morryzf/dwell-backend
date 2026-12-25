@@ -27,7 +27,7 @@ import httpx
 from fastapi import Body, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 
-from . import auth, db, file_make, file_text, focus_log, home_mcp, memory_mcp, provider_secrets, push_service, reply_marks, shop, sigillo, study, subscription_usage
+from . import auth, db, file_make, file_text, focus_log, home_mcp, memory_mcp, provider_secrets, push_service, reply_marks, shop, sigillo, stories, study, subscription_usage
 from app.pet_assets import ensure_pet_assets
 from app.agent_sdk_client import MEMORY_CARD_KEY, PROMPT_TAIL_KEY, clear_state as clear_agent_session
 from app import agent_sdk_client
@@ -3516,10 +3516,12 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
 
     和普通聊天同一套：家里的工具、sigillo、网页工具、这间聊天挂的外部 MCP，
     开关都按这间聊天当下的设置。只读（心跳）沿用心跳那套筛法。
-    写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把。
+    写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把；写睡前故事（scope=story）只有翻记忆。
     """
     if scope == "diary":
         tools, tool_map = DIARY_WAKE_TOOLS, {t["function"]["name"]: "builtin:diarywake" for t in DIARY_WAKE_TOOLS}
+    elif scope == "story":
+        tools, tool_map = [MEMORY_SEARCH_TOOL], {"DwellMemorySearch": "builtin:memory"}
     else:
         tools, tool_map = await _chat_tools(chat_id, list_tools=_cached_mcp_list_tools)
     visible = []
@@ -3571,6 +3573,7 @@ async def _startup():
     global _heartbeat_task
     db.init_db()
     study.init_db()
+    stories.init_db()
     db.setting_set("started_at", str(int(time.time())))
     ensure_frontend()
     ensure_pet_assets(str(STATIC_DIR))
@@ -5046,34 +5049,7 @@ async def tts_message_audio(message_id: str, cached_only: bool = False):
     if not path.exists() and cached_only:
         raise HTTPException(404, "这条语音还没有缓存")
     if not path.exists():
-        api_key = _tts_api_key(cfg)
-        url = cfg["base_url"].rstrip("/") + "/v1/text-to-speech/" + cfg["voice_id"]
-        try:
-            async with httpx.AsyncClient(timeout=55.0) as client:
-                response = await client.post(
-                    url,
-                    params={"output_format": "mp3_44100_128"},
-                    headers={"xi-api-key": api_key, "accept": "audio/mpeg"},
-                    json={"text": spoken, "model_id": cfg["model_id"]},
-                )
-            if response.status_code >= 400:
-                raise HTTPException(502, _tts_error_text(response.status_code, response.content))
-            if not response.content or len(response.content) > 30 * 1024 * 1024:
-                raise HTTPException(502, "语音服务没有返回有效音频")
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                temp = path.with_suffix(".tmp")
-                temp.write_bytes(response.content)
-                temp.replace(path)
-            except OSError as exc:
-                raise HTTPException(
-                    500,
-                    f"语音合成好了，但存不进缓存目录 {path.parent}：{exc.strerror or exc}"
-                    "（用 DWELL_TTS_CACHE_DIR 指到一个写得进去的目录）",
-                ) from exc
-            _tts_prune_cache()
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "语音服务网络错误") from exc
+        await _tts_render(cfg, spoken, path)
     try:
         path.touch()
     except OSError:
@@ -5084,6 +5060,487 @@ async def tts_message_audio(message_id: str, cached_only: bool = False):
         filename="cloudy-reply.mp3",
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+async def _tts_render(cfg: dict, spoken: str, path: Path) -> None:
+    """请语音服务把 spoken 念出来，存到 path。聊天的朗读和睡前故事共用。"""
+    api_key = _tts_api_key(cfg)
+    url = cfg["base_url"].rstrip("/") + "/v1/text-to-speech/" + cfg["voice_id"]
+    try:
+        async with httpx.AsyncClient(timeout=55.0) as client:
+            response = await client.post(
+                url,
+                params={"output_format": "mp3_44100_128"},
+                headers={"xi-api-key": api_key, "accept": "audio/mpeg"},
+                json={"text": spoken, "model_id": cfg["model_id"]},
+            )
+        if response.status_code >= 400:
+            raise HTTPException(502, _tts_error_text(response.status_code, response.content))
+        if not response.content or len(response.content) > 30 * 1024 * 1024:
+            raise HTTPException(502, "语音服务没有返回有效音频")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".tmp")
+            temp.write_bytes(response.content)
+            temp.replace(path)
+        except OSError as exc:
+            raise HTTPException(
+                500,
+                f"语音合成好了，但存不进缓存目录 {path.parent}：{exc.strerror or exc}"
+                "（用 DWELL_TTS_CACHE_DIR 指到一个写得进去的目录）",
+            ) from exc
+        _tts_prune_cache()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "语音服务网络错误") from exc
+
+
+# ---------------------------------------------------------------- 睡前故事
+
+# 一次只写一篇：她点了「讲一个」，后台先构思、再写，写的时候一点点存进去，页面轮询着看。
+_story_lock = asyncio.Lock()
+_story_tasks: dict[str, asyncio.Task] = {}
+STORY_OUTLINE_ROUNDS = 5
+# 写的时候隔多久往库里存一次（页面每秒来看一次）。
+STORY_SAVE_EVERY = 0.8
+
+STORY_PROMPT = (
+    "It's story time. Morry is in bed and asked you for a bedtime story: one she can read, or listen to "
+    "in your voice while she falls asleep.\n\n"
+    "Tell it the way bedtime stories were read to us as children: a warm, unhurried voice; simple, "
+    "concrete things she can picture; one small wish or trouble that works itself out gently. Rhythm and "
+    "a little repetition are welcome. No cliffhangers, no frights, nothing that jolts her awake. Towards "
+    "the end, slow down and let everything settle, so the last lines are soft and quiet.\n\n"
+    "It will be read aloud, so write only the story itself: no headings, lists, markdown, emoji or "
+    "bracketed directions; dialogue in plain quotation marks; paragraphs separated by a blank line.\n\n"
+    "Don't retell a story you've already told (the list is below), unless her slip asks for a sequel."
+)
+STORY_VOICE_NOTE = (
+    "The instructions above were written for chatting with Morry. Anything in them about formatting, "
+    "length or reply style doesn't apply to the story.")
+STORY_LANGUAGE_RULE = {
+    "zh": "Write the story in Chinese (简体中文), about {n} Chinese characters — roughly {m} minutes read aloud.",
+    "en": "Write the story in English, about {n} words — roughly {m} minutes read aloud.",
+}
+STORY_OUTLINE_ASK = (
+    "First, plan the story. Don't write it yet.{tools}\n\n"
+    "Reply with only a JSON object, no code fence:\n"
+    '{{"title": "...", "synopsis": "...", "outline": "...", "headpiece": "..."}}\n\n'
+    "- title and synopsis (one sentence) in the story's language.\n"
+    "- outline: who's in it, then three to five short beats, then how it settles at the end.\n"
+    "- headpiece: one sentence in English describing a small picture for the top of the page: two or "
+    "three real, named things from the story, one of them doing something to another (for example: "
+    "\"a satin ribbon ties a brass bell to a sprig of holly\")."
+)
+STORY_WRITE_ASK = (
+    "Here is your plan:\n\n{plan}\n\n"
+    "Now tell the whole story. Write only the story text, starting with its first line (no title)."
+)
+
+
+def _story_language_rule(language: str, minutes: int) -> str:
+    language = stories.normalize_language(language)
+    return STORY_LANGUAGE_RULE[language].format(n=stories.target_length(language, minutes), m=minutes)
+
+
+def _story_recent_rows(chat_id: str) -> list[dict]:
+    since = int(time.time()) - stories.RECENT_DAYS * 24 * 3600
+    with db.conn() as cx:
+        return [dict(r) for r in cx.execute(
+            "SELECT rowid,role,content,made FROM messages WHERE chat_id=? AND made>=? "
+            "AND role IN ('user','assistant') AND TRIM(content)<>'' ORDER BY rowid ASC",
+            (chat_id, since)).fetchall()]
+
+
+def _story_book_text(book_id: str) -> tuple[str, str]:
+    """书房里一本书的读书笔记，交给故事用。返回（书名，正文）。"""
+    book = next((b for b in study.books() if b["id"] == book_id), None)
+    if not book:
+        raise ValueError("书房里找不到选的那本书了")
+    notes = study.reading_notes(book_id)
+    lines = [f"《{book['title']}》" + (f" · {book['author']}" if book.get("author") else "")]
+    if notes:
+        lines += [f"- ({n.get('chapter_title') or ''}) {n['text']}".replace("() ", "") for n in notes]
+    else:
+        lines.append("(No reading notes yet.)")
+    return book["title"], "\n".join(lines)
+
+
+def _story_context(context: dict, language: str, minutes: int, slip_text: str,
+                   exclude_id: str = "") -> dict:
+    """按纸条上开的板块拼出这一篇的上下文，并照预算算好。
+
+    返回 plan_budget 的结果，另加 system（系统消息）、sections（给他看的几段）、chat_id。
+    """
+    cfg = stories.config()
+    chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+    tokens = study.estimate_tokens
+    now = db.cn_now()
+    rules = STORY_PROMPT + "\n\n" + _story_language_rule(language, minutes)
+    fixed: dict[str, int] = {}
+    system: list[dict] = []
+    if context.get("voice"):
+        instructions = [{"role": "system", "content": item["content"]}
+                        for item in db.chat_instructions(chat_id) if item.get("content", "").strip()]
+        if instructions:
+            system += instructions + [{"role": "system", "content": STORY_VOICE_NOTE}]
+        fixed["voice"] = sum(tokens(m["content"]) + 12 for m in system)
+    system.append({"role": "system", "content": rules})
+    fixed["rules"] = tokens(rules) + 12
+    sections: list[tuple[str, str]] = []
+    head = f"Tonight: {now.strftime('%Y-%m-%d %A %H:%M')} (Beijing time)."
+    sections.append(("", head))
+    if context.get("summary"):
+        overview = _chat_overview(chat_id)
+        text = overview or "(There's no long-term summary yet.)"
+        sections.append(("What you know about you and Morry (long-term summary; it may be incomplete)", text))
+        fixed["summary"] = tokens(text) + 20
+    if context.get("book"):
+        if not context.get("book_id"):
+            raise ValueError("开了「书房」就要选一本书")
+        _, text = _story_book_text(context["book_id"])
+        sections.append(("Your reading notes on a book from the study — the story can draw on it", text))
+        fixed["book"] = tokens(text) + 20
+    if context.get("previous"):
+        prev = stories.previous_story(exclude_id)
+        text = (f"{prev['title']}\n\n{prev['body']}" if prev else "(There's no earlier story yet.)")
+        sections.append(("The last story you told her, in full", text))
+        fixed["previous"] = tokens(text) + 20
+    catalog = stories.catalog_text(stories.catalog(exclude_id))
+    sections.append(("Stories you've already told (newest first)", catalog))
+    fixed["catalog"] = tokens(catalog) + 20
+    slip = (f"Morry's slip from the story box:\n{slip_text}" if slip_text.strip() else
+            "The story box is empty, so choose tonight's story yourself: something she'd like, "
+            "and different from the ones you've already told.")
+    fixed["slip"] = tokens(slip) + tokens(head) + 20
+    recent_rows = _story_recent_rows(chat_id) if context.get("recent") else None
+    plan = stories.plan_budget(cfg["budget"], fixed, recent_rows, bool(context.get("memory")))
+    if plan["ok"] and recent_rows is not None:
+        name = db.assistant_name(db.DEFAULT_ASSISTANT)
+        lines = []
+        if plan["recent_dropped"]:
+            lines.append(f"(There were {plan['recent_dropped']} earlier messages from this week that didn't fit.)")
+        lines.append(_diary_transcript(plan["recent_rows"], name) if plan["recent_rows"]
+                     else "(You haven't talked this week.)")
+        sections.append(("Your recent conversation with Morry", "\n".join(lines)))
+    sections.append(("", slip))
+    plan.update(system=system, chat_id=chat_id,
+                user="\n\n".join((f"[{title}]\n{body}" if title else body) for title, body in sections))
+    return plan
+
+
+def _story_report(context: dict, plan: dict) -> dict:
+    return {"parts": plan["parts"], "total": plan["total"], "budget": plan["budget"],
+            "recent_kept": plan["recent_kept"], "recent_dropped": plan["recent_dropped"],
+            "recent_total": plan["recent_total"], "chips": [k for k in stories.CHIPS if context.get(k)]}
+
+
+def _story_json(raw: str) -> dict:
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("构思的时候他没有交回能读的计划")
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise ValueError("构思的时候他没有交回能读的计划") from exc
+    if not isinstance(data, dict):
+        raise ValueError("构思的时候他没有交回能读的计划")
+    return {key: str(data.get(key) or "").strip() for key in ("title", "synopsis", "outline", "headpiece")}
+
+
+STORY_ERROR_PREFIXES = ("[配置错误]", "[供应商错误", "[网络错误]", "[桥接错误]")
+
+
+def _story_model() -> tuple[dict, dict, str]:
+    chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+    selection = db.chat_model_get(chat_id)
+    provider = db.provider_get(selection.get("provider_id") or "")
+    if not provider or not provider.get("enabled") or not selection.get("model_id"):
+        raise RuntimeError("Cloudy 的聊天还没有可用模型")
+    return selection, provider, chat_id
+
+
+async def _story_outline(plan: dict, memory: bool, selection: dict, provider: dict, chat_id: str) -> dict:
+    tools = [MEMORY_SEARCH_TOOL] if memory else None
+    ask = STORY_OUTLINE_ASK.format(tools=(
+        " If it helps, you can look things up first: DwellMemorySearch searches your memories of her."
+        if memory else ""))
+    messages = plan["system"] + [{"role": "user", "content": plan["user"] + "\n\n" + ask}]
+    for round_no in range(STORY_OUTLINE_ROUNDS):
+        parts: list[str] = []
+        calls: list[dict] = []
+        async for event in stream_chat(
+            provider, selection["model_id"], messages, tools,
+            reasoning_effort=selection.get("reasoning_effort"),
+            thinking_enabled=bool(selection.get("show_thinking", 1)),
+            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True, scope="story") if memory else None,
+        ):
+            if event.get("type") == "text":
+                parts.append(str(event.get("text") or ""))
+            elif event.get("type") == "reset":
+                parts.clear()
+            elif event.get("type") == "tool_calls":
+                calls.extend(event.get("calls") or [])
+        if not calls:
+            raw = "".join(parts).strip()
+            if raw.startswith(STORY_ERROR_PREFIXES):
+                raise RuntimeError(raw[:300])
+            return _story_json(raw)
+        assistant_calls = [{
+            "id": call.get("id") or f"story-{round_no}-{index}", "type": "function",
+            "function": {"name": str(call.get("name") or ""), "arguments": str(call.get("arguments") or "{}")},
+        } for index, call in enumerate(calls)]
+        messages.append({"role": "assistant", "content": "", "tool_calls": assistant_calls})
+        for call in assistant_calls:
+            try:
+                if call["function"]["name"] != "DwellMemorySearch" or not memory:
+                    raise ValueError("写故事时只能翻记忆")
+                arguments = json.loads(call["function"]["arguments"])
+                if not isinstance(arguments, dict):
+                    raise ValueError("参数必须是对象")
+                result = await _memory_search_tool(chat_id, arguments)
+            except Exception as exc:
+                result = json.dumps({"is_error": True, "content": [{"type": "text", "text": str(exc)}]},
+                                    ensure_ascii=False)
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+    raise RuntimeError("构思时翻东西的轮数太多了")
+
+
+def _story_plan_text(outline: dict) -> str:
+    return (f"Title: {outline['title']}\nSynopsis: {outline['synopsis']}\n\n{outline['outline']}")
+
+
+async def _story_write(story_id: str, plan: dict, outline: dict, language: str, minutes: int,
+                       selection: dict, provider: dict) -> str:
+    messages = plan["system"] + [{"role": "user", "content": plan["user"] + "\n\n"
+                                  + STORY_WRITE_ASK.format(plan=_story_plan_text(outline))}]
+    # 中文一字约一个 token，英文一词约 1.4 个；给足余量，别写到一半被截断。
+    target = stories.target_length(language, minutes)
+    max_tokens = int(target * (1.2 if stories.normalize_language(language) == "zh" else 1.5) * 2) + 2000
+    parts: list[str] = []
+    saved_at = 0.0
+    async for event in stream_chat(
+        provider, selection["model_id"], messages, None, max_tokens=max_tokens,
+        reasoning_effort=selection.get("reasoning_effort"),
+        thinking_enabled=bool(selection.get("show_thinking", 1)),
+    ):
+        if event.get("type") == "text":
+            parts.append(str(event.get("text") or ""))
+        elif event.get("type") == "reset":
+            parts.clear()
+        else:
+            continue
+        if time.monotonic() - saved_at >= STORY_SAVE_EVERY:
+            saved_at = time.monotonic()
+            stories.story_update(story_id, body="".join(parts))
+    body = "".join(parts).strip()
+    if body.startswith(STORY_ERROR_PREFIXES):
+        raise RuntimeError(body[:300])
+    if not body:
+        raise RuntimeError("他没有写出故事")
+    return body
+
+
+async def _story_run(story_id: str) -> None:
+    async with _story_lock:
+        story = stories.story_get(story_id)
+        if not story:
+            return
+        language, minutes, context = story["language"], int(story["minutes"]), stories.normalize_context(story["context"])
+        try:
+            stories.story_update(story_id, status="outlining", error="")
+            selection, provider, chat_id = _story_model()
+            plan = _story_context(context, language, minutes, story["slip_text"], exclude_id=story_id)
+            if not plan["ok"]:
+                raise ValueError(plan["detail"])
+            stories.story_update(story_id, report=_story_report(context, plan))
+            outline = await _story_outline(plan, bool(context.get("memory")), selection, provider, chat_id)
+            stories.story_update(story_id, status="writing", title=outline["title"], synopsis=outline["synopsis"],
+                                 outline=outline["outline"], headpiece=outline["headpiece"])
+            body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
+            stories.story_update(story_id, body=body, status="done")
+        except asyncio.CancelledError:
+            stories.story_update(story_id, status="error", error="写到一半停下了")
+            raise
+        except Exception as exc:
+            stories.story_update(story_id, status="error", error=str(exc)[:500])
+            _log_failure("story", exc, chat_id=_get_or_create_current_chat(db.DEFAULT_ASSISTANT))
+
+
+def _story_start(story_id: str) -> None:
+    task = asyncio.create_task(_story_run(story_id))
+    _story_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _story_tasks.pop(key, None))
+
+
+def _story_books() -> list[dict]:
+    return [{"id": b["id"], "title": b["title"], "author": b.get("author") or ""}
+            for b in study.books()]
+
+
+def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "") -> dict:
+    """给投稿页看的：每块大约多少 tokens、加起来多少、「最近聊的」带得下几条。"""
+    plan = _story_context(context, language, minutes, slip_text)
+    return {"ok": plan["ok"], "detail": plan["detail"], **_story_report(context, plan)}
+
+
+@app.get("/api/stories", dependencies=authed)
+async def stories_home():
+    return {"ok": True, "items": stories.story_list(), "active": stories.story_active(),
+            "next_slip": stories.next_slip(), "slips": len(stories.slip_list()), "config": stories.config()}
+
+
+@app.get("/api/stories/settings", dependencies=authed)
+async def stories_settings_get():
+    return {"ok": True, **stories.config(), "books": _story_books()}
+
+
+@app.post("/api/stories/settings", dependencies=authed)
+async def stories_settings_set(request: Request):
+    try:
+        return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books()}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/stories/preview", dependencies=authed)
+async def stories_preview(request: Request):
+    payload = await _read_json(request)
+    cfg = stories.config()
+    context = stories.normalize_context(payload.get("context"), cfg["context"])
+    language = stories.normalize_language(payload.get("language"), cfg["language"])
+    try:
+        return _story_preview(context, language, cfg["minutes"], str(payload.get("text") or ""))
+    except ValueError as exc:
+        return {"ok": False, "detail": str(exc), "parts": {}, "total": 0, "budget": cfg["budget"],
+                "recent_kept": 0, "recent_dropped": 0, "recent_total": 0, "chips": []}
+
+
+@app.get("/api/stories/slips", dependencies=authed)
+async def stories_slips():
+    return {"ok": True, "items": stories.slip_list(), "books": _story_books()}
+
+
+@app.post("/api/stories/slips", dependencies=authed)
+async def stories_slip_add(request: Request):
+    try:
+        return {"ok": True, "item": stories.slip_add(await _read_json(request))}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.put("/api/stories/slips/{slip_id}", dependencies=authed)
+async def stories_slip_update(slip_id: str, request: Request):
+    try:
+        return {"ok": True, "item": stories.slip_update(slip_id, await _read_json(request))}
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/stories/slips/{slip_id}", dependencies=authed)
+async def stories_slip_delete(slip_id: str):
+    if not stories.slip_delete(slip_id):
+        raise HTTPException(404, "没有这张纸条")
+    return {"ok": True}
+
+
+@app.post("/api/stories/tell", dependencies=authed)
+async def stories_tell(request: Request):
+    """讲一个：点名的那张，或箱子里的下一张；箱子空了按默认那套让他自己挑。"""
+    payload = await _read_json(request)
+    if stories.story_active() or _story_lock.locked():
+        raise HTTPException(409, "上一篇还在写")
+    cfg = stories.config()
+    slip_id = str(payload.get("slip_id") or "").strip()
+    slip = stories.slip_get(slip_id) if slip_id else stories.next_slip()
+    if slip_id and (not slip or slip["story_id"]):
+        raise HTTPException(404, "这张纸条不在箱子里了")
+    language = slip["language"] if slip else cfg["language"]
+    context = slip["context"] if slip else cfg["context"]
+    try:
+        _story_model()
+        plan = _story_context(context, language, cfg["minutes"], (slip or {}).get("text", ""))
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    if not plan["ok"]:
+        raise HTTPException(400, plan["detail"])
+    story = stories.story_create(slip, language, context, cfg["minutes"])
+    _story_start(story["id"])
+    return {"ok": True, "item": story}
+
+
+@app.get("/api/stories/{story_id}", dependencies=authed)
+async def stories_get(story_id: str):
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    return {"ok": True, "item": story}
+
+
+@app.post("/api/stories/{story_id}/retry", dependencies=authed)
+async def stories_retry(story_id: str):
+    if stories.story_active() or _story_lock.locked():
+        raise HTTPException(409, "上一篇还在写")
+    try:
+        story = stories.story_reset(story_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    _story_start(story_id)
+    return {"ok": True, "item": story}
+
+
+@app.delete("/api/stories/{story_id}", dependencies=authed)
+async def stories_delete(story_id: str):
+    try:
+        if not stories.story_delete(story_id):
+            raise HTTPException(404, "没有这篇故事")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
+    return {"ok": True}
+
+
+def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事还没写完")
+    cfg = _tts_config(db.DEFAULT_ASSISTANT)
+    if not cfg.get("voice_id") or not cfg.get("model_id"):
+        raise HTTPException(409, "请先在朗读设置里选好音色和模型")
+    chunks = stories.audio_chunks(story["body"])
+    if not chunks:
+        raise HTTPException(422, "这篇没有可朗读的文字")
+    return story, chunks, cfg
+
+
+@app.get("/api/stories/{story_id}/audio", dependencies=authed)
+async def stories_audio_info(story_id: str):
+    _, chunks, _ = _story_audio_parts(story_id)
+    return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks]}
+
+
+@app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)
+async def stories_audio_chunk(story_id: str, index: int):
+    story, chunks, cfg = _story_audio_parts(story_id)
+    if not 0 <= index < len(chunks):
+        raise HTTPException(404, "没有这一段")
+    spoken = chunks[index]
+    key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken]).encode("utf-8")).hexdigest()[:16]
+    path = TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story["id"])) / f"{index:03d}-{key}.mp3"
+    if not path.exists():
+        await _tts_render(cfg, spoken, path)
+    try:
+        path.touch()
+    except OSError:
+        pass
+    return FileResponse(path, media_type="audio/mpeg", filename=f"story-{index + 1}.mp3",
+                        headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- 模型目录与常用模型
