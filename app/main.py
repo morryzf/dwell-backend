@@ -47,6 +47,8 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 TTS_CONFIG_KEY = "tts_config_v1"
 TTS_CACHE_DIR = Path(os.environ.get("DWELL_TTS_CACHE_DIR", "./data/tts-cache"))
 TTS_MAX_TEXT_CHARS = 4500
+# 故事的朗读单独存、不自动清，删故事时才跟着删（聊天语音的缓存满了会清最久没听的）。
+STORY_AUDIO_DIR = Path(os.environ.get("DWELL_STORY_AUDIO_DIR", "./data/story-audio"))
 TTS_CACHE_MAX_BYTES = int(os.environ.get("DWELL_TTS_CACHE_MAX_BYTES", str(500 * 1024 * 1024)))
 OPENROUTER_FX_SETTING_KEY = "openrouter_usd_cny_rate_v1"
 OPENROUTER_FX_TTL_SECONDS = 24 * 60 * 60
@@ -5576,9 +5578,24 @@ async def stories_delete(story_id: str):
             raise HTTPException(404, "没有这篇故事")
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+    shutil.rmtree(_story_audio_dir(story_id), ignore_errors=True)
     shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
     studio.drop_art(story_id)
     return {"ok": True}
+
+
+def _story_audio_dir(story_id: str) -> Path:
+    """这篇的朗读放哪。以前放在聊天语音的缓存里，第一次用到时搬过来。"""
+    safe = re.sub(r"[^a-zA-Z0-9_-]", "", story_id)
+    folder = STORY_AUDIO_DIR / safe
+    legacy = TTS_CACHE_DIR / ("story-" + safe)
+    if not folder.exists() and legacy.is_dir():
+        try:
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(legacy), str(folder))
+        except OSError:
+            pass
+    return folder
 
 
 def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
@@ -5598,8 +5615,10 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
 
 @app.get("/api/stories/{story_id}/audio", dependencies=authed)
 async def stories_audio_info(story_id: str):
-    _, chunks, _ = _story_audio_parts(story_id)
-    return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks]}
+    story, chunks, _ = _story_audio_parts(story_id)
+    layout = stories.audio_layout(story["body"])
+    return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks],
+            "parts": [chunk["parts"] for chunk in layout]}
 
 
 @app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)
@@ -5609,9 +5628,13 @@ async def stories_audio_chunk(story_id: str, index: int):
         raise HTTPException(404, "没有这一段")
     spoken = chunks[index]
     key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken]).encode("utf-8")).hexdigest()[:16]
-    path = TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story["id"])) / f"{index:03d}-{key}.mp3"
+    path = _story_audio_dir(story["id"]) / f"{index:03d}-{key}.mp3"
     if not path.exists():
         await _tts_render(cfg, spoken, path)
+        # 换了音色重念的：这一段旧的那份不留。
+        for old in path.parent.glob(f"{index:03d}-*.mp3"):
+            if old != path:
+                old.unlink(missing_ok=True)
     try:
         path.touch()
     except OSError:

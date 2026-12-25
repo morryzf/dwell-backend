@@ -2093,7 +2093,13 @@ html[data-theme="dark"] .composer {
   .st-num { width: 120px; border: 0; border-radius: 10px; padding: 8px 10px; background: var(--bg);
     color: var(--text); font: inherit; font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; }
   .st-read { font-size: 17.5px; line-height: 2.05; color: var(--text); padding: 0 2px; }
-  .st-read p { margin: 0 0 1.15em; }
+  .st-read p { margin: 0 -8px 1.15em; padding: 0 8px; border-radius: 10px;
+    transition: background-color 420ms ease; }
+  /* 正在读的那段：淡淡一层粉。长按：按住的时候慢慢染上，松手马上退。 */
+  .st-read p.reading { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .st-read.held p { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .st-read p.pressing { background: color-mix(in srgb, var(--accent) 34%, transparent);
+    transition: background-color 520ms linear; }
   .st-read.zh p { text-indent: 2em; }
   .st-read .caret { display: inline-block; width: 2px; height: 1.1em; vertical-align: -3px; margin-left: 2px;
     background: var(--accent-soft); animation: blink 1s steps(2) infinite; }
@@ -2137,6 +2143,7 @@ html[data-theme="dark"] .composer {
   @media (prefers-reduced-motion: reduce) {
     .st-tell, .st-actions button, .st-player button { transition: none; }
     .st-read .caret { animation: none; }
+    .st-read p, .st-read p.pressing { transition: none; }
     .st-art img { transition: none; }
     .st-instr-row .ck { transform: none; }
   }
@@ -12588,7 +12595,8 @@ function stTakeLists(d) {
   if (d.instructions) stInstr = d.instructions;
   if (d.chat_instruction_ids) stChatInstr = d.chat_instruction_ids;
 }
-const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false };
+const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false,
+  parts: [], para: -1 };
 
 async function stApi(path, opts) {
   const r = await fetch('api/stories' + path, Object.assign({ cache: 'no-store' }, opts || {}));
@@ -12933,6 +12941,7 @@ async function stRenderStory(first) {
   if (s.body || s.status === 'writing') {
     const read = stEl('div', 'st-read ' + (s.language === 'zh' ? 'zh' : 'en'));
     String(s.body || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).forEach(p => read.appendChild(stEl('p', '', p)));
+    if (s.status === 'done') stHoldToRead(read, s);
     if (busy) {
       let last = read.lastElementChild;
       if (!last) { last = stEl('p'); read.appendChild(last); }
@@ -12944,6 +12953,7 @@ async function stRenderStory(first) {
   }
   if (!busy) stBody.appendChild(stFoot(s));
   stBody.scrollTop = keep;
+  stPlayerMark();
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
   else if (painting) stPoll = setTimeout(stArtCheck, 3000);
 }
@@ -13064,8 +13074,13 @@ function stPlayerPaint() {
   const icon = bar._btn.querySelector('.ic');
   if (icon) { icon.dataset.i = mine && stPlayer.playing ? 'mediaPause' : 'mediaPlay'; fillIcons(bar._btn); }
   if (!mine || !stPlayer.chunks) { bar._line.textContent = '用他的声音读给你听'; bar._fill.style.width = '0'; return; }
-  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + '第 ' + (stPlayer.index + 1) + ' / ' + stPlayer.chunks + ' 段';
-  bar._fill.style.width = Math.round(stPlayer.index / stPlayer.chunks * 100) + '%';
+  // 显示读到第几个自然段（估算的）；还没拿到分段信息就先按音频段数。
+  const lastChunk = stPlayer.parts[stPlayer.parts.length - 1];
+  const paras = lastChunk && lastChunk.length ? lastChunk[lastChunk.length - 1][0] + 1 : 0;
+  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + (paras && stPlayer.para >= 0
+    ? '读到第 ' + (stPlayer.para + 1) + ' / ' + paras + ' 段' : '第 ' + (stPlayer.index + 1) + ' / ' + stPlayer.chunks + ' 部分');
+  const a = stPlayer.audio, part = a && a.duration && isFinite(a.duration) && !stPlayer.loading ? a.currentTime / a.duration : 0;
+  bar._fill.style.width = ((stPlayer.index + part) / stPlayer.chunks * 100).toFixed(1) + '%';
 }
 async function stChunkUrl(storyId, i) {
   const key = storyId + ':' + i;
@@ -13079,35 +13094,121 @@ async function stChunkUrl(storyId, i) {
   }
   return stPlayer.urls[key];
 }
-async function stPlayerStart(s) {
+/* 读到哪个自然段：一段音频里按「播到第几秒 ÷ 总长」估算读到第几个字，再看那个字在哪个自然段。 */
+function stPlayerPara() {
+  const a = stPlayer.audio, parts = stPlayer.parts[stPlayer.index];
+  if (!a || !parts || !parts.length) return -1;
+  const last = parts[parts.length - 1];
+  const total = last[1] + last[2];
+  const frac = a.duration && isFinite(a.duration) ? a.currentTime / a.duration : 0;
+  const pos = frac * total;
+  let para = parts[0][0];
+  parts.forEach(([p, start]) => { if (pos >= start) para = p; });
+  return para;
+}
+function stPlayerMark() {
+  const read = stBody.querySelector('.st-read');
+  if (!read) return;
+  const mine = stPlayer.storyId && stPlayer.storyId === stStoryId && stPlayer.chunks;
+  const at = mine ? stPlayer.para : -1;
+  [...read.children].forEach((p, i) => p.classList.toggle('reading', i === at));
+}
+function stPlayerTick() {
+  if (!stPlayer.storyId) return;
+  const para = stPlayerPara();
+  if (para !== stPlayer.para) { stPlayer.para = para; stPlayerMark(); stPlayerPaint(); }
+  const bar = stPlayer.bar, a = stPlayer.audio;
+  if (bar && bar.isConnected && stPlayer.storyId === stStoryId && stPlayer.chunks && a && a.duration && isFinite(a.duration))
+    bar._fill.style.width = ((stPlayer.index + a.currentTime / a.duration) / stPlayer.chunks * 100).toFixed(1) + '%';
+}
+
+/* 长按一个自然段，从那里开始读。按住的时候那段慢慢染上颜色，满了就开读；手指一动（在滚）就算了。 */
+const ST_HOLD_MS = 520;
+function stHoldToRead(read, s) {
+  read.classList.add('held');
+  let timer = null, startX = 0, startY = 0, target = null;
+  const cancel = () => { clearTimeout(timer); timer = null; if (target) target.classList.remove('pressing'); target = null; };
+  read.addEventListener('pointerdown', e => {
+    const p = e.target.closest('p');
+    if (!p || p.parentNode !== read || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    cancel();
+    target = p; startX = e.clientX; startY = e.clientY;
+    p.classList.add('pressing');
+    timer = setTimeout(() => {
+      const index = [...read.children].indexOf(p);
+      cancel();
+      if (navigator.vibrate) navigator.vibrate(12);
+      stPlayerFrom(s, index);
+    }, ST_HOLD_MS);
+  });
+  read.addEventListener('pointermove', e => {
+    if (timer && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) cancel();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(type => read.addEventListener(type, cancel));
+  read.addEventListener('contextmenu', e => { if (e.target.closest('p')) e.preventDefault(); });
+}
+function stPlayerSpot(para) {
+  // 这个自然段在哪段音频、从那段的几分之几开始。
+  for (let i = 0; i < stPlayer.parts.length; i++) {
+    const parts = stPlayer.parts[i];
+    const hit = parts.find(part => part[0] === para);
+    if (hit) { const last = parts[parts.length - 1]; return [i, hit[1] / (last[1] + last[2])]; }
+  }
+  return [0, 0];
+}
+async function stPlayerFrom(s, para) {
+  if (stPlayer.storyId === s.id && stPlayer.chunks && stPlayer.parts.length) {
+    const [i, frac] = stPlayerSpot(para);
+    stPlayer.playing = true;
+    stPlayer.para = para; stPlayerMark();
+    try { await stPlayerLoad(i, frac); }
+    catch (e) { stPlayer.playing = false; stPlayer.loading = false; stPlayerPaint(); note0(e.message); }
+    return;
+  }
+  return stPlayerStart(s, para);
+}
+
+async function stPlayerStart(s, para) {
   stPlayerStop();
   if (!stPlayer.audio) {
     stPlayer.audio = new Audio();
     stPlayer.audio.onended = () => stPlayerNext();
     stPlayer.audio.onpause = () => { if (!stPlayer.loading && !stPlayer.audio.ended) { stPlayer.playing = false; stPlayerPaint(); } };
     stPlayer.audio.onplay = () => { stPlayer.playing = true; stPlayerPaint(); };
+    stPlayer.audio.ontimeupdate = stPlayerTick;
   }
   Object.assign(stPlayer, { storyId: s.id, title: s.title || '睡前故事', index: 0, chunks: 0, loading: true, playing: true });
   stPlayerPaint();
   try {
     const info = await stApi('/' + encodeURIComponent(s.id) + '/audio');
     stPlayer.chunks = info.chunks;
+    stPlayer.parts = info.parts || [];
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: stPlayer.title, artist: 'Cloudy' });
       navigator.mediaSession.setActionHandler('pause', stPlayerPause);
       navigator.mediaSession.setActionHandler('play', stPlayerResume);
     }
-    await stPlayerLoad(0);
+    const [i, frac] = para > 0 ? stPlayerSpot(para) : [0, 0];
+    if (para >= 0) { stPlayer.para = para; stPlayerMark(); }
+    await stPlayerLoad(i, frac);
   } catch (e) { stPlayer.loading = false; stPlayer.playing = false; stPlayerPaint(); note0(e.message); }
 }
-async function stPlayerLoad(i) {
+async function stPlayerLoad(i, frac) {
   const id = stPlayer.storyId;
   stPlayer.index = i; stPlayer.loading = true; stPlayerPaint();
   const url = await stChunkUrl(id, i);
   if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
-  stPlayer.audio.src = url;
+  const a = stPlayer.audio;
+  if (a.src !== url) a.src = url;
+  if (frac > 0) {
+    // 从一段中间开始：等知道这段多长，再跳到估算的位置（往前让 0.3 秒，免得从半个字开始）。
+    if (!(a.readyState >= 1 && isFinite(a.duration))) await new Promise(r => a.addEventListener('loadedmetadata', r, { once: true }));
+    a.currentTime = Math.max(0, frac * a.duration - 0.3);
+  } else if (a.currentTime) {
+    a.currentTime = 0;
+  }
   stPlayer.loading = false;
-  await stPlayer.audio.play();
+  await a.play();
   stPlayerPaint();
   if (i + 1 < stPlayer.chunks) stChunkUrl(id, i + 1).catch(() => {});
 }
@@ -13127,7 +13228,8 @@ function stPlayerResume() {
 function stPlayerStop() {
   if (stPlayer.audio) { stPlayer.audio.pause(); stPlayer.audio.removeAttribute('src'); }
   Object.values(stPlayer.urls).forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {}));
-  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false });
+  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false, parts: [], para: -1 });
+  stPlayerMark();
 }
 
 async function stSettings() {

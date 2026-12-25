@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import os
 import unittest
 import uuid
@@ -314,19 +315,49 @@ class AudioEndpointTest(StoryTestBase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"ID3")
 
+        tts, keep = main.Path(self.path + "-tts"), main.Path(self.path + "-story-audio")
+        self.addCleanup(shutil.rmtree, tts, True)
+        self.addCleanup(shutil.rmtree, keep, True)
+        # 以前存在聊天语音缓存里的，第一次用到时搬过去。
+        legacy = tts / ("story-" + story["id"])
+        legacy.mkdir(parents=True)
+        (legacy / "old.mp3").write_bytes(b"ID3")
         with mock.patch.object(main, "_tts_config", lambda *a: cfg), \
                 mock.patch.object(main, "_tts_render", fake_render), \
-                mock.patch.object(main, "TTS_CACHE_DIR", main.Path(self.path + "-tts")):
+                mock.patch.object(main, "TTS_CACHE_DIR", tts), mock.patch.object(main, "STORY_AUDIO_DIR", keep), \
+                mock.patch.object(main, "TTS_CACHE_MAX_BYTES", 0):
             info = self.client.get(f"/api/stories/{story['id']}/audio").json()
             self.assertGreater(info["chunks"], 1)
+            self.assertEqual(len(info["parts"]), info["chunks"])
+            self.assertEqual([p[0] for chunk in info["parts"] for p in chunk][:2], [0, 1])
             r = self.client.get(f"/api/stories/{story['id']}/audio/0")
             self.assertEqual(r.status_code, 200)
             self.client.get(f"/api/stories/{story['id']}/audio/0")
-            self.assertEqual(len(rendered), 1)          # 第二次走缓存
+            self.assertEqual(len(rendered), 1)          # 第二次走存好的
+            folder = keep / story["id"]
+            self.assertTrue((folder / "old.mp3").exists())
+            self.assertFalse(legacy.exists())
+            # 聊天语音的缓存满了要清，也清不到故事的朗读。
+            main._tts_prune_cache()
+            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
+            # 换了音色重念，这一段旧的那份不留。
+            cfg["voice_id"] = "v2"
+            self.client.get(f"/api/stories/{story['id']}/audio/0")
+            self.assertEqual(len(rendered), 2)
+            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
             self.assertEqual(self.client.get(f"/api/stories/{story['id']}/audio/99").status_code, 404)
-        import shutil
-        shutil.rmtree(self.path + "-tts", ignore_errors=True)
+            self.client.delete(f"/api/stories/{story['id']}")
+            self.assertFalse(folder.exists())
 
+    def test_audio_layout_points_back_to_paragraphs(self):
+        body = "短的一段。\n\n" + "很长的一段。" * 300 + "\n\n最后一段。"
+        layout = stories.audio_layout(body)
+        self.assertEqual([c["text"] for c in layout], stories.audio_chunks(body))
+        paras = stories.paragraphs(body)
+        for chunk in layout:
+            for para, start, length in chunk["parts"]:
+                self.assertIn(chunk["text"][start:start + length], paras[para])
+        self.assertEqual(layout[-1]["parts"][-1][0], 2)
 
 if __name__ == "__main__":
     unittest.main()

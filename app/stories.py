@@ -514,24 +514,38 @@ def plan_budget(budget: int, fixed: dict[str, int], recent_rows: list[dict] | No
 
 # ---------------------------------------------------------------- 朗读
 
-def audio_chunks(body: str) -> list[str]:
-    """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。"""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
-    pieces: list[str] = []
-    for para in paragraphs:
+def paragraphs(body: str) -> list[str]:
+    """正文的自然段，跟网页上一段一个 <p> 的切法一样（下标对得上）。"""
+    return [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
+
+
+def audio_layout(body: str) -> list[dict]:
+    """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。
+
+    每段带着 parts：[[第几个自然段, 在这段音频文字里从第几个字起, 多长], ...]，
+    网页按播放进度估算读到哪个自然段、长按从哪个自然段开始读，都靠它。
+    """
+    pieces: list[tuple[int, str]] = []
+    for index, para in enumerate(paragraphs(body)):
         while len(para) > AUDIO_CHUNK_CHARS:
             cut = max(para.rfind(mark, 0, AUDIO_CHUNK_CHARS) for mark in ("。", "！", "？", ". ", "! ", "? ", "，", ", "))
             cut = cut + 1 if cut > AUDIO_CHUNK_CHARS // 3 else AUDIO_CHUNK_CHARS
-            pieces.append(para[:cut].strip())
+            pieces.append((index, para[:cut].strip()))
             para = para[cut:].strip()
         if para:
-            pieces.append(para)
-    chunks: list[str] = []
-    for piece in pieces:
+            pieces.append((index, para))
+    chunks: list[dict] = []
+    for index, piece in pieces:
         # 正在拼的是第一段，就按短的上限拼。
         limit = AUDIO_FIRST_CHUNK_CHARS if len(chunks) == 1 else AUDIO_CHUNK_CHARS
-        if chunks and len(chunks[-1]) + 1 + len(piece) <= limit:
-            chunks[-1] = chunks[-1] + "\n" + piece
+        if chunks and len(chunks[-1]["text"]) + 1 + len(piece) <= limit:
+            last = chunks[-1]
+            last["parts"].append([index, len(last["text"]) + 1, len(piece)])
+            last["text"] = last["text"] + "\n" + piece
         else:
-            chunks.append(piece)
+            chunks.append({"text": piece, "parts": [[index, 0, len(piece)]]})
     return chunks
+
+
+def audio_chunks(body: str) -> list[str]:
+    return [chunk["text"] for chunk in audio_layout(body)]
