@@ -233,6 +233,43 @@ class TellTest(StoryTestBase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("超过预算", r.json()["detail"])
 
+    def test_voice_takes_only_the_instructions_she_picked(self):
+        a = db.instruction_upsert("", "温柔", "SPEAK SOFTLY")
+        b = db.instruction_upsert("", "毒舌", "BE SNARKY")
+        c = db.instruction_upsert("", "讲故事", "TELL IT SLOWLY")
+        with db.conn() as cx:
+            for n, item in enumerate((a, b, c)):
+                cx.execute("UPDATE instruction_presets SET made=? WHERE id=?", (1000 + n, item["id"]))
+        db.chat_instructions_set(self.chat, [a["id"], b["id"]])
+        d = self.client.get("/api/stories/settings").json()
+        self.assertEqual([i["name"] for i in d["instructions"]], ["温柔", "毒舌", "讲故事"])
+        self.assertEqual(sorted(d["chat_instruction_ids"]), sorted([a["id"], b["id"]]))
+        self.assertIsNone(d["context"]["instruction_ids"])
+
+        # 没挑过：跟着聊天里挂着的。
+        self.rounds = [self._outline(), [{"type": "text", "text": "一。"}]]
+        self._tell()
+        system = json.dumps(self.seen[0]["messages"][:-1], ensure_ascii=False)
+        self.assertIn("SPEAK SOFTLY", system)
+        self.assertIn("BE SNARKY", system)
+        self.assertNotIn("TELL IT SLOWLY", system)
+
+        # 纸条上挑了两条（一条不在聊天里），按指令库的先后带。
+        self.seen.clear()
+        stories.slip_add({"text": "x", "context": {"instruction_ids": [c["id"], a["id"], "gone"]}})
+        self.rounds = [self._outline(), [{"type": "text", "text": "二。"}]]
+        self._tell()
+        system = json.dumps(self.seen[0]["messages"][:-1], ensure_ascii=False)
+        self.assertLess(system.index("SPEAK SOFTLY"), system.index("TELL IT SLOWLY"))
+        self.assertNotIn("BE SNARKY", system)
+
+        # 设置里的默认也能挑，新纸条跟着默认。
+        self.client.post("/api/stories/settings", json={"context": {"instruction_ids": [b["id"]]}})
+        self.assertEqual(stories.slip_add({"text": "y"})["context"]["instruction_ids"], [b["id"]])
+        # 挑了零条：口吻这块就是空的。
+        empty = self.client.post("/api/stories/preview", json={"context": {"instruction_ids": []}}).json()
+        self.assertEqual(empty["parts"].get("voice", 0), 0)
+
     def test_preview_counts_each_part(self):
         db.message_add(self.chat, "user", "晚安")
         d = self.client.post("/api/stories/preview", json={"context": {"recent": True, "summary": False}}).json()

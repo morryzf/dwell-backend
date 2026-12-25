@@ -2061,6 +2061,10 @@ html[data-theme="dark"] .composer {
   .st-ctx .hrow .val { font-size: 12.5px; }
   .st-ctx select { margin-top: 6px; width: 100%; border: 0; border-radius: 10px; padding: 8px 10px;
     background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+  .st-instr { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .st-instr .chip { background: var(--bg); padding: 6px 12px; text-align: left; }
+  .st-instr .chip.on { background: var(--text); color: var(--bg); }
+  .st-instr .none { font-size: 12.5px; color: var(--dim); }
   .st-total { font-size: 12.5px; color: var(--dim); margin: 10px 6px 0; line-height: 1.6;
     font-variant-numeric: tabular-nums; }
   .st-total.over { color: var(--amber); }
@@ -12534,7 +12538,7 @@ const stBody = document.getElementById('storyBody');
 const stBackBtn = document.getElementById('storyBack');
 const stSetBtn = document.getElementById('storySet');
 const ST_CHIPS = [
-  ['voice', '他的口吻', '聊天里给他的指令'],
+  ['voice', '他的口吻', '挑几条指令带上'],
   ['summary', '我们的事', '长期摘要'],
   ['recent', '最近聊的', '这一周的聊天原文，从新往旧塞'],
   ['memory', '翻记忆卡', '构思时他可以搜记忆卡'],
@@ -12544,6 +12548,14 @@ const ST_CHIPS = [
 const ST_LANG = { zh: '中文', en: 'English' };
 const ST_STATUS = { queued: '排队中', outlining: '正在构思', writing: '正在写', done: '', error: '没写成' };
 let stView = 'shelf', stStoryId = '', stPoll = null, stBooks = [], stConfig = null, stSlipBack = 'box';
+// 指令库（挑「他的口吻」带哪几条用）和聊天里现在挂着的那几条。
+let stInstr = [], stChatInstr = [];
+function stTakeLists(d) {
+  if (!d) return;
+  if (d.books) stBooks = d.books;
+  if (d.instructions) stInstr = d.instructions;
+  if (d.chat_instruction_ids) stChatInstr = d.chat_instruction_ids;
+}
 const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false };
 
 async function stApi(path, opts) {
@@ -12635,7 +12647,7 @@ async function stBox() {
   stClear('box'); stWait('打开投稿箱…');
   let d;
   try { d = await stApi('/slips'); } catch (e) { return stWait(e.message); }
-  stBooks = d.books || [];
+  stTakeLists(d);
   if (stView !== 'box') return;
   stBody.innerHTML = '';
   stBody.appendChild(nkHead('投稿箱', '置顶的先讲，其余按投进来的先后。箱子空了他自己挑。'));
@@ -12685,6 +12697,33 @@ function stContextPicker(state, getText, onChange) {
       sel.onchange = () => { state.context.book_id = sel.value; changed(); };
       tx.appendChild(sel);
       row._sel = sel;
+    }
+    if (key === 'voice') {
+      // 一条一条挑；没挑过（instruction_ids 是空的 null）就先勾上聊天里挂着的那几条。
+      const box = stEl('div', 'st-instr');
+      const picked = () => Array.isArray(state.context.instruction_ids) ? state.context.instruction_ids
+        : stChatInstr.filter(id => stInstr.some(i => i.id === id));
+      if (!stInstr.length) box.appendChild(stEl('span', 'none', '指令库里还没有指令'));
+      stInstr.forEach(item => {
+        const c = stEl('button', 'chip' + (picked().includes(item.id) ? ' on' : ''), item.name); c.type = 'button';
+        c.title = '约 ' + Number(item.tokens || 0).toLocaleString() + ' tokens';
+        c.setAttribute('aria-pressed', String(picked().includes(item.id)));
+        c.onclick = e => {
+          e.stopPropagation();
+          const now = picked().slice();
+          const at = now.indexOf(item.id);
+          if (at >= 0) now.splice(at, 1); else now.push(item.id);
+          state.context.instruction_ids = stInstr.map(i => i.id).filter(id => now.includes(id));
+          c.classList.toggle('on', at < 0);
+          c.setAttribute('aria-pressed', String(at < 0));
+          changed();
+        };
+        box.appendChild(c);
+      });
+      box.style.display = state.context.voice ? '' : 'none';
+      box.onclick = e => e.stopPropagation();
+      tx.appendChild(box);
+      row._sel = box;
     }
     row.onclick = () => {
       state.context[key] = !state.context[key];
@@ -12742,8 +12781,7 @@ function stLangChips(state, onChange) {
 
 async function stSlip(slip) {
   stClear('slip');
-  if (!stConfig) { try { stConfig = (await stApi('/settings')); stBooks = stConfig.books || stBooks; } catch (e) {} }
-  if (!stBooks.length) { try { stBooks = (await stApi('/settings')).books || []; } catch (e) {} }
+  if (!stConfig || !stInstr.length) { try { stConfig = await stApi('/settings'); stTakeLists(stConfig); } catch (e) {} }
   if (stView !== 'slip') return;
   const cfg = stConfig || { language: 'zh', context: {} };
   const state = {
@@ -13035,7 +13073,7 @@ async function stSettings() {
   stClear('settings'); stWait('打开设置…');
   let cfg;
   try { cfg = await stApi('/settings'); } catch (e) { return stWait(e.message); }
-  stConfig = cfg; stBooks = cfg.books || [];
+  stConfig = cfg; stTakeLists(cfg);
   if (stView !== 'settings') return;
   stBody.innerHTML = '';
   stBody.appendChild(nkHead('写故事的设置', '他用的是 Cloudy 聊天里选的模型。新纸条和箱子空了的时候，都用这里这套默认。'));

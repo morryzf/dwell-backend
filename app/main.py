@@ -5201,7 +5201,7 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
     system: list[dict] = []
     if context.get("voice"):
         instructions = [{"role": "system", "content": item["content"]}
-                        for item in db.chat_instructions(chat_id) if item.get("content", "").strip()]
+                        for item in _story_instruction_rows(context, chat_id) if item.get("content", "").strip()]
         if instructions:
             system += instructions + [{"role": "system", "content": STORY_VOICE_NOTE}]
         fixed["voice"] = sum(tokens(m["content"]) + 12 for m in system)
@@ -5400,6 +5400,26 @@ def _story_books() -> list[dict]:
             for b in study.books()]
 
 
+def _story_instruction_rows(context: dict, chat_id: str) -> list[dict]:
+    """「他的口吻」带的指令：她挑过就用挑的那几条（按指令库里的先后），没挑过就跟着聊天里挂着的。"""
+    ids = context.get("instruction_ids")
+    if ids is None:
+        return db.chat_instructions(chat_id)
+    chosen = set(ids)
+    return [item for item in db.instruction_list() if item["id"] in chosen]
+
+
+def _story_instructions() -> dict:
+    """给纸条和设置页挑指令用：指令库里每条的名字、大约多少 tokens，和聊天里现在挂着哪几条。"""
+    chat_id = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
+    return {
+        "instructions": [{"id": item["id"], "name": item["name"],
+                          "tokens": study.estimate_tokens(item.get("content") or "")}
+                         for item in db.instruction_list()],
+        "chat_instruction_ids": db.chat_instruction_ids(chat_id),
+    }
+
+
 def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "") -> dict:
     """给投稿页看的：每块大约多少 tokens、加起来多少、「最近聊的」带得下几条。"""
     plan = _story_context(context, language, minutes, slip_text)
@@ -5414,13 +5434,14 @@ async def stories_home():
 
 @app.get("/api/stories/settings", dependencies=authed)
 async def stories_settings_get():
-    return {"ok": True, **stories.config(), "books": _story_books()}
+    return {"ok": True, **stories.config(), "books": _story_books(), **_story_instructions()}
 
 
 @app.post("/api/stories/settings", dependencies=authed)
 async def stories_settings_set(request: Request):
     try:
-        return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books()}
+        return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books(),
+                **_story_instructions()}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -5446,7 +5467,7 @@ async def stories_studio(force: int = 0):
 
 @app.get("/api/stories/slips", dependencies=authed)
 async def stories_slips():
-    return {"ok": True, "items": stories.slip_list(), "books": _story_books()}
+    return {"ok": True, "items": stories.slip_list(), "books": _story_books(), **_story_instructions()}
 
 
 @app.post("/api/stories/slips", dependencies=authed)

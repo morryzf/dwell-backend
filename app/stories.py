@@ -44,6 +44,8 @@ RECENT_LINE_CHARS = 3000
 # 讲过的故事目录最多列几篇。
 CATALOG_LIMIT = 40
 MAX_SLIP_CHARS = 2000
+# 「他的口吻」最多挑几条指令。
+MAX_INSTRUCTIONS = 50
 MAX_SLIPS = 200
 # 朗读一段最多多少字符（语音服务一次最多 4500），第一段短一点，按了播放快点出声。
 AUDIO_CHUNK_CHARS = 1400
@@ -128,17 +130,29 @@ def normalize_language(value, fallback: str = "zh") -> str:
     return value if value in LANGUAGES else fallback
 
 
+def _instruction_ids(value) -> list[str] | None:
+    """「他的口吻」带哪几条指令。None 是跟着聊天里挂着的走；列表是她挑的那几条。"""
+    if not isinstance(value, list):
+        return None
+    ids = [str(item).strip()[:64] for item in value if isinstance(item, str) and str(item).strip()]
+    return list(dict.fromkeys(ids))[:MAX_INSTRUCTIONS]
+
+
 def normalize_context(raw, base: dict | None = None) -> dict:
-    """板块开关：只认 CHIPS 里的几个；book 开着就得带一本书的 id。"""
+    """板块开关：只认 CHIPS 里的几个；book 开着就得带一本书的 id；
+    voice 可以带 instruction_ids（挑哪几条指令，没有就跟着聊天）。"""
     base = dict(base or DEFAULT_CHIPS)
     out = {key: bool(base.get(key, DEFAULT_CHIPS[key])) for key in CHIPS}
     out["book_id"] = str(base.get("book_id") or "")
+    out["instruction_ids"] = _instruction_ids(base.get("instruction_ids"))
     if isinstance(raw, dict):
         for key in CHIPS:
             if key in raw:
                 out[key] = bool(raw[key])
         if "book_id" in raw:
             out["book_id"] = str(raw.get("book_id") or "").strip()[:64]
+        if "instruction_ids" in raw:
+            out["instruction_ids"] = _instruction_ids(raw.get("instruction_ids"))
     if not out["book"]:
         out["book_id"] = ""
     return out

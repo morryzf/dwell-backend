@@ -25,6 +25,10 @@ class StoriesStaticTest(unittest.TestCase):
         for text in ("写故事的设置", "听多久", "上下文预算", "默认语言", "默认带哪些上下文"):
             self.assertIn(text, self.html)
 
+    def test_voice_lets_her_pick_instructions(self):
+        for text in ("st-instr", "instruction_ids", "chat_instruction_ids", "挑几条指令带上"):
+            self.assertIn(text, self.html)
+
     def test_headpiece_sits_above_the_title_and_can_be_repainted(self):
         for text in ("'/paint'", "'/art'", "?draft=1", "他在画版头", "重画版头", "画一张版头", "版头画室",
                      "'/studio?force=1'", "docs/studio.md"):
