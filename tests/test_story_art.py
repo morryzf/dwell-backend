@@ -105,7 +105,7 @@ class ArtTestBase(unittest.TestCase):
         self.results: list = []
 
         async def fake_stream(provider, model_id, messages, tools=None, *args, **kwargs):
-            self.seen.append({"messages": [dict(m) for m in messages], "tools": tools, **kwargs})
+            self.seen.append({"messages": [dict(m) for m in messages], "tools": tools, "model_id": model_id, **kwargs})
             for event in (self.rounds.pop(0) if self.rounds else []):
                 yield event
 
@@ -214,6 +214,27 @@ class PaintLoopTest(ArtTestBase):
         self.paint()
         self.assertEqual(self.seen[0]["reasoning_effort"], "max")
         self.assertEqual(self.client.post("/api/stories/settings", json={"effort": "huge"}).status_code, 400)
+
+    def test_painting_can_use_its_own_model_and_effort(self):
+        with db.conn() as cx:
+            cx.execute("INSERT INTO provider_profiles (id,name,base_url,made,updated) VALUES ('p','fake','http://x',0,0)")
+        db.provider_model_upsert("p", "vision-model")
+        d = self.client.post("/api/stories/settings", json={
+            "paint_provider_id": "p", "paint_model_id": "vision-model", "paint_effort": "xhigh"}).json()
+        self.assertEqual((d["paint_model_id"], d["paint_effort"]), ("vision-model", "xhigh"))
+        self.assertIn("vision-model", [m["model_id"] for m in d["models"]])
+        self.rounds = [reply(SCRIPT)] * 3
+        self.paint()
+        self.assertEqual({s["model_id"] for s in self.seen}, {"vision-model"})
+        self.assertEqual(self.seen[0]["reasoning_effort"], "xhigh")
+        self.assertEqual(self.client.post("/api/stories/settings", json={
+            "paint_provider_id": "p", "paint_model_id": "not-saved"}).status_code, 400)
+        # 改回「跟写故事一样」。
+        self.client.post("/api/stories/settings", json={"paint_model_id": "", "paint_effort": ""})
+        self.seen.clear(); self.runs.clear()
+        self.rounds = [reply(SCRIPT)] * 3
+        self.paint()
+        self.assertEqual({s["model_id"] for s in self.seen}, {"m"})
 
     def test_final_failing_keeps_the_proof(self):
         self.rounds = [reply(SCRIPT)] * 10
