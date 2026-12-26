@@ -133,6 +133,18 @@ def _int_setting(key: str, default: int, low: int, high: int) -> int:
         return default
 
 
+def _paint_model() -> dict:
+    """画版头用哪个模型：空着是跟写故事一样；effort 空着是跟着写故事的。"""
+    try:
+        saved = json.loads(db.setting_get("story_paint_model", "") or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    effort = str(saved.get("effort") or "")
+    return {"paint_provider_id": str(saved.get("provider_id") or ""), "paint_model_id": str(saved.get("model_id") or ""),
+            "paint_effort": effort if effort in EFFORTS else ""}
+
+
 def normalize_language(value, fallback: str = "zh") -> str:
     value = str(value or "").strip().lower()
     return value if value in LANGUAGES else fallback
@@ -181,6 +193,7 @@ def config() -> dict:
         "effort": effort if (effort := db.setting_get("story_effort", "") or "") in EFFORTS else "",
         "paint_rounds": _int_setting("story_paint_rounds", DEFAULT_PAINT_ROUNDS, *PAINT_ROUNDS_RANGE),
         "paint_rounds_range": list(PAINT_ROUNDS_RANGE),
+        **_paint_model(),
         "efforts": list(EFFORTS),
         "minutes_range": list(MINUTES_RANGE),
         "budget_range": list(BUDGET_RANGE),
@@ -218,6 +231,23 @@ def set_config(payload: dict) -> dict:
         if effort and effort not in EFFORTS:
             raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着聊天")
         db.setting_set("story_effort", effort)
+    if "paint_model_id" in payload or "paint_effort" in payload:
+        current_paint = _paint_model()
+        provider_id = str(payload.get("paint_provider_id", current_paint["paint_provider_id"]) or "").strip()
+        model_id = str(payload.get("paint_model_id", current_paint["paint_model_id"]) or "").strip()[:200]
+        effort = str(payload.get("paint_effort", current_paint["paint_effort"]) or "").strip()
+        if model_id:
+            provider = db.provider_get(provider_id)
+            if not provider or not provider.get("enabled"):
+                raise ValueError("画版头的模型要选一个已启用的供应商")
+            if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
+                raise ValueError("画版头的模型要选这个供应商已保存的模型")
+        else:
+            provider_id = ""
+        if effort and effort not in EFFORTS:
+            raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着写故事的")
+        db.setting_set("story_paint_model", json.dumps(
+            {"provider_id": provider_id, "model_id": model_id, "effort": effort}, ensure_ascii=False))
     if "paint_rounds" in payload:
         try:
             rounds = int(payload["paint_rounds"])

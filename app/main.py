@@ -5298,6 +5298,29 @@ def _story_model() -> tuple[dict, dict, str]:
     return selection, provider, chat_id
 
 
+def _studio_model() -> tuple[dict, dict, str]:
+    """画版头用的模型：设置里另选了就用选的（那个供应商还开着），没选就跟写故事一样。
+    effort 另选了就用选的，没选跟着写故事的。"""
+    selection, provider, chat_id = _story_model()
+    cfg = stories.config()
+    if cfg["paint_model_id"]:
+        chosen = db.provider_get(cfg["paint_provider_id"])
+        if chosen and chosen.get("enabled"):
+            provider = chosen
+            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg["paint_model_id"]}
+    if cfg["paint_effort"]:
+        selection = {**selection, "reasoning_effort": cfg["paint_effort"]}
+    return selection, provider, chat_id
+
+
+def _story_models() -> dict:
+    """设置页挑画版头的模型用：已启用的供应商里存着的模型。"""
+    providers = {item["id"]: item for item in db.provider_list() if item["enabled"]}
+    return {"models": [{"provider_id": item["provider_id"], "provider_name": providers[item["provider_id"]]["name"],
+                        "model_id": item["model_id"], "name": item.get("name") or item["model_id"]}
+                       for item in db.provider_model_list() if item["provider_id"] in providers]}
+
+
 def _story_chats() -> dict:
     """设置页选聊天用：Cloudy 的每间聊天（名字、模型、effort），和「当前那间」是哪间。"""
     current = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
@@ -5463,14 +5486,15 @@ async def stories_home():
 
 @app.get("/api/stories/settings", dependencies=authed)
 async def stories_settings_get():
-    return {"ok": True, **stories.config(), "books": _story_books(), **_story_instructions(), **_story_chats()}
+    return {"ok": True, **stories.config(), "books": _story_books(), **_story_instructions(), **_story_chats(),
+            **_story_models()}
 
 
 @app.post("/api/stories/settings", dependencies=authed)
 async def stories_settings_set(request: Request):
     try:
         return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books(),
-                **_story_instructions(), **_story_chats()}
+                **_story_instructions(), **_story_chats(), **_story_models()}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -5835,7 +5859,7 @@ async def _story_paint(story_id: str) -> None:
         job = None
         have_proof = False
         try:
-            selection, provider, chat_id = _story_model()
+            selection, provider, chat_id = _studio_model()
             plan = _studio_plan(stories.config()["paint_rounds"])
             rounds = len(plan)
             system = [{"role": "system", "content": _studio_rules(rounds)}]

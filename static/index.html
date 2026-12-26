@@ -13337,6 +13337,41 @@ async function stSettings() {
   }
   paintRounds(cfg.paint_rounds);
   stBody.append(roundsRow, roundsNote);
+
+  // 画版头可以换一个模型（要能看图：每稿他都看着上一稿的图改），effort 也可以另选。
+  stBody.appendChild(stEl('div', 'hsect', '画版头用的模型'));
+  const paintSel = stEl('select', 'st-select');
+  const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
+  const sameLabel = () => '跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : '');
+  paintSel.appendChild(new Option(sameLabel(), ''));
+  const models = (cfg.models || []).slice();
+  if (cfg.paint_model_id && !models.some(m => m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id))
+    models.push({ provider_id: cfg.paint_provider_id, provider_name: '已不在模型列表里', model_id: cfg.paint_model_id });
+  const groups = {};
+  models.forEach((m, i) => {
+    if (!groups[m.provider_id]) {
+      groups[m.provider_id] = document.createElement('optgroup'); groups[m.provider_id].label = m.provider_name;
+      paintSel.appendChild(groups[m.provider_id]);
+    }
+    groups[m.provider_id].appendChild(new Option(m.model_id, String(i)));
+  });
+  const picked = models.findIndex(m => cfg.paint_model_id && m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id);
+  paintSel.value = picked >= 0 ? String(picked) : '';
+  paintSel.onchange = async () => {
+    const m = paintSel.value === '' ? null : models[Number(paintSel.value)];
+    await save({ paint_provider_id: m ? m.provider_id : '', paint_model_id: m ? m.model_id : '' });
+  };
+  const paintEffRow = stEl('div', 'st-chips'); paintEffRow.style.marginTop = '10px';
+  [['', '跟着写故事的']].concat(ST_EFFORTS).forEach(([id, name]) => {
+    const c = stEl('button', 'chip' + ((cfg.paint_effort || '') === id ? ' on' : ''), name); c.type = 'button';
+    c.onclick = async () => {
+      const d = await save({ paint_effort: id });
+      if (d) paintEffRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    };
+    paintEffRow.appendChild(c);
+  });
+  stBody.append(paintSel, paintEffRow, stEl('div', 'st-note',
+    '要选能看图的模型：每稿画完，他要看着上一稿的图改。effort 是这个模型画的时候想多久。'));
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';
