@@ -162,6 +162,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var ballDragOffset = CGPoint.zero
 
     private var dark: Bool { traitCollection.userInterfaceStyle == .dark }
+    private var pagerDelegates: [ObjectIdentifier: UIGestureRecognizerDelegate] = [:]
+    /// 手指正翻着的时候不自动翻（两边同时翻卷页会出错）。
+    private var turning = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -177,7 +180,11 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         view.addSubview(pager.view)
         pager.didMove(toParent: self)
         // 点中间不翻页（留给叫出按钮），按钮出来的时候整个都不翻。
-        for gesture in pager.gestureRecognizers { gesture.delegate = self }
+        // 卷页原来的手势代理（系统自己判断前后还有没有页）记下来，我们只在它前面多拦几种情况，其余都问它。
+        for gesture in pager.gestureRecognizers {
+            if let original = gesture.delegate { pagerDelegates[ObjectIdentifier(gesture)] = original }
+            gesture.delegate = self
+        }
 
         centerTap.addTarget(self, action: #selector(tapped(_:)))
         centerTap.cancelsTouchesInView = false
@@ -359,6 +366,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     private func turn(to page: Int) {
         guard pages.indices.contains(page), page != current else { return }
+        // 正翻着：先不动，下一次读到哪的时候再试。
+        if turning { readingPage = -1; return }
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
         current = page
@@ -400,8 +409,14 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         return pages[page.index + 1]
     }
 
+    func pageViewController(_ controller: UIPageViewController,
+                            willTransitionTo pendingViewControllers: [UIViewController]) {
+        turning = true
+    }
+
     func pageViewController(_ controller: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+        if finished { turning = false }
         if completed, let page = controller.viewControllers?.first as? StoryPageController {
             current = page.index
             updateChrome()
@@ -418,13 +433,35 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         }
         // 卷页自己的手势：按钮出来的时候不翻；点中间那一条也不翻。
         if chromeShown { return false }
-        if gestureRecognizer is UITapGestureRecognizer { return !isMiddle(touch.location(in: view)) }
-        return true
+        if gestureRecognizer is UITapGestureRecognizer && isMiddle(touch.location(in: view)) { return false }
+        return pagerDelegates[ObjectIdentifier(gestureRecognizer)]?
+            .gestureRecognizer?(gestureRecognizer, shouldReceive: touch) ?? true
+    }
+
+    /// 翻之前看前后还有没有页：最后一页往后、第一页往前都不翻（不拦的话卷页会去要一页不存在的纸，app 直接退出）。
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === centerTap { return true }
+        if pagerDelegates[ObjectIdentifier(gestureRecognizer)]?.gestureRecognizerShouldBegin?(gestureRecognizer) == false {
+            return false
+        }
+        let forward: Bool
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: view)
+            let moved = pan.translation(in: view)
+            let dx = velocity.x != 0 ? velocity.x : moved.x
+            if dx == 0 { return false }
+            forward = dx < 0
+        } else {
+            forward = gestureRecognizer.location(in: view).x > view.bounds.midX
+        }
+        return forward ? current + 1 < pages.count : current > 0
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === centerTap
+        if gestureRecognizer === centerTap { return true }
+        return pagerDelegates[ObjectIdentifier(gestureRecognizer)]?
+            .gestureRecognizer?(gestureRecognizer, shouldRecognizeSimultaneouslyWith: other) ?? false
     }
 
     private func isMiddle(_ point: CGPoint) -> Bool {
@@ -833,9 +870,14 @@ struct BookTopBar: View {
 
     var body: some View {
         ZStack {
+            // 垫一块磨砂，压在字上也看得清。
             Text(remaining)
                 .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Capsule().fill(.regularMaterial))
+                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
             HStack {
                 Spacer()
                 Button(action: onClose) {
