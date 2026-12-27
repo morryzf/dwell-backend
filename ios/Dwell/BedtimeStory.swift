@@ -44,28 +44,24 @@ struct BedtimeStoryView: View {
 
     // MARK: 写完了：一本书
 
+    /// 返回、设置和朗读条不叠在书上：卷页会把点在它上面的手势都当成翻页。
     private func book(_ story: Story) -> some View {
-        GeometryReader { geo in
-            let safe = geo.safeAreaInsets
-            ZStack {
-                StoryBookView(
-                    story: story,
-                    header: header(story),
-                    insets: UIEdgeInsets(top: safe.top + 52, left: 0, bottom: safe.bottom + 92, right: 0),
-                    readingPara: player.isCurrent(story.id) ? player.para : -1,
-                    readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
-                    onLongPress: { para in Task { await player.start(story, from: para) } }
-                )
-                .ignoresSafeArea()
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer()
-                    playerBar(story)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
-            }
+        VStack(spacing: 0) {
+            topBar
+            StoryBookView(
+                story: story,
+                header: header(story),
+                insets: UIEdgeInsets(top: 8, left: 0, bottom: 0, right: 0),
+                readingPara: player.isCurrent(story.id) ? player.para : -1,
+                readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
+                onLongPress: { para in Task { await player.start(story, from: para) } }
+            )
+            playerBar(story)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
         }
+        .background(Theme.background.ignoresSafeArea())
     }
 
     private func header(_ story: Story) -> StoryBookHeader {
