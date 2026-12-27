@@ -34,9 +34,9 @@ class StoriesStaticTest(unittest.TestCase):
         for text in ("async function stStoryMenu", "'继续修改'", "revise: true", "art_revisable",
                      "stView === 'story' ? stStoryMenu(stStoryId) : stSettings()", "'删掉这篇'"):
             self.assertIn(text, self.html)
-        foot = self.html[self.html.index("function stFoot"):self.html.index("function stPlayerBar")]
-        self.assertNotIn("删掉这篇", foot)
-        self.assertNotIn("重画版头", foot)
+        self.assertNotIn("stFoot(", self.html)          # 故事最下面不再放东西
+        menu = self.html[self.html.index("async function stStoryMenu"):]
+        self.assertIn("stFacts(s)", menu[:menu.index("'删掉这篇'")])
 
     def test_reading_paragraph_is_marked_and_long_press_reads_from_there(self):
         for text in ("p.reading", "stHoldToRead", "ST_HOLD_MS", "stPlayerFrom", "info.parts", "loadedmetadata"):
@@ -46,7 +46,7 @@ class StoriesStaticTest(unittest.TestCase):
         for text in ("'/paint'", "'/art'", "?draft=1", "他在画版头", "重画版头", "画一张版头", "画室装好了",
                      "'/studio?force=1'", "stSetBtn.style.visibility = view === 'shelf'"):
             self.assertIn(text, self.html)
-        render = self.html.split("async function stRenderStory(", 1)[1].split("\nfunction stFoot(", 1)[0]
+        render = self.html.split("async function stRenderStory(", 1)[1].split("\nfunction ", 1)[0]
         self.assertLess(render.index("stArt(s)"), render.index("nkHead("))
 
 
