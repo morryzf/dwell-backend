@@ -1311,15 +1311,13 @@ struct ReadingBallOrb: View {
 }
 
 extension ReadingBallOrb {
-    /// 睡帽（Morry 画的）：帽檐左端贴着球边，往右歪着，尾巴垂在球右边。只是装饰，点不到。
-    /// 图 861×757，帽檐底边中点在 (360, 450)，绕这一点顺时针转 3°。
+    /// 睡帽（Morry 画的）：戴在球顶，尾巴上的小绒球刚好碰到球的右边。只是装饰，点不到。
     var hat: some View {
         let width: CGFloat = 51.6
         return Image("StoryHat")
             .resizable()
             .frame(width: width, height: width * 757 / 861)
-            .rotationEffect(.degrees(3), anchor: UnitPoint(x: 360.0 / 861, y: 450.0 / 757))
-            .offset(x: 15, y: -12.2)
+            .offset(x: 10.75, y: -12.2)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
