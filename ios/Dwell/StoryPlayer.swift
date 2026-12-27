@@ -17,6 +17,8 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var loading = false
     /// 正在读的自然段（从 0 数）；没在读是 -1。
     @Published private(set) var para = -1
+    /// 这一段读到几分之几（翻页用：读过这一页的最后一个字就翻过去）。
+    @Published private(set) var paraFraction: Double = 0
     /// 整篇放到几分之几。
     @Published private(set) var progress: Double = 0
     @Published var error: String?
@@ -102,6 +104,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         playing = false
         loading = false
         para = -1
+        paraFraction = 0
         progress = 0
         artwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -185,18 +188,22 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return (0, 0)
     }
 
-    private func currentParagraph() -> Int {
-        guard let player, index < parts.count, let last = parts[index].last, last.count >= 3, player.duration > 0 else { return -1 }
+    /// 读到第几段、这段的几分之几。
+    private func currentSpot() -> (Int, Double) {
+        guard let player, index < parts.count, let last = parts[index].last, last.count >= 3, player.duration > 0 else { return (-1, 0) }
         let pos = player.currentTime / player.duration * Double(last[1] + last[2])
-        var found = parts[index].first?.first ?? -1
-        for part in parts[index] where part.count >= 2 && pos >= Double(part[1]) { found = part[0] }
-        return found
+        var found = parts[index].first ?? []
+        for part in parts[index] where part.count >= 3 && pos >= Double(part[1]) { found = part }
+        guard found.count >= 3 else { return (-1, 0) }
+        let fraction = found[2] > 0 ? min(1, max(0, (pos - Double(found[1])) / Double(found[2]))) : 0
+        return (found[0], fraction)
     }
 
     private func tick() {
         guard let player, chunks > 0 else { return }
-        let now = currentParagraph()
+        let (now, fraction) = currentSpot()
         if now != para { para = now }
+        if abs(fraction - paraFraction) > 0.001 { paraFraction = fraction }
         let within = player.duration > 0 ? player.currentTime / player.duration : 0
         progress = (Double(index) + within) / Double(chunks)
         updateNowPlaying()

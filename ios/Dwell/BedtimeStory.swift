@@ -14,7 +14,93 @@ struct BedtimeStoryView: View {
     @State private var retrying = false
     @State private var pressing = -1
 
+    @State private var bookImage: UIImage?
+
     var body: some View {
+        Group {
+            if let story, story.status == "done" {
+                book(story)
+            } else {
+                scroll
+            }
+        }
+        .alert("没放出来", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(player.error ?? "")
+        }
+        .task(id: storyID) {
+            while !Task.isCancelled {
+                await load()
+                guard let story, story.isBusy || story.isPainting else { break }
+                try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
+            }
+        }
+        .task(id: story.map { "\($0.artVersion)|\($0.isPainting)|\($0.status)" } ?? "") {
+            guard let story, story.status == "done" else { return }
+            if let image = await BedtimeHeadpiece.fetch(story) { bookImage = image }
+        }
+    }
+
+    // MARK: 写完了：一本书
+
+    private func book(_ story: Story) -> some View {
+        GeometryReader { geo in
+            let safe = geo.safeAreaInsets
+            ZStack {
+                StoryBookView(
+                    story: story,
+                    header: header(story),
+                    insets: UIEdgeInsets(top: safe.top + 52, left: 0, bottom: safe.bottom + 92, right: 0),
+                    readingPara: player.isCurrent(story.id) ? player.para : -1,
+                    readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
+                    onLongPress: { para in Task { await player.start(story, from: para) } }
+                )
+                .ignoresSafeArea()
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
+                    playerBar(story)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    private func header(_ story: Story) -> StoryBookHeader {
+        let showImage = story.artVersion > 0 && (story.isPainting || story.artStatus == "done")
+        var caption = story.isPainting ? story.artProgressText : (story.artStatus == "done" ? story.artNote : "")
+        if !story.artError.isEmpty {
+            caption += (caption.isEmpty ? "" : "\n") + (story.artStatus == "error" ? "版头没画成：" : "") + story.artError
+        }
+        return StoryBookHeader(
+            image: showImage ? bookImage : nil,
+            imageDimmed: story.isPainting,
+            caption: caption,
+            title: story.title.isEmpty ? "没有标题" : story.title,
+            subtitle: subtitle(story),
+            slip: story.slipText.isEmpty ? "箱子空了，这篇是他自己挑的" : "纸条：" + story.slipText)
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel("返回")
+            Spacer()
+            BedtimeCornerButton { path.append(.storySettings(storyID)) }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: 还在写：往下长
+
+    private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let story {
@@ -44,32 +130,7 @@ struct BedtimeStoryView: View {
             .padding(.bottom, 60)
         }
         .background(PaperBackground())
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 40, height: 40)
-                }
-                .accessibilityLabel("返回")
-                Spacer()
-                BedtimeCornerButton { path.append(.storySettings(storyID)) }
-            }
-            .padding(.horizontal, 12)
-        }
-        .alert("没放出来", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(player.error ?? "")
-        }
-        .task(id: storyID) {
-            while !Task.isCancelled {
-                await load()
-                guard let story, story.isBusy || story.isPainting else { break }
-                try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
-            }
-        }
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
     }
 
     private func subtitle(_ story: Story) -> String {
@@ -248,18 +309,18 @@ struct BedtimeHeadpiece: View {
             .multilineTextAlignment(.center)
     }
 
-    private var progressText: String {
-        if story.artStatus == "queued" { return "版头排着队…" }
-        if story.artStage == "reload" { return "他在看现在这张…" }
-        if story.artRounds == 1 { return "他在改版头…" }
-        if let stage = StoryText.artStage[story.artStage], story.artRound > 0 {
-            return "他在画版头 · 第 \(story.artRound) / \(max(story.artRounds, 3)) 稿：\(stage)"
-        }
-        return "他在画版头…"
-    }
+    private var progressText: String { story.artProgressText }
 
     private func load() async {
         guard story.artVersion > 0, loadedKey != key else { return }
+        guard let fresh = await Self.fetch(story) else { return }
+        withAnimation(.easeOut(duration: 0.3)) { image = fresh }
+        loadedKey = key
+    }
+
+    /// 画着的时候取草稿（还没有草稿就取现在这张），画好了取成稿；成稿顺手给锁屏当封面。
+    static func fetch(_ story: Story) async -> UIImage? {
+        guard story.artVersion > 0 else { return nil }
         var data: Data?
         if story.isPainting {
             data = try? await StoryAPI.art(story.id, version: story.artVersion, draft: true)
@@ -267,10 +328,22 @@ struct BedtimeHeadpiece: View {
         if data == nil {
             data = try? await StoryAPI.art(story.id, version: story.artVersion, draft: false)
         }
-        guard let data, let fresh = UIImage(data: data) else { return }
-        withAnimation(.easeOut(duration: 0.3)) { image = fresh }
-        loadedKey = key
-        if !story.isPainting { StoryPlayer.shared.setArtwork(fresh, for: story.id) }
+        guard let data, let image = UIImage(data: data) else { return nil }
+        if !story.isPainting { StoryPlayer.shared.setArtwork(image, for: story.id) }
+        return image
+    }
+}
+
+extension Story {
+    /// 版头画着的时候，图下面那一行。
+    var artProgressText: String {
+        if artStatus == "queued" { return "版头排着队…" }
+        if artStage == "reload" { return "他在看现在这张…" }
+        if artRounds == 1 { return "他在改版头…" }
+        if let stage = StoryText.artStage[artStage], artRound > 0 {
+            return "他在画版头 · 第 \(artRound) / \(max(artRounds, 3)) 稿：\(stage)"
+        }
+        return "他在画版头…"
     }
 }
 
