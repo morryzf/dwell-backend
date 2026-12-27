@@ -71,6 +71,7 @@
 | `Dwell/PomodoroPane.swift` | 专注 · 番茄钟：只在手机上计时，到点本地通知；做完一轮可记进某个科目 |
 | `Dwell/LibraryPage.swift`、`LibraryReading.swift`、`LibraryModels.swift` | 书房：暗红屋子里的两层书架、上传 EPUB、收藏、怀表里的阅读安排；他的读书笔记、分享本（回他一句）、翻书（长按选字「划线」「写一句」，点划线看页边笔记） |
 | `Dwell/BedtimePage.swift`、`BedtimeStory.swift`、`BedtimeSettings.swift`、`StoryModels.swift` | 睡前故事：书架、投稿箱、纸条（语言、上下文、指令一条条勾）、读故事（版头、写着时字一段段出来、读到的那段染粉、长按从那段读）、这一篇的设置（继续修改 / 重画版头、带了什么、删掉）、默认设置 |
+| `Dwell/StoryBook.swift` | 写完的故事做成书：系统卷页翻页，TextKit 按屏幕大小分页（第一页上半是版头和标题），读到的那段染粉、读到下一页自动翻、长按从那段读 |
 | `Dwell/StoryPlayer.swift` | 睡前故事的朗读：一段段取 MP3 接着放，锁屏也接着念（后台音频），锁屏上暂停 / 接着放，封面是版头 |
 | `Dwell/HeartbeatPage.swift` | 心跳：开关、通知状态、消息送到哪间、醒来的节奏、现在叫醒一次（跟网页同一份设置） |
 | `Dwell/UsagePage.swift` | 用量：Claude 订阅额度；OpenRouter 余额、今日 / 本周 / 本月、命中率、柱状图 |
