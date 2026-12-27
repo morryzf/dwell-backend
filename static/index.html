@@ -2088,6 +2088,8 @@ html[data-theme="dark"] .composer {
     transition: transform 150ms cubic-bezier(.23,1,.32,1); }
   .st-actions button.primary { background: var(--text); color: var(--bg); }
   .st-actions button.quiet { flex: 0 0 auto; background: none; color: var(--dim); }
+  .st-actions button.danger { color: #c0392b; }
+  .st-wish { min-height: 0; }
   .st-actions button:active:not(:disabled) { transform: scale(.97); }
   .st-actions button:disabled { opacity: .4; }
   .st-num { width: 120px; border: 0; border-radius: 10px; padding: 8px 10px; background: var(--bg);
@@ -5644,7 +5646,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     <div class="head">
       <button class="hbtn" id="storyBack" title="返回" aria-label="返回"><span class="ic" data-i="chevL"></span></button>
       <div class="ht"></div>
-      <button class="hbtn" id="storySet" title="写故事的设置" aria-label="写故事的设置"><span class="ic" data-i="sliders"></span></button>
+      <button class="hbtn" id="storySet" title="设置" aria-label="设置"><span class="ic" data-i="sliders"></span></button>
     </div>
     <div class="body" id="storyBody"></div>
   </div>
@@ -12622,7 +12624,7 @@ function stDate(ts) {
 function stStopPoll() { if (stPoll) { clearTimeout(stPoll); stPoll = null; } }
 function stClear(view) {
   stStopPoll(); stView = view; stBody.innerHTML = ''; stBody.scrollTop = 0;
-  stSetBtn.style.visibility = view === 'shelf' ? '' : 'hidden';
+  stSetBtn.style.visibility = view === 'shelf' || view === 'story' ? '' : 'hidden';
 }
 function stWait(text) { stBody.innerHTML = ''; stBody.appendChild(stEl('div', 'st-wait', text)); }
 
@@ -12985,6 +12987,7 @@ function stArt(s) {
     const box = stEl('div', 'st-art wip' + (v ? '' : ' empty'));
     const stage = ST_ART_STAGE[s.art_stage];
     const text = s.art_status === 'queued' ? '版头排着队…'
+      : s.art_stage === 'reload' ? '他在看现在这张…'
       : '他在画版头' + (stage && s.art_round ? ' · 第 ' + s.art_round + ' / ' + (s.art_rounds || 3) + ' 稿：' + stage : '…');
     if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
     box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
@@ -13011,10 +13014,53 @@ async function stArtCheck() {
   stPoll = setTimeout(stArtCheck, 3000);
 }
 
-async function stPaint(s, btn) {
+async function stPaint(s, btn, body) {
   btn.disabled = true;
-  try { await stSend('/' + encodeURIComponent(s.id) + '/paint', 'POST'); stRenderStory(); }
+  try { await stSend('/' + encodeURIComponent(s.id) + '/paint', 'POST', body || {}); stOpenStory(s.id); }
   catch (e) { note0(e.message || '这次没画成'); btn.disabled = false; }
+}
+
+// 这一篇自己的设置：版头（继续修改 / 重画）、删掉。
+async function stStoryMenu(id) {
+  stClear('storyset'); stStoryId = id; stWait('…');
+  let d;
+  try { d = await stApi('/' + encodeURIComponent(id)); } catch (e) { return stWait(e.message); }
+  if (stView !== 'storyset' || stStoryId !== id) return;
+  const s = d.item;
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead(s.title || '这一篇', ''));
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '版头'));
+    if (ST_ART_ACTIVE.includes(s.art_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在画'));
+    } else {
+      if (s.art_revisable) {
+        const wish = stEl('textarea', 'st-ta st-wish'); wish.maxLength = 500; wish.rows = 3;
+        wish.placeholder = '想改哪里（可以不写）';
+        const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+        const more = stEl('button', 'primary', '继续修改'); more.type = 'button';
+        more.onclick = () => stPaint(s, more, { revise: true, wish: wish.value.trim() });
+        row.appendChild(more);
+        stBody.append(wish, row);
+      }
+      const row = stEl('div', 'st-actions'); row.style.marginTop = s.art_revisable ? '8px' : '10px';
+      const again = stEl('button', '', s.art_status ? '重画版头' : '画一张版头'); again.type = 'button';
+      again.onclick = () => stPaint(s, again);
+      row.appendChild(again);
+      stBody.appendChild(row);
+    }
+  }
+  const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
+  const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
+  del.onclick = async () => {
+    if (!confirm('删掉这篇故事吗？')) return;
+    try {
+      if (stPlayer.storyId === s.id) stPlayerStop();
+      await stApi('/' + encodeURIComponent(s.id), { method: 'DELETE' }); stShelf();
+    } catch (e) { note0(e.message); }
+  };
+  row.appendChild(del);
+  stBody.appendChild(row);
 }
 
 function stFoot(s) {
@@ -13028,22 +13074,6 @@ function stFoot(s) {
   if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
   if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
   foot.textContent = bits.join('。');
-  const links = stEl('div'); links.style.cssText = 'display:flex;gap:18px;margin-top:10px';
-  if (s.status === 'done' && !ST_ART_ACTIVE.includes(s.art_status)) {
-    const paint = stEl('button', 'st-link', s.art_status ? '重画版头' : '画一张版头'); paint.type = 'button';
-    paint.onclick = () => stPaint(s, paint);
-    links.appendChild(paint);
-  }
-  const del = stEl('button', 'st-link', '删掉这篇'); del.type = 'button';
-  del.onclick = async () => {
-    if (!confirm('删掉这篇故事吗？')) return;
-    try {
-      if (stPlayer.storyId === s.id) stPlayerStop();
-      await stApi('/' + encodeURIComponent(s.id), { method: 'DELETE' }); stShelf();
-    } catch (e) { note0(e.message); }
-  };
-  links.appendChild(del);
-  foot.appendChild(links);
   return foot;
 }
 
@@ -13388,10 +13418,11 @@ async function stSettings() {
 
 stBackBtn.onclick = () => {
   if (stView === 'slip') return stSlipBack === 'shelf' ? stShelf() : stBox();
+  if (stView === 'storyset') return stOpenStory(stStoryId);
   if (stView !== 'shelf') return stShelf();
   stStopPoll(); sheets.story.classList.remove('open'); openDrawer();
 };
-stSetBtn.onclick = () => stSettings();
+stSetBtn.onclick = () => stView === 'story' ? stStoryMenu(stStoryId) : stSettings();
 document.getElementById('navStory').onclick = () => {
   closeDrawer(); sheets.story.classList.add('open'); stShelf();
 };

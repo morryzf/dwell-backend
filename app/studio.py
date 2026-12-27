@@ -358,6 +358,15 @@ def save_script(story_id: str, script: str) -> None:
     art_path(story_id).with_suffix(".py").write_text(SCRIPT_HEADER + script, encoding="utf-8")
 
 
+def load_script(story_id: str) -> str:
+    """成稿（或最后一张试看稿）的程序，去掉开头那几行；没有就是空的。"""
+    try:
+        text = art_path(story_id).with_suffix(".py").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return text[len(SCRIPT_HEADER):] if text.startswith(SCRIPT_HEADER) else text
+
+
 def drop_art(story_id: str) -> None:
     for draft in (False, True):
         art_path(story_id, draft).unlink(missing_ok=True)

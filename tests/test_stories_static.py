@@ -30,6 +30,14 @@ class StoriesStaticTest(unittest.TestCase):
         for text in ("st-instr-row", "instruction_ids", "chat_instruction_ids", "state.context.voice = next.length > 0"):
             self.assertIn(text, self.html)
 
+    def test_story_actions_live_in_its_own_settings(self):
+        for text in ("async function stStoryMenu", "'继续修改'", "revise: true", "art_revisable",
+                     "stView === 'story' ? stStoryMenu(stStoryId) : stSettings()", "'删掉这篇'"):
+            self.assertIn(text, self.html)
+        foot = self.html[self.html.index("function stFoot"):self.html.index("function stPlayerBar")]
+        self.assertNotIn("删掉这篇", foot)
+        self.assertNotIn("重画版头", foot)
+
     def test_reading_paragraph_is_marked_and_long_press_reads_from_there(self):
         for text in ("p.reading", "stHoldToRead", "ST_HOLD_MS", "stPlayerFrom", "info.parts", "loadedmetadata"):
             self.assertIn(text, self.html)

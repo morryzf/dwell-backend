@@ -193,6 +193,54 @@ class PaintLoopTest(ArtTestBase):
         self.assertIn("# proof try", fix_ask)
         self.assertIn("Round 3 of 3", self.seen[4]["messages"][1]["content"][1]["text"])
 
+    def test_revise_starts_from_the_current_script(self):
+        self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(2)] + [reply(SCRIPT + "# r2", "A fox and the moon.")]
+        first = self.paint()
+        self.assertEqual(self.client.get(f"/api/stories/{first['id']}").json()["item"]["art_revisable"], True)
+        self.runs.clear(); self.seen.clear()
+        self.rounds = [reply(SCRIPT + "# better"), reply(SCRIPT + "# better final", "Now the fox is on tiptoe.")]
+        asyncio.run(main._story_paint(first["id"], revise=True, wish="  make the fox   stand on tiptoe "))
+        story = stories.story_get(first["id"])
+
+        # 先把现在这张的程序重跑一遍（不问他），再改两稿：少了外形那一稿。
+        self.assertEqual([stage for stage, _ in self.runs], ["proof", "proof", "final"])
+        self.assertIn("# r2", self.runs[0][1])
+        self.assertEqual(len(self.seen), 2)
+        self.assertEqual(story["art_status"], "done")
+        self.assertEqual(story["art_rounds"], 2)
+        self.assertIn("on tiptoe", story["art_note"])
+        self.assertIn("# better final", studio.load_script(first["id"]))
+        system = self.seen[0]["messages"][0]["content"]
+        self.assertIn("already painted", system)
+        self.assertIn("round 1 is a proof", system)
+        self.assertNotIn("round 1 is the shape", system)
+        ask = self.seen[0]["messages"][1]["content"]
+        self.assertEqual(ask[0]["type"], "image_url")
+        self.assertIn("Round 1 of 2, proof. Here is the headpiece as it stands", ask[1]["text"])
+        self.assertIn("make the fox stand on tiptoe", ask[1]["text"])
+        self.assertIn("# r2", ask[1]["text"])
+        self.assertIn("Round 2 of 2, final", self.seen[1]["messages"][1]["content"][1]["text"])
+
+    def test_revise_that_fails_keeps_the_old_headpiece(self):
+        self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(3)]
+        first = self.paint()
+        version = first["art_version"]
+        self.runs.clear()
+        self.results = [self._ok("proof")] + [{"ok": False, "seconds": 1, "log": "boom"}] * 9
+        self.rounds = [reply(SCRIPT + "# bad")] * 9
+        asyncio.run(main._story_paint(first["id"], revise=True))
+        story = stories.story_get(first["id"])
+        self.assertEqual(story["art_status"], "done")
+        self.assertIn("还是原来那张", story["art_error"])
+        self.assertIn("# r2", studio.load_script(first["id"]))
+        self.assertEqual(story["art_version"], version + 1)   # 只多了重跑那一张草图
+
+    def test_revise_needs_a_painted_headpiece(self):
+        with mock.patch.object(studio, "check", mock.AsyncMock(return_value={"ready": True, "missing": []})):
+            r = self.client.post(f"/api/stories/{self.story['id']}/paint", json={"revise": True})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(self.client.get(f"/api/stories/{self.story['id']}").json()["item"]["art_revisable"])
+
     def test_five_rounds_means_three_proofs(self):
         self.client.post("/api/stories/settings", json={"paint_rounds": 5})
         self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(5)]
@@ -280,7 +328,7 @@ class ArtEndpointTest(ArtTestBase):
         self.assertIn("bubblewrap", res.json()["detail"])
         started = []
         with mock.patch.object(studio, "check", mock.AsyncMock(return_value={"ready": True, "missing": []})), \
-                mock.patch.object(main, "_story_paint_start", started.append):
+                mock.patch.object(main, "_story_paint_start", lambda sid, *a: started.append(sid)):
             self.assertEqual(self.client.post(f"/api/stories/{self.story['id']}/paint").status_code, 200)
             stories.story_update(self.story["id"], art_status="painting")
             self.assertEqual(self.client.post(f"/api/stories/{self.story['id']}/paint").status_code, 409)
