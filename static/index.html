@@ -2088,6 +2088,8 @@ html[data-theme="dark"] .composer {
     transition: transform 150ms cubic-bezier(.23,1,.32,1); }
   .st-actions button.primary { background: var(--text); color: var(--bg); }
   .st-actions button.quiet { flex: 0 0 auto; background: none; color: var(--dim); }
+  .st-actions button.danger { color: #c0392b; }
+  .st-wish { min-height: 0; }
   .st-actions button:active:not(:disabled) { transform: scale(.97); }
   .st-actions button:disabled { opacity: .4; }
   .st-num { width: 120px; border: 0; border-radius: 10px; padding: 8px 10px; background: var(--bg);
@@ -2138,6 +2140,8 @@ html[data-theme="dark"] .composer {
     font-size: 15px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 16px center;
     text-overflow: ellipsis; }
   .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; }
+  .st-group { margin: 38px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
+  .st-group h2 { margin: 0 4px 4px; font-family: var(--serif); font-size: 20px; font-weight: 400; color: var(--text); }
   .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
   .st-studio li { margin-left: 1.2em; }
   @media (prefers-reduced-motion: reduce) {
@@ -5642,7 +5646,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
     <div class="head">
       <button class="hbtn" id="storyBack" title="返回" aria-label="返回"><span class="ic" data-i="chevL"></span></button>
       <div class="ht"></div>
-      <button class="hbtn" id="storySet" title="写故事的设置" aria-label="写故事的设置"><span class="ic" data-i="sliders"></span></button>
+      <button class="hbtn" id="storySet" title="设置" aria-label="设置"><span class="ic" data-i="sliders"></span></button>
     </div>
     <div class="body" id="storyBody"></div>
   </div>
@@ -12577,12 +12581,12 @@ const stBody = document.getElementById('storyBody');
 const stBackBtn = document.getElementById('storyBack');
 const stSetBtn = document.getElementById('storySet');
 const ST_CHIPS = [
-  ['voice', '他的口吻', '带哪几条指令，在下面勾'],
-  ['summary', '我们的事', '长期摘要'],
-  ['recent', '最近聊的', '这一周的聊天原文，从新往旧塞'],
-  ['memory', '翻记忆卡', '构思时他可以搜记忆卡'],
-  ['book', '书房', '一本书的读书笔记'],
-  ['previous', '接着上一篇', '上一篇故事全文，可以写连载'],
+  ['voice', '指令'],
+  ['summary', '摘要'],
+  ['recent', '聊天记录'],
+  ['memory', '记忆卡'],
+  ['book', '书房'],
+  ['previous', '连载'],
 ];
 const ST_LANG = { zh: '中文', en: 'English' };
 const ST_STATUS = { queued: '排队中', outlining: '正在构思', writing: '正在写', done: '', error: '没写成' };
@@ -12620,6 +12624,7 @@ function stDate(ts) {
 function stStopPoll() { if (stPoll) { clearTimeout(stPoll); stPoll = null; } }
 function stClear(view) {
   stStopPoll(); stView = view; stBody.innerHTML = ''; stBody.scrollTop = 0;
+  stSetBtn.style.visibility = view === 'shelf' || view === 'story' ? '' : 'hidden';
 }
 function stWait(text) { stBody.innerHTML = ''; stBody.appendChild(stEl('div', 'st-wait', text)); }
 
@@ -12720,10 +12725,10 @@ function stContextPicker(state, getText, onChange) {
   const vals = {};
   const total = stEl('div', 'st-total');
   let timer = null, seq = 0;
-  ST_CHIPS.forEach(([key, label, desc]) => {
+  ST_CHIPS.forEach(([key, label]) => {
     const row = stEl('div', 'hrow');
     row.setAttribute('role', 'switch');
-    const tx = stEl('span', 'tx', label); const small = stEl('small', '', desc); tx.appendChild(small);
+    const tx = stEl('span', 'tx', label);
     const val = stEl('span', 'val', ''); vals[key] = val;
     const sw = stEl('span', 'sw' + (state.context[key] ? ' on' : ''));
     row.append(tx, val, sw);
@@ -12982,6 +12987,7 @@ function stArt(s) {
     const box = stEl('div', 'st-art wip' + (v ? '' : ' empty'));
     const stage = ST_ART_STAGE[s.art_stage];
     const text = s.art_status === 'queued' ? '版头排着队…'
+      : s.art_stage === 'reload' ? '他在看现在这张…'
       : '他在画版头' + (stage && s.art_round ? ' · 第 ' + s.art_round + ' / ' + (s.art_rounds || 3) + ' 稿：' + stage : '…');
     if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
     box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
@@ -13008,30 +13014,44 @@ async function stArtCheck() {
   stPoll = setTimeout(stArtCheck, 3000);
 }
 
-async function stPaint(s, btn) {
+async function stPaint(s, btn, body) {
   btn.disabled = true;
-  try { await stSend('/' + encodeURIComponent(s.id) + '/paint', 'POST'); stRenderStory(); }
+  try { await stSend('/' + encodeURIComponent(s.id) + '/paint', 'POST', body || {}); stOpenStory(s.id); }
   catch (e) { note0(e.message || '这次没画成'); btn.disabled = false; }
 }
 
-function stFoot(s) {
-  const foot = stEl('div', 'st-foot');
-  const r = s.report || {};
-  const names = (r.chips || []).map(k => (ST_CHIPS.find(c => c[0] === k) || [k, k])[1]);
-  const bits = [];
-  if (names.length) bits.push('这篇带了：' + names.map(n => n === '最近聊的' && r.recent_total != null
-    ? n + ' ' + r.recent_kept + ' 条' + (r.recent_dropped ? '（省掉 ' + r.recent_dropped + ' 条）' : '') : n).join(' · '));
-  else if (r.total) bits.push('这篇没带额外的上下文');
-  if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
-  if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
-  foot.textContent = bits.join('。');
-  const links = stEl('div'); links.style.cssText = 'display:flex;gap:18px;margin-top:10px';
-  if (s.status === 'done' && !ST_ART_ACTIVE.includes(s.art_status)) {
-    const paint = stEl('button', 'st-link', s.art_status ? '重画版头' : '画一张版头'); paint.type = 'button';
-    paint.onclick = () => stPaint(s, paint);
-    links.appendChild(paint);
+// 这一篇自己的设置：版头（继续修改 / 重画）、删掉。
+async function stStoryMenu(id) {
+  stClear('storyset'); stStoryId = id; stWait('…');
+  let d;
+  try { d = await stApi('/' + encodeURIComponent(id)); } catch (e) { return stWait(e.message); }
+  if (stView !== 'storyset' || stStoryId !== id) return;
+  const s = d.item;
+  stBody.innerHTML = '';
+  stBody.appendChild(nkHead(s.title || '这一篇', ''));
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '版头'));
+    if (ST_ART_ACTIVE.includes(s.art_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在画'));
+    } else {
+      if (s.art_revisable) {
+        const wish = stEl('textarea', 'st-ta st-wish'); wish.maxLength = 500; wish.rows = 3;
+        wish.placeholder = '想改哪里（可以不写）';
+        const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+        const more = stEl('button', 'primary', '继续修改'); more.type = 'button';
+        more.onclick = () => stPaint(s, more, { revise: true, wish: wish.value.trim() });
+        row.appendChild(more);
+        stBody.append(wish, row);
+      }
+      const row = stEl('div', 'st-actions'); row.style.marginTop = s.art_revisable ? '8px' : '10px';
+      const again = stEl('button', '', s.art_status ? '重画版头' : '画一张版头'); again.type = 'button';
+      again.onclick = () => stPaint(s, again);
+      row.appendChild(again);
+      stBody.appendChild(row);
+    }
   }
-  const del = stEl('button', 'st-link', '删掉这篇'); del.type = 'button';
+  const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
+  const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
   del.onclick = async () => {
     if (!confirm('删掉这篇故事吗？')) return;
     try {
@@ -13039,8 +13059,21 @@ function stFoot(s) {
       await stApi('/' + encodeURIComponent(s.id), { method: 'DELETE' }); stShelf();
     } catch (e) { note0(e.message); }
   };
-  links.appendChild(del);
-  foot.appendChild(links);
+  row.appendChild(del);
+  stBody.appendChild(row);
+}
+
+function stFoot(s) {
+  const foot = stEl('div', 'st-foot');
+  const r = s.report || {};
+  const names = (r.chips || []).map(k => (ST_CHIPS.find(c => c[0] === k) || [k, k])[1]);
+  const bits = [];
+  if (names.length) bits.push('这篇带了：' + names.map(n => n === '聊天记录' && r.recent_total != null
+    ? n + ' ' + r.recent_kept + ' 条' + (r.recent_dropped ? '（省掉 ' + r.recent_dropped + ' 条）' : '') : n).join(' · '));
+  else if (r.total) bits.push('这篇没带额外的上下文');
+  if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
+  if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
+  foot.textContent = bits.join('。');
   return foot;
 }
 
@@ -13239,27 +13272,25 @@ async function stSettings() {
   stConfig = cfg; stTakeLists(cfg);
   if (stView !== 'settings') return;
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead('写故事的设置', '新纸条和箱子空了的时候，都用这里这套默认。'));
+  stBody.appendChild(nkHead('默认设置', ''));
   const state = { language: cfg.language, context: Object.assign({}, cfg.context) };
   const save = async (body) => {
     try { stConfig = await stSend('/settings', 'POST', body); stTakeLists(stConfig); return stConfig; }
     catch (e) { note0(e.message); }
   };
 
-  // 用哪间聊天：上下文（摘要、最近聊的）和模型都从这间来。
-  stBody.appendChild(stEl('div', 'hsect', '用哪间聊天'));
+  // 用哪间聊天：摘要、聊天记录、指令和模型都从这间来。
+  stBody.appendChild(stEl('div', 'hsect', '聊天'));
   const chatSel = stEl('select', 'st-select');
   const chats = cfg.chats || [];
   const currentChat = chats.find(c => c.id === cfg.current_chat_id);
-  chatSel.appendChild(new Option('跟着 Cloudy 当前那间' + (currentChat ? '（现在是「' + currentChat.name + '」）' : ''), ''));
+  chatSel.appendChild(new Option('当前聊天' + (currentChat ? ' · ' + currentChat.name : ''), ''));
   chats.forEach(c => chatSel.appendChild(new Option(c.name + (c.archived ? '（已归档）' : ''), c.id)));
   chatSel.value = cfg.chat_id || '';
   const chatNote = stEl('div', 'st-note');
   const paintChat = d => {
     const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
-    const effort = d.effort ? stEffortName(d.effort) + '（这里选的）' : stEffortName(chat && chat.effort) + '（跟着这间聊天）';
-    chatNote.textContent = chat ? '摘要、最近聊的、模型都用这间的。模型：' + (chat.model_id || '还没选') + ' · effort ' + effort
-      : '摘要、最近聊的、模型都用这间的。';
+    chatNote.textContent = chat ? (chat.model_id || '还没选模型') + ' · ' + stEffortName(d.effort || (chat && chat.effort)) : '';
   };
   chatSel.onchange = async () => { const d = await save({ chat_id: chatSel.value }); if (d) { paintChat(d); paintEffort(d); picker.refresh(); } };
   stBody.append(chatSel, chatNote);
@@ -13267,7 +13298,6 @@ async function stSettings() {
   // effort：他动笔前想多久。跟着聊天，或者给故事单独定一个。
   stBody.appendChild(stEl('div', 'hsect', 'Effort'));
   const effRow = stEl('div', 'st-chips');
-  const effNote = stEl('div', 'st-note', 'Effort 是他动笔前想多久：越高想得越仔细，也越慢、越费。写故事和画版头都用这个。');
   const effChips = [];
   const paintEffort = d => {
     const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
@@ -13279,7 +13309,7 @@ async function stSettings() {
     c.onclick = async () => { const d = await save({ effort: id }); if (d) { paintEffort(d); paintChat(d); } };
     effChips.push([id, c]); effRow.appendChild(c);
   });
-  stBody.append(effRow, effNote);
+  stBody.append(effRow);
   paintChat(cfg); paintEffort(cfg);
 
   stBody.appendChild(stEl('div', 'hsect', '听多久'));
@@ -13300,32 +13330,33 @@ async function stSettings() {
   stBody.appendChild(stEl('div', 'hsect', '上下文预算'));
   const budgetCard = stEl('div', 'hcard');
   const brow = stEl('label', 'hrow');
-  const btx = stEl('span', 'tx', '每篇最多带多少'); btx.appendChild(stEl('small', '', cfg.budget_range[0] + '–' + cfg.budget_range[1] + ' tokens，写出来的故事不算在里面'));
+  const btx = stEl('span', 'tx', '每篇上限'); btx.appendChild(stEl('small', '', cfg.budget_range[0] + '–' + cfg.budget_range[1] + ' tokens'));
   const num = stEl('input', 'st-num'); num.type = 'number'; num.inputMode = 'numeric';
   num.min = cfg.budget_range[0]; num.max = cfg.budget_range[1]; num.step = 1000; num.value = cfg.budget;
   num.onchange = async () => { await save({ budget: Number(num.value) }); picker.refresh(); };
   brow.append(btx, num); budgetCard.appendChild(brow);
   stBody.appendChild(budgetCard);
 
-  stBody.appendChild(stEl('div', 'hsect', '默认语言'));
+  stBody.appendChild(stEl('div', 'hsect', '语言'));
   stBody.appendChild(stLangChips(state, async lang => { await save({ language: lang }); picker.refresh(); }));
 
-  stBody.appendChild(stEl('div', 'hsect', '默认带哪些上下文'));
+  stBody.appendChild(stEl('div', 'hsect', '上下文'));
   const picker = stContextPicker(state, null, async ctx => {
     if (ctx.book && !ctx.book_id) return;
     await save({ context: ctx });
   });
   stBody.appendChild(picker);
 
-  stBody.appendChild(stEl('div', 'hsect', '版头画室'));
-  const studioBox = stEl('div', 'st-studio', '看看画室装好了没有…');
-  stBody.appendChild(studioBox);
-  stBody.appendChild(stEl('div', 'hsect', '版头画几稿'));
+  const group = stEl('div', 'st-group');
+  group.appendChild(stEl('h2', '', '版头'));
+  const studioBox = stEl('div', 'st-studio', '画室…');
+  group.appendChild(studioBox);
+  stBody.appendChild(group);
+  stBody.appendChild(stEl('div', 'hsect', '稿数'));
   const roundsRow = stEl('div', 'st-chips');
   const roundsNote = stEl('div', 'st-note');
   const paintRounds = n => {
-    roundsNote.textContent = n === 3 ? '外形 → 试看稿 → 成稿。每稿他都看着上一稿的图改。'
-      : '外形 → 试看稿 ×' + (n - 2) + ' → 成稿。每稿他都看着上一稿的图改；稿数越多越费，也越久（每稿一两分钟到几分钟）。';
+    roundsNote.textContent = n === 3 ? '外形 → 试看稿 → 成稿' : '外形 → 试看稿 ×' + (n - 2) + ' → 成稿';
   };
   for (let n = cfg.paint_rounds_range[0]; n <= cfg.paint_rounds_range[1]; n++) {
     const c = stEl('button', 'chip' + (cfg.paint_rounds === n ? ' on' : ''), n + ' 稿'); c.type = 'button';
@@ -13339,7 +13370,7 @@ async function stSettings() {
   stBody.append(roundsRow, roundsNote);
 
   // 画版头可以换一个模型（要能看图：每稿他都看着上一稿的图改），effort 也可以另选。
-  stBody.appendChild(stEl('div', 'hsect', '画版头用的模型'));
+  stBody.appendChild(stEl('div', 'hsect', '模型'));
   const paintSel = stEl('select', 'st-select');
   const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
   const sameLabel = () => '跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : '');
@@ -13370,29 +13401,28 @@ async function stSettings() {
     };
     paintEffRow.appendChild(c);
   });
-  stBody.append(paintSel, paintEffRow, stEl('div', 'st-note',
-    '要选能看图的模型：每稿画完，他要看着上一稿的图改。effort 是这个模型画的时候想多久。'));
+  stBody.append(paintSel, paintEffRow);
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';
     if (st.ready) {
-      studioBox.textContent = '装好了。故事写完，他会照构思时想好的那句话画一张版头：先看外形，再出试看稿，最后出成稿。'
-        + (st.fast ? '' : '（没有编好的 C 滤镜，会慢一点。）');
+      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜');
     } else {
-      studioBox.appendChild(document.createTextNode('还没装好，故事照常写，只是没有版头。缺这些：'));
+      studioBox.appendChild(document.createTextNode('画室没装好，缺：'));
       const ul = stEl('ul');
       (st.missing || []).forEach(m => ul.appendChild(stEl('li', '', m)));
-      studioBox.append(ul, document.createTextNode('装法在仓库的 docs/studio.md。'));
+      studioBox.appendChild(ul);
     }
   } catch (e) { studioBox.textContent = e.message || '没问到'; }
 }
 
 stBackBtn.onclick = () => {
   if (stView === 'slip') return stSlipBack === 'shelf' ? stShelf() : stBox();
+  if (stView === 'storyset') return stOpenStory(stStoryId);
   if (stView !== 'shelf') return stShelf();
   stStopPoll(); sheets.story.classList.remove('open'); openDrawer();
 };
-stSetBtn.onclick = () => stSettings();
+stSetBtn.onclick = () => stView === 'story' ? stStoryMenu(stStoryId) : stSettings();
 document.getElementById('navStory').onclick = () => {
   closeDrawer(); sheets.story.classList.add('open'); stShelf();
 };

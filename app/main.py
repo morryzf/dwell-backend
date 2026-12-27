@@ -5578,7 +5578,8 @@ async def stories_get(story_id: str):
     story = stories.story_get(story_id)
     if not story:
         raise HTTPException(404, "没有这篇故事")
-    return {"ok": True, "item": story}
+    return {"ok": True, "item": {**story, "art_revisable": bool(story.get("art_status") == "done"
+                                                                and studio.load_script(story_id))}}
 
 
 @app.post("/api/stories/{story_id}/retry", dependencies=authed)
@@ -5731,6 +5732,16 @@ STUDIO_NEXT_ASK = {
               "block, two or three short lines for her."),
 }
 
+STUDIO_REVISE_RULES = """- This time the headpiece is already painted, and Morry asked you to keep working on it, starting from your script as it stands: {rounds} rounds, each a whole script; {proofs}; the last round is the final, K=1.3. Don't start over: keep what works and improve what is weakest. If a run fails you get the error and fix it; that doesn't use up a round."""
+
+STUDIO_REVISE_ASK = ("Round 1 of {rounds}, proof. Here is the headpiece as it stands: the picture is your current script run at "
+                     "K=1 on the paper colour, shrunk. {wish}Check it the way the guide's last list says: at page size, can "
+                     "you tell in three seconds who is doing what to whom; does one long curve carry the eye; do the joints "
+                     "look grown together; are the smallest things clean rather than a tangle of strokes. Fix what is "
+                     "weakest, keep what already works, and return the whole revised script; it will run at K=1.")
+STUDIO_REVISE_WISH = "What she would like changed: {wish}\nDo that first. "
+STUDIO_WISH_CHARS = 500
+
 STUDIO_FIX_ASK = """The {stage} run failed. The end of its output:
 ```
 {log}
@@ -5745,13 +5756,16 @@ def _studio_read_tool(arguments: dict) -> str:
                               arguments.get("limit") or studio.READ_LINES)
 
 
-def _studio_plan(rounds: int) -> list[str]:
-    """画几稿就排几稿：第一稿外形，最后一稿成稿，中间都是试看稿。"""
+def _studio_plan(rounds: int, revise: bool = False) -> list[str]:
+    """画几稿就排几稿：第一稿外形，最后一稿成稿，中间都是试看稿。
+    继续修改不用再出外形：少一稿，从试看稿起。"""
     rounds = max(stories.PAINT_ROUNDS_RANGE[0], min(stories.PAINT_ROUNDS_RANGE[1], int(rounds)))
+    if revise:
+        return ["proof"] * (rounds - 2) + ["final"]
     return ["shape"] + ["proof"] * (rounds - 2) + ["final"]
 
 
-def _studio_rules(rounds: int = stories.DEFAULT_PAINT_ROUNDS) -> str:
+def _studio_rules(rounds: int = stories.DEFAULT_PAINT_ROUNDS, revise: bool = False) -> str:
     try:
         skill = (studio.ENGINE / "SKILL.md").read_text(encoding="utf-8")
     except OSError:
@@ -5759,7 +5773,14 @@ def _studio_rules(rounds: int = stories.DEFAULT_PAINT_ROUNDS) -> str:
     limits = {stage: spec["timeout"] for stage, spec in studio.STAGES.items()}
     proofs = ("round 2 is a proof, K=1" if rounds == 3 else
               f"rounds 2 to {rounds - 1} are proofs, K=1, each one revised from the last")
-    return (STUDIO_RULES.replace("{rounds}", str(rounds)).replace("{proofs}", proofs)
+    rules = STUDIO_RULES
+    if revise:
+        start = rules.index("- {rounds} rounds, each a whole script:")
+        end = rules.index("\n", start)
+        proofs = ("round 1 is a proof, K=1" if rounds == 2 else
+                  f"rounds 1 to {rounds - 1} are proofs, K=1, each one revised from the last")
+        rules = rules[:start] + STUDIO_REVISE_RULES + rules[end:]
+    return (rules.replace("{rounds}", str(rounds)).replace("{proofs}", proofs)
             .replace("{shape}", str(limits["shape"])).replace("{proof}", str(limits["proof"]))
             .replace("{final}", str(limits["final"])).replace("{skill}", skill))
 
@@ -5772,7 +5793,8 @@ def _studio_story_text(story: dict) -> str:
 
 
 def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: str,
-                    round_no: int = 1, rounds: int = stories.DEFAULT_PAINT_ROUNDS) -> list | str:
+                    round_no: int = 1, rounds: int = stories.DEFAULT_PAINT_ROUNDS,
+                    revise: bool = False, wish: str = "") -> list | str:
     """这一稿发给他的那条消息：每一稿都从头说清楚，不靠前面几轮的对话。"""
     spec = studio.STAGES[stage]
     if not script and not failure:
@@ -5793,8 +5815,12 @@ def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: 
         parts.append(f"Your script so far:\n```python\n{script}\n```")
     if failure:
         parts.append(STUDIO_FIX_ASK.format(stage=stage, log=failure[-studio.LOG_TAIL:], K=spec["K"]))
+    elif revise and round_no == 1:
+        wish = " ".join(str(wish or "").split())[:STUDIO_WISH_CHARS]
+        parts.append(STUDIO_REVISE_ASK.format(
+            rounds=rounds, wish=STUDIO_REVISE_WISH.format(wish=wish) if wish else ""))
     else:
-        key = "again" if stage == "proof" and round_no > 2 else stage
+        key = "again" if stage == "proof" and (round_no > 2 or revise) else stage
         parts.append(STUDIO_NEXT_ASK[key].format(round=round_no, rounds=rounds))
     text = "\n\n".join(parts)
     if not look or failure:
@@ -5846,25 +5872,42 @@ async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: 
     raise RuntimeError("翻引擎的轮数太多了")
 
 
-async def _story_paint(story_id: str) -> None:
+async def _story_paint(story_id: str, revise: bool = False, wish: str = "") -> None:
+    """画一张版头。revise：在现在这张的程序上接着改（先把它跑一遍给他看），没改成就留着原来那张。"""
     async with _studio_lock:
         story = stories.story_get(story_id)
         if not story or story["status"] != "done":
             if story:
                 stories.story_update(story_id, art_status="", art_stage="")
             return
-        stories.story_update(story_id, art_status="painting", art_stage="shape", art_error="", art_note="")
+        old_note = story.get("art_note") or ""
+        stories.story_update(story_id, art_status="painting", art_stage="reload" if revise else "shape",
+                             art_error="", art_note=old_note if revise else "")
         version = int(story.get("art_version") or 0)
         started = time.monotonic()
         job = None
-        have_proof = False
+        have_proof = revise
+        changed = False
+        note = old_note
         try:
             selection, provider, chat_id = _studio_model()
-            plan = _studio_plan(stories.config()["paint_rounds"])
+            plan = _studio_plan(stories.config()["paint_rounds"], revise)
             rounds = len(plan)
-            system = [{"role": "system", "content": _studio_rules(rounds)}]
+            system = [{"role": "system", "content": _studio_rules(rounds, revise)}]
             job = studio.new_job(story_id)
             script, look, failure = "", b"", ""
+            if revise:
+                script = studio.load_script(story_id)
+                if not script:
+                    raise RuntimeError("找不到这张版头的程序，只能重画")
+                stories.story_update(story_id, art_stage="reload", art_round=0, art_rounds=rounds)
+                result = await studio.paint(job, script, "proof")
+                if not result["ok"]:
+                    raise RuntimeError("现在这张重跑没跑通：" + result["log"][-200:])
+                look = result["look"]
+                studio.save_art(story_id, result["draft"], draft=True)
+                version += 1
+                stories.story_update(story_id, art_version=version)
             index = failures = 0
             while index < rounds:
                 stage = plan[index]
@@ -5872,7 +5915,7 @@ async def _story_paint(story_id: str) -> None:
                     raise RuntimeError("画得太久了，停下了")
                 stories.story_update(story_id, art_stage=stage, art_round=index + 1, art_rounds=rounds)
                 messages = system + [{"role": "user", "content": _studio_content(
-                    story, stage, script, look, failure, index + 1, rounds)}]
+                    story, stage, script, look, failure, index + 1, rounds, revise, wish)}]
                 reply = await _studio_ask(messages, selection, provider, chat_id)
                 new_script, note = studio.parse_reply(reply)
                 if new_script:
@@ -5892,19 +5935,23 @@ async def _story_paint(story_id: str) -> None:
                 if stage != "shape":
                     studio.save_art(story_id, result["art"])
                     studio.save_script(story_id, script)
-                    have_proof = True
+                    have_proof = changed = True
                 version += 1
                 stories.story_update(story_id, art_version=version)
                 index += 1
             stories.story_update(story_id, art_status="done", art_stage="", art_round=0, art_note=note[:400])
         except asyncio.CancelledError:
             stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
-                                 art_error="画到一半停下了" + ("，先放的是试看稿" if have_proof else ""))
+                                 art_error="画到一半停下了" + (("，还是原来那张" if revise and not changed else
+                                                                "，先放的是试看稿") if have_proof else ""))
             raise
         except Exception as exc:
             reason = str(exc)[:300]
-            if have_proof:
-                stories.story_update(story_id, art_status="done", art_stage="",
+            if revise and not changed:
+                stories.story_update(story_id, art_status="done", art_stage="", art_round=0,
+                                     art_error=f"这次没改成（{reason}），还是原来那张")
+            elif have_proof:
+                stories.story_update(story_id, art_status="done", art_stage="", art_round=0,
                                      art_error=f"成稿没画成（{reason}），先放的是试看稿")
             else:
                 stories.story_update(story_id, art_status="error", art_stage="", art_error=reason)
@@ -5915,9 +5962,9 @@ async def _story_paint(story_id: str) -> None:
             studio.art_path(story_id, draft=True).unlink(missing_ok=True)
 
 
-def _story_paint_start(story_id: str) -> None:
+def _story_paint_start(story_id: str, revise: bool = False, wish: str = "") -> None:
     stories.story_update(story_id, art_status="queued", art_stage="", art_error="")
-    task = asyncio.create_task(_story_paint(story_id))
+    task = asyncio.create_task(_story_paint(story_id, revise, wish))
     _studio_tasks[story_id] = task
     task.add_done_callback(lambda _t, key=story_id: _studio_tasks.pop(key, None))
 
@@ -5932,7 +5979,15 @@ async def _story_paint_maybe(story_id: str) -> None:
 
 
 @app.post("/api/stories/{story_id}/paint", dependencies=authed)
-async def stories_paint(story_id: str):
+async def stories_paint(story_id: str, request: Request):
+    """重画一张；{"revise": true} 是在现在这张上继续修改，wish 是想改哪里（可以不写）。"""
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        payload = {}
+    payload = payload if isinstance(payload, dict) else {}
+    revise = bool(payload.get("revise"))
+    wish = " ".join(str(payload.get("wish") or "").split())[:STUDIO_WISH_CHARS]
     story = stories.story_get(story_id)
     if not story:
         raise HTTPException(404, "没有这篇故事")
@@ -5943,7 +5998,9 @@ async def stories_paint(story_id: str):
     ready = await studio.check()
     if not ready["ready"]:
         raise HTTPException(409, "画室还没装好：" + "；".join(ready["missing"]))
-    _story_paint_start(story_id)
+    if revise and (story.get("art_status") != "done" or not studio.load_script(story_id)):
+        raise HTTPException(409, "还没有能接着改的版头")
+    _story_paint_start(story_id, revise, wish)
     return {"ok": True, "item": stories.story_get(story_id)}
 
 
