@@ -5,6 +5,15 @@ import SwiftUI
 /// 一篇故事：版头、标题、纸条、朗读条、正文。写着的时候每秒来看一次（字一段段出来），
 /// 版头画着的时候几秒看一次。正在读的那段淡淡染一层粉；长按一段从那里读。
 struct BedtimeStoryView: View {
+    @AppStorage(ReadingSettingsSheet.appearanceKey) private var bookAppearance = "system"
+    @Environment(\.colorScheme) private var scheme
+    private var bookScheme: ColorScheme? {
+        switch bookAppearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
     let storyID: String
     @Binding var path: [BedtimeRoute]
     @ObservedObject private var player = StoryPlayer.shared
@@ -58,6 +67,8 @@ struct BedtimeStoryView: View {
                 onSettings: { path.append(.storySettings(storyID)) }
             )
             .ignoresSafeArea()
+            // 书的日 / 夜（菜单里那个按钮）：放在 SwiftUI 这层才压得过 app 整体的明暗设置。
+            .environment(\.colorScheme, bookScheme ?? scheme)
         }
         .toolbar(.hidden, for: .navigationBar)
     }

@@ -244,13 +244,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
         setUpChrome()
         setUpBall()
-        applyAppearance()
-
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: StoryBookController, _: UITraitCollection) in
-            controller.view.backgroundColor = BookStyle.paper(controller.dark)
-            controller.needsLayout = true
-            controller.view.setNeedsLayout()
-            controller.updateMenuRows()
+            controller.repaintForAppearance()
         }
     }
 
@@ -606,9 +601,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             },
             onDark: { [weak self] in
                 guard let self else { return }
-                // 点一下换成另一种，之后就不跟系统了（阅读设置里能改回跟随系统）。
+                // 点一下换成另一种，之后这本书就不跟系统了。换色由外面的 SwiftUI 那层接手（见 BedtimeStory）。
                 UserDefaults.standard.set(self.dark ? "light" : "dark", forKey: ReadingSettingsSheet.appearanceKey)
-                self.applyAppearance()
             },
             onAwake: { [weak self] in
                 let defaults = UserDefaults.standard
@@ -618,18 +612,16 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             })
     }
 
-    /// 日 / 夜：只管这本书（连同它的按钮和阅读设置），不动 app 别处。
-    private func applyAppearance() {
-        let style: UIUserInterfaceStyle
-        switch UserDefaults.standard.string(forKey: ReadingSettingsSheet.appearanceKey) {
-        case "light": style = .light
-        case "dark": style = .dark
-        default: style = .unspecified
+    /// 日 / 夜换了：纸用淡入淡出换色，书页按新颜色重排。
+    /// 不在这里设 overrideUserInterfaceStyle：外层 SwiftUI 会把 app 的明暗压在上面，设了也不生效。
+    private func repaintForAppearance() {
+        let change = {
+            self.view.backgroundColor = BookStyle.paper(self.dark)
+            self.needsLayout = true
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
         }
-        guard overrideUserInterfaceStyle != style else { updateMenuRows(); return }
-        let change = { self.overrideUserInterfaceStyle = style }
-        // 纸换色用一下淡入淡出，不要一下闪过去。
-        if UIAccessibility.isReduceMotionEnabled || !isViewLoaded || view.window == nil { change() } else {
+        if UIAccessibility.isReduceMotionEnabled || view.window == nil { change() } else {
             UIView.transition(with: view, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction],
                               animations: change)
         }
@@ -654,11 +646,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     private func showReadingSettings() {
         let sheet = UIHostingController(rootView: ReadingSettingsSheet(onChange: { [weak self] in
-            self?.applyAppearance()
             self?.needsLayout = true
             self?.view.setNeedsLayout()
         }))
-        sheet.overrideUserInterfaceStyle = overrideUserInterfaceStyle
+        sheet.overrideUserInterfaceStyle = traitCollection.userInterfaceStyle
         sheet.view.backgroundColor = UIColor(Theme.background)
         if let controller = sheet.sheetPresentationController {
             controller.detents = [.medium(), .large()]
@@ -1190,7 +1181,6 @@ struct ReadingSettingsSheet: View {
     static let vignetteKey = "storyBookVignette"
     static let appearanceKey = "storyBookAppearance"
     static let awakeKey = "storyBookAwake"
-    @AppStorage(ReadingSettingsSheet.appearanceKey) private var appearance = "system"
     @AppStorage(ReadingFont.enKey) private var fontEn = "garamond"
     @AppStorage(ReadingFont.zhKey) private var fontZh = "song"
     @AppStorage(ReadingFont.sizeKey) private var size = 0
@@ -1206,13 +1196,6 @@ struct ReadingSettingsSheet: View {
                     .font(.system(size: 20, design: .serif))
                     .foregroundStyle(Theme.text)
                     .padding(.bottom, 14)
-                label("外观")
-                Picker("外观", selection: $appearance) {
-                    Text("跟随系统").tag("system")
-                    Text("白天").tag("light")
-                    Text("夜里").tag("dark")
-                }
-                .pickerStyle(.segmented)
                 label("英文字体")
                 Picker("英文字体", selection: $fontEn) {
                     Text("Garamond").tag("garamond")
@@ -1253,7 +1236,6 @@ struct ReadingSettingsSheet: View {
         }
         .onChange(of: gutter) { onChange() }
         .onChange(of: vignette) { onChange() }
-        .onChange(of: appearance) { onChange() }
         .onChange(of: fontEn) { onChange() }
         .onChange(of: fontZh) { onChange() }
         .onChange(of: size) { onChange() }
