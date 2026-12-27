@@ -151,7 +151,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var chromeShown = false
     private let topBar = UIHostingController(rootView: BookTopBar(remaining: "", onClose: {}))
     private let menuButton = UIHostingController(rootView: BookMenuButton(open: false, onTap: {}))
-    private let menuRows = UIHostingController(rootView: BookMenuRows(onStory: {}, onReading: {}))
+    private let menuRows = UIHostingController(rootView: BookMenuRows(dark: false, awake: false, onStory: {}, onReading: {},
+                                                                      onDark: {}, onAwake: {}))
     private var menuOpen = false
     private var topBarTop: NSLayoutConstraint?
     private var menuBottom: NSLayoutConstraint?
@@ -198,11 +199,13 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
         setUpChrome()
         setUpBall()
+        applyAppearance()
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: StoryBookController, _: UITraitCollection) in
             controller.view.backgroundColor = BookStyle.paper(controller.dark)
             controller.needsLayout = true
             controller.view.setNeedsLayout()
+            controller.updateMenuRows()
         }
     }
 
@@ -516,15 +519,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             menuRows.view.trailingAnchor.constraint(equalTo: menuButton.view.trailingAnchor),
             menuRows.view.bottomAnchor.constraint(equalTo: menuButton.view.topAnchor, constant: -10),
         ])
-        menuRows.rootView = BookMenuRows(
-            onStory: { [weak self] in
-                self?.setChrome(false)
-                self?.onSettings?()
-            },
-            onReading: { [weak self] in
-                self?.setChrome(false)
-                self?.showReadingSettings()
-            })
+        updateMenuRows()
         setMenu(false, animated: false)
     }
 
@@ -557,14 +552,76 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         }
     }
 
+    private func updateMenuRows() {
+        menuRows.rootView = BookMenuRows(
+            dark: dark,
+            awake: UserDefaults.standard.bool(forKey: ReadingSettingsSheet.awakeKey),
+            onStory: { [weak self] in
+                self?.setChrome(false)
+                self?.onSettings?()
+            },
+            onReading: { [weak self] in
+                self?.setChrome(false)
+                self?.showReadingSettings()
+            },
+            onDark: { [weak self] in
+                guard let self else { return }
+                // 点一下换成另一种，之后就不跟系统了（阅读设置里能改回跟随系统）。
+                UserDefaults.standard.set(self.dark ? "light" : "dark", forKey: ReadingSettingsSheet.appearanceKey)
+                self.applyAppearance()
+            },
+            onAwake: { [weak self] in
+                let defaults = UserDefaults.standard
+                defaults.set(!defaults.bool(forKey: ReadingSettingsSheet.awakeKey), forKey: ReadingSettingsSheet.awakeKey)
+                self?.applyAwake()
+                self?.updateMenuRows()
+            })
+    }
+
+    /// 日 / 夜：只管这本书（连同它的按钮和阅读设置），不动 app 别处。
+    private func applyAppearance() {
+        let style: UIUserInterfaceStyle
+        switch UserDefaults.standard.string(forKey: ReadingSettingsSheet.appearanceKey) {
+        case "light": style = .light
+        case "dark": style = .dark
+        default: style = .unspecified
+        }
+        guard overrideUserInterfaceStyle != style else { updateMenuRows(); return }
+        let change = { self.overrideUserInterfaceStyle = style }
+        // 纸换色用一下淡入淡出，不要一下闪过去。
+        if UIAccessibility.isReduceMotionEnabled || !isViewLoaded || view.window == nil { change() } else {
+            UIView.transition(with: view, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction],
+                              animations: change)
+        }
+        updateMenuRows()
+    }
+
+    /// 屏幕常亮：开着的时候看书不自动熄屏，离开这本书就恢复。
+    private func applyAwake() {
+        UIApplication.shared.isIdleTimerDisabled = view.window != nil
+            && UserDefaults.standard.bool(forKey: ReadingSettingsSheet.awakeKey)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyAwake()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     private func showReadingSettings() {
         let sheet = UIHostingController(rootView: ReadingSettingsSheet(onChange: { [weak self] in
+            self?.applyAppearance()
             self?.needsLayout = true
             self?.view.setNeedsLayout()
         }))
+        sheet.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         sheet.view.backgroundColor = UIColor(Theme.background)
         if let controller = sheet.sheetPresentationController {
-            controller.detents = [.custom { _ in 190 }]
+            controller.detents = [.custom { _ in 250 }]
             controller.prefersGrabberVisible = true
         }
         present(sheet, animated: true)
@@ -1059,14 +1116,37 @@ struct BookMenuButton: View {
 
 /// 菜单展开的几行：本篇设置（这篇故事的版头、带了什么、删掉），阅读设置（怎么看：阴影，以后字体字号）。
 struct BookMenuRows: View {
+    let dark: Bool
+    let awake: Bool
     let onStory: () -> Void
     let onReading: () -> Void
+    let onDark: () -> Void
+    let onAwake: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
             row("本篇设置", icon: "book.closed", action: onStory)
             row("阅读设置", icon: "textformat.size", action: onReading)
+            // 两个随手按的：日 / 夜，屏幕常亮。
+            HStack(spacing: 8) {
+                quick(dark ? "moon.fill" : "sun.max", on: false, label: dark ? "换成白天" : "换成夜里", action: onDark)
+                quick(awake ? "lightbulb.fill" : "lightbulb", on: awake, label: awake ? "关掉屏幕常亮" : "屏幕常亮", action: onAwake)
+            }
         }
+    }
+
+    private func quick(_ icon: String, on: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18))
+                .foregroundStyle(on ? Theme.accent : Theme.text)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 106, height: 50)
+                .background(Capsule().fill(.regularMaterial))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        }
+        .buttonStyle(SoftPressStyle())
+        .accessibilityLabel(label)
     }
 
     private func row(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -1090,6 +1170,9 @@ struct BookMenuRows: View {
 struct ReadingSettingsSheet: View {
     static let gutterKey = "storyBookGutter"
     static let vignetteKey = "storyBookVignette"
+    static let appearanceKey = "storyBookAppearance"
+    static let awakeKey = "storyBookAwake"
+    @AppStorage(ReadingSettingsSheet.appearanceKey) private var appearance = "system"
     @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
     @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
     let onChange: () -> Void
@@ -1100,6 +1183,13 @@ struct ReadingSettingsSheet: View {
                 .font(.system(size: 20, design: .serif))
                 .foregroundStyle(Theme.text)
                 .padding(.bottom, 14)
+            Picker("外观", selection: $appearance) {
+                Text("跟随系统").tag("system")
+                Text("白天").tag("light")
+                Text("夜里").tag("dark")
+            }
+            .pickerStyle(.segmented)
+            .padding(.bottom, 8)
             Toggle("书脊阴影", isOn: $gutter).padding(.vertical, 10)
             Divider()
             Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
@@ -1112,6 +1202,7 @@ struct ReadingSettingsSheet: View {
         .padding(.top, 26)
         .onChange(of: gutter) { onChange() }
         .onChange(of: vignette) { onChange() }
+        .onChange(of: appearance) { onChange() }
     }
 }
 
