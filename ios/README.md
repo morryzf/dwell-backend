@@ -1,6 +1,6 @@
 # Dwell iOS
 
-原生的聊天页、记忆、设置，加上侧边栏里的清单、日子、专注、书房、心跳、用量。其他页面（日记、收纳……）暂时还在网页里，侧边栏点了会用网页打开。
+原生的聊天页、记忆、设置，加上侧边栏里的清单、日子、专注、Journal、书房、心跳、用量、睡前故事。其他页面（日记、收纳……）暂时还在网页里，侧边栏点了会用网页打开。
 
 不需要 Mac，也不需要付费开发者账号：
 
@@ -70,6 +70,8 @@
 | `Dwell/FocusPage.swift` | 专注 · 正计时（YPT 那种）：分科目计时、今天总时长和目标、每一段、最近 7 天；记录存服务器 |
 | `Dwell/PomodoroPane.swift` | 专注 · 番茄钟：只在手机上计时，到点本地通知；做完一轮可记进某个科目 |
 | `Dwell/LibraryPage.swift`、`LibraryReading.swift`、`LibraryModels.swift` | 书房：暗红屋子里的两层书架、上传 EPUB、收藏、怀表里的阅读安排；他的读书笔记、分享本（回他一句）、翻书（长按选字「划线」「写一句」，点划线看页边笔记） |
+| `Dwell/BedtimePage.swift`、`BedtimeStory.swift`、`BedtimeSettings.swift`、`StoryModels.swift` | 睡前故事：书架、投稿箱、纸条（语言、上下文、指令一条条勾）、读故事（版头、写着时字一段段出来、读到的那段染粉、长按从那段读）、这一篇的设置（继续修改 / 重画版头、带了什么、删掉）、默认设置 |
+| `Dwell/StoryPlayer.swift` | 睡前故事的朗读：一段段取 MP3 接着放，锁屏也接着念（后台音频），锁屏上暂停 / 接着放，封面是版头 |
 | `Dwell/HeartbeatPage.swift` | 心跳：开关、通知状态、消息送到哪间、醒来的节奏、现在叫醒一次（跟网页同一份设置） |
 | `Dwell/UsagePage.swift` | 用量：Claude 订阅额度；OpenRouter 余额、今日 / 本周 / 本月、命中率、柱状图 |
 | `Dwell/SettingsView.swift` | 设置首页 |

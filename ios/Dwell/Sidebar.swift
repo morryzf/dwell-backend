@@ -27,6 +27,7 @@ struct Sidebar: View {
         ("Focus", "one thing at a time"), ("Journal", "words for the day"),
         ("Library", "pages, read slowly"), ("Archive", "chats, tucked away"),
         ("Heartbeat", "when he reaches out"), ("Usage", "what it all costs"),
+        ("Bedtime", "a story before sleep"),
     ]
 
     var body: some View {
@@ -152,7 +153,7 @@ struct Sidebar: View {
                 Image("DrawerSky")
                     .renderingMode(.template)
                     .foregroundStyle(SidebarStyle.brandInk)
-                    .frame(width: 40, height: 384)
+                    .frame(width: 40, height: 424)
                     .offset(x: side - 5, y: 0)
                 ForEach(Array(Self.tools.enumerated()), id: \.offset) { index, tool in
                     let left = index % 2 == 0
@@ -187,7 +188,7 @@ struct Sidebar: View {
                 }
             }
         }
-        .frame(height: 384)
+        .frame(height: 424)
         .padding(.top, -24)
     }
 
@@ -367,7 +368,7 @@ enum SidebarStyle {
 /// 侧边栏里已经做成原生的那几页。
 enum NativePage: String, Identifiable {
     case tasks = "Tasks", calendar = "Calendar", usage = "Usage", heartbeat = "Heartbeat", focus = "Focus", library = "Library"
-    case journal = "Journal"
+    case journal = "Journal", bedtime = "Bedtime"
     var id: String { rawValue }
 }
 
