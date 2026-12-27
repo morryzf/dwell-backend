@@ -38,6 +38,12 @@ The iOS app (`ios/Dwell/Fonts/Ephesis-Regular.ttf`) bundles the Ephesis typeface
 
 Copyright 2004-2021 The Ephesis Project Authors (https://github.com/googlefonts/ephesis). Licensed under the SIL Open Font License, Version 1.1; the full license text is in `ios/Dwell/Fonts/Ephesis-OFL.txt`.
 
+
+## IM FELL English and EB Garamond (iOS app)
+
+The bedtime-story book pages in the iOS app bundle IM FELL English and IM FELL English SC (`ios/Dwell/Fonts/IMFellEnglish-Regular.ttf`, `IMFellEnglishSC-Regular.ttf`) for titles and EB Garamond (`EBGaramond.ttf`, `EBGaramond-Italic.ttf`) for the text, all from the Google Fonts repository.
+
+IM FELL: Copyright (c) 2010, Igino Marini. EB Garamond: Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12). Both are licensed under the SIL Open Font License, Version 1.1; the full texts are in `ios/Dwell/Fonts/IMFell-OFL.txt` and `ios/Dwell/Fonts/EBGaramond-OFL.txt`.
 ## Emil Kowalski's skills (Claude Code)
 
 `.claude/skills/` holds eight design and engineering skills (apple-design, animate, break-ui, emil-design-eng, find-animation-opportunities, mobile-native, review-animations, write-swift) copied unchanged from https://github.com/emilkowalski/skills at commit e8a175d.

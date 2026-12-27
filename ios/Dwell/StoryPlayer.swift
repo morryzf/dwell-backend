@@ -35,6 +35,15 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func isCurrent(_ id: String) -> Bool { !storyID.isEmpty && storyID == id }
 
+    /// 现在的音量，0…1（悬浮球里的竖条跟着它跳）。没在放就是 0。
+    func level() -> Double {
+        guard let player, playing, player.isPlaying else { return 0 }
+        player.updateMeters()
+        let db = Double(player.averagePower(forChannel: 0))
+        // 说话一般在 -35…-8 dB 之间，压到 0…1。
+        return min(1, max(0, (db + 38) / 30))
+    }
+
     // MARK: - 播放
 
     /// 点播放键：没开始就从头读；读着就暂停、暂停了就接着读。
@@ -131,6 +140,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try session.setActive(true)
             let next = try AVAudioPlayer(data: data)
             next.delegate = self
+            next.isMeteringEnabled = true
             next.prepareToPlay()
             if frac > 0 {
                 // 从一段中间开始：往前让 0.3 秒，免得从半个字开始。

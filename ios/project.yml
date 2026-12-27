@@ -47,6 +47,11 @@ targets:
           - audio
         UIAppFonts:
           - Ephesis-Regular.ttf
+          # 睡前故事的书页：标题 IM Fell，正文 EB Garamond（都是 OFL）。
+          - IMFellEnglish-Regular.ttf
+          - IMFellEnglishSC-Regular.ttf
+          - EBGaramond.ttf
+          - EBGaramond-Italic.ttf
         # Bark 通知点开时用 dwell://open?chat=… 回到 app 里那一间。
         CFBundleURLTypes:
           - CFBundleURLName: app.dwell.ios

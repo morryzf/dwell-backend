@@ -44,24 +44,22 @@ struct BedtimeStoryView: View {
 
     // MARK: 写完了：一本书
 
-    /// 返回、设置和朗读条不叠在书上：卷页会把点在它上面的手势都当成翻页。
+    /// 整屏都是书：点中间叫出 ✕ 和菜单，朗读是书上的悬浮球。
     private func book(_ story: Story) -> some View {
-        VStack(spacing: 0) {
-            topBar
+        GeometryReader { geo in
             StoryBookView(
                 story: story,
                 header: header(story),
-                insets: UIEdgeInsets(top: 8, left: 0, bottom: 0, right: 0),
+                insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: 0, bottom: geo.safeAreaInsets.bottom, right: 0),
                 readingPara: player.isCurrent(story.id) ? player.para : -1,
                 readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
-                onLongPress: { para in Task { await player.start(story, from: para) } }
+                onLongPress: { para in Task { await player.start(story, from: para) } },
+                onClose: { dismiss() },
+                onSettings: { path.append(.storySettings(storyID)) }
             )
-            playerBar(story)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            .ignoresSafeArea()
         }
-        .background(Theme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func header(_ story: Story) -> StoryBookHeader {
@@ -112,7 +110,6 @@ struct BedtimeStoryView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 12)
-                    if story.status == "done" { playerBar(story).padding(.top, 16) }
                     if story.status == "error" { errorBlock(story) }
                     bodyText(story).padding(.top, 22)
                 } else {
@@ -145,45 +142,6 @@ struct BedtimeStoryView: View {
     }
 
     // MARK: 朗读条
-
-    private func playerBar(_ story: Story) -> some View {
-        let current = player.isCurrent(story.id)
-        let icon = current && player.loading ? "ellipsis" : (current && player.playing ? "pause.fill" : "play.fill")
-        return HStack(spacing: 12) {
-            Button { player.toggle(story) } label: {
-                Image(systemName: icon)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Theme.background)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().fill(Theme.text))
-            }
-            .buttonStyle(BedtimePressStyle())
-            .accessibilityLabel(current && player.playing ? "暂停" : "朗读")
-            VStack(alignment: .leading, spacing: 7) {
-                Text(lineText(story, current: current))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Theme.dim)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.dim.opacity(0.18))
-                        Capsule().fill(Theme.accent)
-                            .frame(width: geo.size.width * (current ? player.progress : 0))
-                    }
-                }
-                .frame(height: 3)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.bubble))
-    }
-
-    private func lineText(_ story: Story, current: Bool) -> String {
-        guard current else { return "朗读" }
-        if player.loading && player.chunks == 0 { return "在念…" }
-        let count = story.paragraphs.count
-        if player.para >= 0 && count > 0 { return "读到第 \(player.para + 1) / \(count) 段" }
-        return player.chunks > 1 ? "第 \(player.index + 1) / \(player.chunks) 部分" : "朗读"
-    }
 
     private func errorBlock(_ story: Story) -> some View {
         VStack(alignment: .leading, spacing: 12) {
