@@ -524,9 +524,12 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             .gestureRecognizer?(gestureRecognizer, shouldRecognizeSimultaneouslyWith: other) ?? false
     }
 
+    /// 点这里叫出菜单、不翻页：中间一条（左右各留四分之一给翻页），再加整个上面三分之一。
+    /// 翻页平常点的是左右两边偏中间的高度；手指拖着翻哪里都照样能翻。
     private func isMiddle(_ point: CGPoint) -> Bool {
         let w = view.bounds.width
-        return point.x > w * 0.3 && point.x < w * 0.7
+        let h = view.bounds.height
+        return (point.x > w * 0.25 && point.x < w * 0.75) || point.y < h / 3
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
