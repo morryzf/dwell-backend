@@ -12988,9 +12988,12 @@ function stArt(s) {
     const stage = ST_ART_STAGE[s.art_stage];
     const text = s.art_status === 'queued' ? '版头排着队…'
       : s.art_stage === 'reload' ? '他在看现在这张…'
+      : s.art_rounds === 1 ? '他在改版头…'
       : '他在画版头' + (stage && s.art_round ? ' · 第 ' + s.art_round + ' / ' + (s.art_rounds || 3) + ' 稿：' + stage : '…');
     if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
-    box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
+    const img = stArtImg(url + '?draft=1&v=' + v, '');
+    img.onerror = () => { img.onerror = null; img.src = url + '?v=' + v; };   // 还没有草图（继续修改时）就先放现在这张
+    box.appendChild(img);
     return [box, stEl('div', 'st-art-cap', text)];
   }
   const out = [];
