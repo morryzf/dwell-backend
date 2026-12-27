@@ -18,7 +18,7 @@ class StoriesStaticTest(unittest.TestCase):
             self.assertIn(route, self.html)
 
     def test_slips_pick_language_and_context(self):
-        for text in ("这篇带哪些上下文", "['voice', '指令']", "['summary', '摘要']", "['recent', '聊天记录']",
+        for text in ("'投一张'", "['voice', '指令']", "['summary', '摘要']", "['recent', '聊天记录']",
                      "['memory', '记忆卡']", "['previous', '连载']", "English"):
             self.assertIn(text, self.html)
 

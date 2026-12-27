@@ -12640,13 +12640,12 @@ async function stShelf() {
   if (d.active) tell.onclick = () => stOpenStory(d.active.id);
   else tell.onclick = () => stTell('', tell);
   stBody.appendChild(tell);
-  const next = d.next_slip ? ('下一张：' + d.next_slip.text) : '箱子空了：他按设置里那套默认，自己挑一个';
-  if (!d.active) stBody.appendChild(stEl('div', 'st-next', next));
+  if (!d.active && d.next_slip) stBody.appendChild(stEl('div', 'st-next', '下一张：' + d.next_slip.text));
 
   stBody.appendChild(stEl('div', 'hsect', '投稿箱'));
   const box = stEl('div', 'hcard');
   const open = stEl('button', 'hrow'); open.type = 'button';
-  const tx = stEl('span', 'tx', '投稿箱'); tx.appendChild(stEl('small', '', '置顶的先讲，其余按投进来的先后'));
+  const tx = stEl('span', 'tx', '投稿箱');
   open.append(tx, stEl('span', 'val', d.slips + ' 张'));
   open.onclick = stBox;
   const add = stEl('button', 'hplus'); add.type = 'button';
@@ -12694,7 +12693,7 @@ async function stBox() {
   stTakeLists(d);
   if (stView !== 'box') return;
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead('投稿箱', '置顶的先讲，其余按投进来的先后。箱子空了他自己挑。'));
+  stBody.appendChild(nkHead('投稿箱', d.items.length + ' 张'));
   const list = stEl('div', 'hcard');
   const add = stEl('button', 'hplus'); add.type = 'button';
   add.innerHTML = '<span class="ic" data-i="plus"></span>'; add.appendChild(document.createTextNode('投一张'));
@@ -12860,14 +12859,14 @@ async function stSlip(slip) {
     context: Object.assign({}, slip ? slip.context : cfg.context), pinned: slip ? slip.pinned : false,
   };
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', '想听什么、用什么语言、这篇带哪些上下文，都在这张纸条上'));
+  stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', ''));
   const ta = stEl('textarea', 'st-ta'); ta.value = state.text; ta.maxLength = 2000;
-  ta.placeholder = '一个题目、一句话，或者「想听一个关于……的」';
+  ta.placeholder = '想听什么';
   stBody.appendChild(ta);
   stBody.appendChild(stEl('div', 'hsect', '语言'));
   let picker;
   stBody.appendChild(stLangChips(state, () => picker && picker.refresh()));
-  stBody.appendChild(stEl('div', 'hsect', '这篇带哪些上下文'));
+  stBody.appendChild(stEl('div', 'hsect', '上下文'));
   picker = stContextPicker(state, () => ta.value);
   stBody.appendChild(picker);
   const actions = stEl('div', 'st-actions');
