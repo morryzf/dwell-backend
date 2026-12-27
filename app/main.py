@@ -5732,14 +5732,16 @@ STUDIO_NEXT_ASK = {
               "block, two or three short lines for her."),
 }
 
-STUDIO_REVISE_RULES = """- This time the headpiece is already painted, and Morry asked you to keep working on it, starting from your script as it stands: {rounds} rounds, each a whole script; {proofs}; the last round is the final, K=1.3. Don't start over: keep what works and improve what is weakest. If a run fails you get the error and fix it; that doesn't use up a round."""
+STUDIO_REVISE_RULES = """- This time the headpiece is already painted and Morry has looked at it. You get one round: the picture as it stands, your script, and what Morry would like changed. Return the whole revised script; it runs as the final, K=1.3. Change what Morry asked for and leave everything else as it is. If a run fails you get the error and fix it."""
 
-STUDIO_REVISE_ASK = ("Round 1 of {rounds}, proof. Here is the headpiece as it stands: the picture is your current script run at "
-                     "K=1 on the paper colour, shrunk. {wish}Check it the way the guide's last list says: at page size, can "
-                     "you tell in three seconds who is doing what to whom; does one long curve carry the eye; do the joints "
-                     "look grown together; are the smallest things clean rather than a tangle of strokes. Fix what is "
-                     "weakest, keep what already works, and return the whole revised script; it will run at K=1.")
-STUDIO_REVISE_WISH = "What she would like changed: {wish}\nDo that first. "
+STUDIO_REVISE_ASK = ("Here is the headpiece as it stands: the picture is your current script, shrunk on the paper colour. "
+                     "{wish}Return the whole revised script; it will run as the final, K=1.3. After the block, write the "
+                     "two or three short lines for Morry again, in the story's language, about the whole picture as it "
+                     "is now: what you painted (who is doing what to whom) and, if you hid something, where. They sit "
+                     "under the headpiece as its caption, so don't mention what you changed.")
+STUDIO_REVISE_WISH = "What Morry would like changed: {wish}\nChange that, and keep the rest as it is. "
+STUDIO_REVISE_SELF = ("Morry didn't say what to change. Look at it the way the guide's last list says, fix the one thing that "
+                      "is weakest, and keep the rest as it is. ")
 STUDIO_WISH_CHARS = 500
 
 STUDIO_FIX_ASK = """The {stage} run failed. The end of its output:
@@ -5757,11 +5759,10 @@ def _studio_read_tool(arguments: dict) -> str:
 
 
 def _studio_plan(rounds: int, revise: bool = False) -> list[str]:
-    """画几稿就排几稿：第一稿外形，最后一稿成稿，中间都是试看稿。
-    继续修改不用再出外形：少一稿，从试看稿起。"""
-    rounds = max(stories.PAINT_ROUNDS_RANGE[0], min(stories.PAINT_ROUNDS_RANGE[1], int(rounds)))
+    """画几稿就排几稿：第一稿外形，最后一稿成稿，中间都是试看稿。继续修改只改一次，直接出成稿。"""
     if revise:
-        return ["proof"] * (rounds - 2) + ["final"]
+        return ["final"]
+    rounds = max(stories.PAINT_ROUNDS_RANGE[0], min(stories.PAINT_ROUNDS_RANGE[1], int(rounds)))
     return ["shape"] + ["proof"] * (rounds - 2) + ["final"]
 
 
@@ -5777,8 +5778,6 @@ def _studio_rules(rounds: int = stories.DEFAULT_PAINT_ROUNDS, revise: bool = Fal
     if revise:
         start = rules.index("- {rounds} rounds, each a whole script:")
         end = rules.index("\n", start)
-        proofs = ("round 1 is a proof, K=1" if rounds == 2 else
-                  f"rounds 1 to {rounds - 1} are proofs, K=1, each one revised from the last")
         rules = rules[:start] + STUDIO_REVISE_RULES + rules[end:]
     return (rules.replace("{rounds}", str(rounds)).replace("{proofs}", proofs)
             .replace("{shape}", str(limits["shape"])).replace("{proof}", str(limits["proof"]))
@@ -5815,12 +5814,11 @@ def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: 
         parts.append(f"Your script so far:\n```python\n{script}\n```")
     if failure:
         parts.append(STUDIO_FIX_ASK.format(stage=stage, log=failure[-studio.LOG_TAIL:], K=spec["K"]))
-    elif revise and round_no == 1:
+    elif revise:
         wish = " ".join(str(wish or "").split())[:STUDIO_WISH_CHARS]
-        parts.append(STUDIO_REVISE_ASK.format(
-            rounds=rounds, wish=STUDIO_REVISE_WISH.format(wish=wish) if wish else ""))
+        parts.append(STUDIO_REVISE_ASK.format(wish=STUDIO_REVISE_WISH.format(wish=wish) if wish else STUDIO_REVISE_SELF))
     else:
-        key = "again" if stage == "proof" and (round_no > 2 or revise) else stage
+        key = "again" if stage == "proof" and round_no > 2 else stage
         parts.append(STUDIO_NEXT_ASK[key].format(round=round_no, rounds=rounds))
     text = "\n\n".join(parts)
     if not look or failure:
@@ -5900,14 +5898,16 @@ async def _story_paint(story_id: str, revise: bool = False, wish: str = "") -> N
                 script = studio.load_script(story_id)
                 if not script:
                     raise RuntimeError("找不到这张版头的程序，只能重画")
-                stories.story_update(story_id, art_stage="reload", art_round=0, art_rounds=rounds)
-                result = await studio.paint(job, script, "proof")
-                if not result["ok"]:
-                    raise RuntimeError("现在这张重跑没跑通：" + result["log"][-200:])
-                look = result["look"]
-                studio.save_art(story_id, result["draft"], draft=True)
-                version += 1
-                stories.story_update(story_id, art_version=version)
+                look = studio.load_look(story_id)
+                if not look:   # 存预览之前画的那几张：先重跑一遍现在这张给他看
+                    stories.story_update(story_id, art_stage="reload", art_round=0, art_rounds=rounds)
+                    result = await studio.paint(job, script, "proof")
+                    if not result["ok"]:
+                        raise RuntimeError("现在这张重跑没跑通：" + result["log"][-200:])
+                    look = result["look"]
+                    studio.save_art(story_id, result["draft"], draft=True)
+                    version += 1
+                    stories.story_update(story_id, art_version=version)
             index = failures = 0
             while index < rounds:
                 stage = plan[index]
@@ -5935,11 +5935,13 @@ async def _story_paint(story_id: str, revise: bool = False, wish: str = "") -> N
                 if stage != "shape":
                     studio.save_art(story_id, result["art"])
                     studio.save_script(story_id, script)
+                    studio.save_look(story_id, look)
                     have_proof = changed = True
                 version += 1
                 stories.story_update(story_id, art_version=version)
                 index += 1
-            stories.story_update(story_id, art_status="done", art_stage="", art_round=0, art_note=note[:400])
+            stories.story_update(story_id, art_status="done", art_stage="", art_round=0,
+                                 art_note=(note or (old_note if revise else ""))[:400])
         except asyncio.CancelledError:
             stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
                                  art_error="画到一半停下了" + (("，还是原来那张" if revise and not changed else

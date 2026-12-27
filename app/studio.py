@@ -352,6 +352,25 @@ def save_art(story_id: str, data: bytes, draft: bool = False) -> None:
     os.replace(temp, path)
 
 
+def look_path(story_id: str) -> Path:
+    """成稿缩小在纸色上的那张（沙盒里拆出来的 JPEG）：继续修改时给他看现在这张。"""
+    return art_path(story_id).with_name(art_path(story_id).stem + "-look.jpg")
+
+
+def save_look(story_id: str, data: bytes) -> None:
+    ART_DIR.mkdir(parents=True, exist_ok=True)
+    temp = look_path(story_id).with_suffix(".part")
+    temp.write_bytes(data)
+    os.replace(temp, look_path(story_id))
+
+
+def load_look(story_id: str) -> bytes:
+    try:
+        return look_path(story_id).read_bytes()
+    except OSError:
+        return b""
+
+
 def save_script(story_id: str, script: str) -> None:
     """留着画这张的程序：以后想「一笔一笔画出来」回放，或者看看哪里画坏了。"""
     ART_DIR.mkdir(parents=True, exist_ok=True)
@@ -371,6 +390,7 @@ def drop_art(story_id: str) -> None:
     for draft in (False, True):
         art_path(story_id, draft).unlink(missing_ok=True)
     art_path(story_id).with_suffix(".py").unlink(missing_ok=True)
+    look_path(story_id).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- 他看引擎

@@ -2118,8 +2118,7 @@ html[data-theme="dark"] .composer {
     font-variant-numeric: tabular-nums; }
   .st-player .st-pl-bar { height: 3px; border-radius: 999px; background: var(--line); margin-top: 6px; overflow: hidden; }
   .st-player .st-pl-bar i { display: block; height: 100%; width: 0; background: var(--sage); transition: width .4s; }
-  .st-foot { font-size: 12px; color: var(--dim); line-height: 1.7; margin: 26px 4px 6px;
-    border-top: 1px solid var(--line); padding-top: 14px; }
+  .st-facts .st-fact-v { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   /* 版头：透明底的厚油彩，直接落在页面上，跟标题像印在同一张纸上。画着的时候垫一张半透明的草稿。 */
   .st-art { position: relative; aspect-ratio: 2640 / 930; margin: 2px -6px 4px; }
   .st-art img { display: block; width: 100%; height: 100%; object-fit: contain;
@@ -12956,7 +12955,6 @@ async function stRenderStory(first) {
   } else if (busy) {
     stBody.appendChild(stEl('div', 'st-wait', s.status === 'queued' ? '他来了…' : '他在想这个故事讲什么、怎么收尾…'));
   }
-  if (!busy) stBody.appendChild(stFoot(s));
   stBody.scrollTop = keep;
   stPlayerMark();
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
@@ -12988,9 +12986,12 @@ function stArt(s) {
     const stage = ST_ART_STAGE[s.art_stage];
     const text = s.art_status === 'queued' ? '版头排着队…'
       : s.art_stage === 'reload' ? '他在看现在这张…'
+      : s.art_rounds === 1 ? '他在改版头…'
       : '他在画版头' + (stage && s.art_round ? ' · 第 ' + s.art_round + ' / ' + (s.art_rounds || 3) + ' 稿：' + stage : '…');
     if (!v) { box.appendChild(stEl('div', 'st-art-tx', text)); return [box]; }
-    box.appendChild(stArtImg(url + '?draft=1&v=' + v, ''));
+    const img = stArtImg(url + '?draft=1&v=' + v, '');
+    img.onerror = () => { img.onerror = null; img.src = url + '?v=' + v; };   // 还没有草图（继续修改时）就先放现在这张
+    box.appendChild(img);
     return [box, stEl('div', 'st-art-cap', text)];
   }
   const out = [];
@@ -13050,6 +13051,7 @@ async function stStoryMenu(id) {
       stBody.appendChild(row);
     }
   }
+  stFacts(s).forEach(node => stBody.appendChild(node));
   const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
   const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
   del.onclick = async () => {
@@ -13063,18 +13065,36 @@ async function stStoryMenu(id) {
   stBody.appendChild(row);
 }
 
-function stFoot(s) {
-  const foot = stEl('div', 'st-foot');
+// 这篇写的时候带了什么：一样一行，右边是数。
+function stFacts(s) {
   const r = s.report || {};
-  const names = (r.chips || []).map(k => (ST_CHIPS.find(c => c[0] === k) || [k, k])[1]);
-  const bits = [];
-  if (names.length) bits.push('这篇带了：' + names.map(n => n === '聊天记录' && r.recent_total != null
-    ? n + ' ' + r.recent_kept + ' 条' + (r.recent_dropped ? '（省掉 ' + r.recent_dropped + ' 条）' : '') : n).join(' · '));
-  else if (r.total) bits.push('这篇没带额外的上下文');
-  if (r.total) bits.push('约 ' + Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString() + ' tokens');
-  if (s.minutes) bits.push('照「听 ' + s.minutes + ' 分钟」写');
-  foot.textContent = bits.join('。');
-  return foot;
+  const out = [];
+  const card = stEl('div', 'hcard st-facts');
+  const row = (name, value) => {
+    const line = stEl('div', 'hrow');
+    line.append(stEl('span', 'tx', name), stEl('span', 'st-fact-v', value || ''));
+    card.appendChild(line);
+  };
+  (r.chips || []).forEach(k => {
+    const name = (ST_CHIPS.find(c => c[0] === k) || [k, k])[1];
+    if (k === 'recent' && r.recent_total != null)
+      row(name, r.recent_kept + ' 条' + (r.recent_dropped ? ' · 省掉 ' + r.recent_dropped : ''));
+    else row(name, '');
+  });
+  if (card.children.length) out.push(stEl('div', 'hsect', '上下文'), card);
+  const sum = stEl('div', 'hcard st-facts');
+  if (r.total) {
+    const line = stEl('div', 'hrow');
+    line.append(stEl('span', 'tx', 'Tokens'), stEl('span', 'st-fact-v', Number(r.total).toLocaleString() + ' / ' + Number(r.budget).toLocaleString()));
+    sum.appendChild(line);
+  }
+  if (s.minutes) {
+    const line = stEl('div', 'hrow');
+    line.append(stEl('span', 'tx', '听多久'), stEl('span', 'st-fact-v', s.minutes + ' 分钟'));
+    sum.appendChild(line);
+  }
+  if (sum.children.length) out.push(stEl('div', 'hsect', '写的时候'), sum);
+  return out;
 }
 
 /* ---- 朗读：一个 Audio 来回换 src（锁屏后也能接着放），当前一段开始放就去取下一段 ---- */
