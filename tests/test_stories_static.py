@@ -18,11 +18,12 @@ class StoriesStaticTest(unittest.TestCase):
             self.assertIn(route, self.html)
 
     def test_slips_pick_language_and_context(self):
-        for text in ("这篇带哪些上下文", "他的口吻", "我们的事", "最近聊的", "翻记忆卡", "接着上一篇", "English"):
+        for text in ("这篇带哪些上下文", "['voice', '指令']", "['summary', '摘要']", "['recent', '聊天记录']",
+                     "['memory', '记忆卡']", "['previous', '连载']", "English"):
             self.assertIn(text, self.html)
 
     def test_settings_hold_the_defaults(self):
-        for text in ("写故事的设置", "听多久", "上下文预算", "默认语言", "默认带哪些上下文"):
+        for text in ("'默认设置'", "听多久", "上下文预算", "'hsect', '语言'", "'hsect', '上下文'"):
             self.assertIn(text, self.html)
 
     def test_voice_lets_her_pick_instructions(self):
@@ -34,8 +35,8 @@ class StoriesStaticTest(unittest.TestCase):
             self.assertIn(text, self.html)
 
     def test_headpiece_sits_above_the_title_and_can_be_repainted(self):
-        for text in ("'/paint'", "'/art'", "?draft=1", "他在画版头", "重画版头", "画一张版头", "版头画室",
-                     "'/studio?force=1'", "docs/studio.md"):
+        for text in ("'/paint'", "'/art'", "?draft=1", "他在画版头", "重画版头", "画一张版头", "画室装好了",
+                     "'/studio?force=1'", "stSetBtn.style.visibility = view === 'shelf'"):
             self.assertIn(text, self.html)
         render = self.html.split("async function stRenderStory(", 1)[1].split("\nfunction stFoot(", 1)[0]
         self.assertLess(render.index("stArt(s)"), render.index("nkHead("))
