@@ -125,6 +125,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
     private var pages: [StoryPageController] = []
+    /// 每页的背面：卷起来时看到的是纸，不是系统那层发白的透影。
+    private var backs: [PageBackController] = []
     private var current = 0
 
     private var story: Story?
@@ -148,14 +150,17 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private let centerTap = UITapGestureRecognizer()
     private var chromeShown = false
     private let topBar = UIHostingController(rootView: BookTopBar(remaining: "", onClose: {}))
-    private let menu = UIHostingController(rootView: AnyView(EmptyView()))
-    private var menuToken = 0
+    private let menuButton = UIHostingController(rootView: BookMenuButton(open: false, onTap: {}))
+    private let menuRows = UIHostingController(rootView: BookMenuRows(onStory: {}, onReading: {}))
+    private var menuOpen = false
     private var topBarTop: NSLayoutConstraint?
     private var menuBottom: NSLayoutConstraint?
 
     // 悬浮球
     private let ballModel = ReadingBallModel()
-    private lazy var ball = UIHostingController(rootView: ReadingBall(model: ballModel))
+    private lazy var ball = UIHostingController(rootView: ReadingBallOrb(model: ballModel))
+    private lazy var panel = UIHostingController(rootView: ReadingBallPanel(model: ballModel))
+    private var panelBeside: NSLayoutConstraint?
     private var ballLeading: NSLayoutConstraint?
     private var ballTrailing: NSLayoutConstraint?
     private var ballY: NSLayoutConstraint?
@@ -173,13 +178,13 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
         pager.dataSource = self
         pager.delegate = self
-        pager.isDoubleSided = false
+        pager.isDoubleSided = true
         addChild(pager)
         pager.view.frame = view.bounds
         pager.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(pager.view)
         pager.didMove(toParent: self)
-        // 点中间不翻页（留给叫出按钮），按钮出来的时候整个都不翻。
+        // 点中间不翻页（留给叫出按钮）。
         // 卷页原来的手势代理（系统自己判断前后还有没有页）记下来，我们只在它前面多拦几种情况，其余都问它。
         for gesture in pager.gestureRecognizers {
             if let original = gesture.delegate { pagerDelegates[ObjectIdentifier(gesture)] = original }
@@ -295,6 +300,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         } while glyphEnd < total && made.count < 400
         made.forEach { $0.count = made.count }
         pages = made
+        backs = made.map { PageBackController(index: $0.index, geometry: geometry, dark: dark) }
 
         // 第一页可能整页都是标题和版头（没有字），一开始就停在它上面。
         current = anchor == 0 ? 0 : page(containing: anchor)
@@ -302,7 +308,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let shown = highlighted
         highlighted = -1
         paint(shown)
-        pager.setViewControllers([pages[current]], direction: .forward, animated: false)
+        pager.setViewControllers([pages[current], backs[current]], direction: .forward, animated: false)
         updateChrome()
     }
 
@@ -371,7 +377,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
         current = page
-        pager.setViewControllers([pages[page]], direction: direction, animated: animate)
+        pager.setViewControllers([pages[page], backs[page]], direction: direction, animated: animate)
         updateChrome()
     }
 
@@ -387,8 +393,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     private func pressed(at character: Int) {
-        guard !chromeShown,
-              let para = paraRanges.firstIndex(where: { NSLocationInRange(character, $0) || NSMaxRange($0) == character })
+        setChrome(false)
+        guard let para = paraRanges.firstIndex(where: { NSLocationInRange(character, $0) || NSMaxRange($0) == character })
         else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         paint(para)
@@ -399,14 +405,18 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     func pageViewController(_ controller: UIPageViewController,
                             viewControllerBefore viewController: UIViewController) -> UIViewController? {
+        if let back = viewController as? PageBackController { return pages.indices.contains(back.index) ? pages[back.index] : nil }
         guard let page = viewController as? StoryPageController, page.index > 0 else { return nil }
-        return pages[page.index - 1]
+        return backs[page.index - 1]
     }
 
     func pageViewController(_ controller: UIPageViewController,
                             viewControllerAfter viewController: UIViewController) -> UIViewController? {
+        if let back = viewController as? PageBackController {
+            return back.index + 1 < pages.count ? pages[back.index + 1] : nil
+        }
         guard let page = viewController as? StoryPageController, page.index + 1 < pages.count else { return nil }
-        return pages[page.index + 1]
+        return backs[page.index]
     }
 
     func pageViewController(_ controller: UIPageViewController,
@@ -420,6 +430,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if completed, let page = controller.viewControllers?.first as? StoryPageController {
             current = page.index
             updateChrome()
+            // 翻过一页，按钮收起来。
+            setChrome(false)
         }
     }
 
@@ -429,10 +441,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if gestureRecognizer === centerTap {
             // 点在按钮、菜单、球上的，交给它们自己。
             guard let touched = touch.view else { return true }
-            return ![topBar.view, menu.view, ball.view].contains { $0 != nil && touched.isDescendant(of: $0!) }
+            return ![topBar.view, menuButton.view, menuRows.view, ball.view, panel.view]
+                .contains { $0 != nil && touched.isDescendant(of: $0!) }
         }
-        // 卷页自己的手势：按钮出来的时候不翻；点中间那一条也不翻。
-        if chromeShown { return false }
+        // 卷页自己的手势：点中间那一条不翻（按钮出来的时候照样能翻，翻完按钮收起）。
         if gestureRecognizer is UITapGestureRecognizer && isMiddle(touch.location(in: view)) { return false }
         return pagerDelegates[ObjectIdentifier(gestureRecognizer)]?
             .gestureRecognizer?(gestureRecognizer, shouldReceive: touch) ?? true
@@ -479,7 +491,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     private func setUpChrome() {
-        for host in [topBar, menu] as [UIViewController] {
+        for host in [topBar, menuButton, menuRows] as [UIViewController] {
             addChild(host)
             host.view.backgroundColor = .clear
             host.view.translatesAutoresizingMaskIntoConstraints = false
@@ -488,9 +500,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             view.addSubview(host.view)
             host.didMove(toParent: self)
         }
-        menu.sizingOptions = .intrinsicContentSize
+        menuButton.sizingOptions = .intrinsicContentSize
+        menuRows.sizingOptions = .intrinsicContentSize
         let top = topBar.view.topAnchor.constraint(equalTo: view.topAnchor, constant: insets.top)
-        let bottom = menu.view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -(max(insets.bottom, 12) + 6))
+        let bottom = menuButton.view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -(max(insets.bottom, 12) + 6))
         topBarTop = top
         menuBottom = bottom
         NSLayoutConstraint.activate([
@@ -498,36 +511,63 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             topBar.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             top,
             topBar.view.heightAnchor.constraint(equalToConstant: 56),
-            menu.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            menuButton.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             bottom,
+            menuRows.view.trailingAnchor.constraint(equalTo: menuButton.view.trailingAnchor),
+            menuRows.view.bottomAnchor.constraint(equalTo: menuButton.view.topAnchor, constant: -10),
         ])
-        resetMenu()
+        menuRows.rootView = BookMenuRows(
+            onStory: { [weak self] in
+                self?.setChrome(false)
+                self?.onSettings?()
+            },
+            onReading: { [weak self] in
+                self?.setChrome(false)
+                self?.showReadingSettings()
+            })
+        setMenu(false, animated: false)
     }
 
-    private func resetMenu() {
-        menuToken += 1
-        menu.rootView = AnyView(BookMenu(onSettings: { [weak self] in
-            self?.setChrome(false)
-            self?.onSettings?()
-        }).id(menuToken))
+    /// 右下角的菜单：几行从按钮那里往上长出来，收的时候原路回去，收得比开快。
+    private func setMenu(_ open: Bool, animated: Bool = true) {
+        menuOpen = open
+        menuButton.rootView = BookMenuButton(open: open, onTap: { [weak self] in
+            guard let self else { return }
+            self.setMenu(!self.menuOpen)
+        })
+        menuRows.view.isUserInteractionEnabled = open
+        Reveal.set(menuRows.view, shown: open, offset: CGPoint(x: 10, y: 16), animated: animated)
     }
 
     private func setChrome(_ shown: Bool) {
         guard shown != chromeShown else { return }
         chromeShown = shown
-        if !shown { resetMenu() }
+        if !shown { setMenu(false) }
         updateChrome()
-        for host in [topBar.view, menu.view] {
+        for host in [topBar.view, menuButton.view] {
             host?.isUserInteractionEnabled = shown
         }
         let animate = { [self] in
             topBar.view.alpha = shown ? 1 : 0
-            menu.view.alpha = shown ? 1 : 0
+            menuButton.view.alpha = shown ? 1 : 0
         }
         if UIAccessibility.isReduceMotionEnabled { animate() } else {
-            UIView.animate(withDuration: shown ? 0.2 : 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
+            UIView.animate(withDuration: shown ? 0.22 : 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
                            animations: animate)
         }
+    }
+
+    private func showReadingSettings() {
+        let sheet = UIHostingController(rootView: ReadingSettingsSheet(onChange: { [weak self] in
+            self?.needsLayout = true
+            self?.view.setNeedsLayout()
+        }))
+        sheet.view.backgroundColor = UIColor(Theme.background)
+        if let controller = sheet.sheetPresentationController {
+            controller.detents = [.custom { _ in 190 }]
+            controller.prefersGrabberVisible = true
+        }
+        present(sheet, animated: true)
     }
 
     private func updateChrome() {
@@ -539,12 +579,17 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     // MARK: 悬浮球
 
     private func setUpBall() {
-        addChild(ball)
-        ball.view.backgroundColor = .clear
-        ball.view.translatesAutoresizingMaskIntoConstraints = false
+        for host in [ball, panel] as [UIViewController] {
+            addChild(host)
+            host.view.backgroundColor = .clear
+            host.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(host.view)
+            host.didMove(toParent: self)
+        }
         ball.sizingOptions = .intrinsicContentSize
-        view.addSubview(ball.view)
-        ball.didMove(toParent: self)
+        panel.sizingOptions = .intrinsicContentSize
+        panel.view.alpha = 0
+        panel.view.isUserInteractionEnabled = false
 
         let defaults = UserDefaults.standard
         let right = defaults.object(forKey: "storyBallRight") as? Bool ?? true
@@ -553,12 +598,30 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         ballTrailing = ball.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10)
         ballY = ball.view.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 0)
         ballY?.isActive = true
+        panel.view.centerYAnchor.constraint(equalTo: ball.view.centerYAnchor).isActive = true
         ballModel.right = right
         (right ? ballTrailing : ballLeading)?.isActive = true
+        placePanel()
         ballModel.yFraction = y
+        ballModel.onExpand = { [weak self] open in self?.setPanel(open) }
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(draggedBall(_:)))
         ball.view.addGestureRecognizer(pan)
+    }
+
+    /// 播放条放在球朝屏幕中间的那一边。
+    private func placePanel() {
+        panelBeside?.isActive = false
+        panelBeside = ballModel.right
+            ? panel.view.trailingAnchor.constraint(equalTo: ball.view.leadingAnchor, constant: -8)
+            : panel.view.leadingAnchor.constraint(equalTo: ball.view.trailingAnchor, constant: 8)
+        panelBeside?.isActive = true
+    }
+
+    /// 播放条从球那边长出来：球不动，条淡入、从球的方向挪过来一点；收回去走原路，比出来快。
+    private func setPanel(_ open: Bool) {
+        panel.view.isUserInteractionEnabled = open
+        Reveal.set(panel.view, shown: open, offset: CGPoint(x: ballModel.right ? 18 : -18, y: 0))
     }
 
     override func viewWillLayoutSubviews() {
@@ -578,6 +641,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         switch gesture.state {
         case .began:
             ballModel.expanded = false
+            // 记住按在球的哪儿，拖的时候球跟着手指，不会一下跳到手指正中。
             ballDragOffset = CGPoint(x: point.x - ballView.center.x, y: point.y - ballView.center.y)
             if ballDragOffset == .zero { ballDragOffset = CGPoint(x: 0.01, y: 0) }
             ballLeading?.isActive = false
@@ -588,24 +652,60 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             ballLeading?.constant = point.x - ballDragOffset.x - ballView.bounds.width / 2
             ballY?.constant = point.y - ballDragOffset.y
         default:
-            // 松手：贴到近的那一边，记住位置。
-            let right = ballView.center.x > view.bounds.width / 2
-            let y = clampedBallY(ballY?.constant ?? 0)
+            // 松手：按甩出去的速度估一个落点，贴到离落点近的那一边，速度接着带进回弹里。
+            let velocity = gesture.velocity(in: view)
+            let projected = ballView.center.x + Reveal.project(velocity.x)
+            let right = projected > view.bounds.width / 2
+            let y = clampedBallY((ballY?.constant ?? 0) + Reveal.project(velocity.y) * 0.35)
             ballDragOffset = .zero
             ballModel.right = right
             ballModel.yFraction = y / max(view.bounds.height, 1)
             UserDefaults.standard.set(right, forKey: "storyBallRight")
             UserDefaults.standard.set(ballModel.yFraction, forKey: "storyBallY")
+            let targetX = right ? view.bounds.width - 10 - ballView.bounds.width / 2 : 10 + ballView.bounds.width / 2
+            let distance = targetX - ballView.center.x
+            let springVelocity = abs(distance) > 1 ? velocity.x / distance : 0
             ballLeading?.isActive = false
             ballLeading?.constant = 10
             (right ? ballTrailing : ballLeading)?.isActive = true
             ballY?.constant = y
+            placePanel()
             let settle = { self.view.layoutIfNeeded() }
             if UIAccessibility.isReduceMotionEnabled { settle() } else {
-                UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.4,
-                               options: [.allowUserInteraction], animations: settle)
+                UIView.animate(springDuration: 0.42, bounce: 0.12, initialSpringVelocity: min(max(springVelocity, -8), 8),
+                               delay: 0, options: [.allowUserInteraction], animations: settle)
             }
         }
+    }
+}
+
+/// 出现、收起的统一做法：出来用不回弹的弹簧（damping 1，约 0.38 秒），收回去 0.18 秒 ease-out；
+/// 从触发它的那边挪过来一点、稍微小一点开始。减弱动态效果时只淡入淡出。
+enum Reveal {
+    static func set(_ view: UIView, shown: Bool, offset: CGPoint, animated: Bool = true) {
+        let hidden = CGAffineTransform(translationX: offset.x, y: offset.y).scaledBy(x: 0.95, y: 0.95)
+        let reduce = UIAccessibility.isReduceMotionEnabled
+        if shown && view.alpha < 0.01 { view.transform = reduce ? .identity : hidden }
+        let changes = {
+            view.alpha = shown ? 1 : 0
+            view.transform = shown || reduce ? .identity : hidden
+        }
+        guard animated else { changes(); return }
+        if reduce {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState],
+                           animations: changes)
+        } else if shown {
+            UIView.animate(springDuration: 0.38, bounce: 0, initialSpringVelocity: 0, delay: 0,
+                           options: [.allowUserInteraction, .beginFromCurrentState], animations: changes)
+        } else {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState],
+                           animations: changes)
+        }
+    }
+
+    /// 甩出去会滑多远（跟系统滚动减速一样的算法）。
+    static func project(_ velocity: CGFloat, deceleration: CGFloat = 0.998) -> CGFloat {
+        velocity / 1000 * deceleration / (1 - deceleration)
     }
 }
 
@@ -699,61 +799,12 @@ final class StoryPageController: UIViewController {
         view.addSubview(number)
     }
 
-    /// 四周微暗、左边装订处一道阴影、两道金线、四角卷草。
     private func drawPaper() {
-        let bounds = CGRect(origin: .zero, size: geometry.size)
-        let edge = BookStyle.edge(dark).cgColor
-        let vignette = CAGradientLayer()
-        vignette.type = .radial
-        vignette.frame = bounds
-        vignette.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, edge]
-        vignette.locations = [0, 0.62, 1]
-        vignette.startPoint = CGPoint(x: 0.55, y: 0.5)
-        vignette.endPoint = CGPoint(x: 1.15, y: 1.02)
-        view.layer.addSublayer(vignette)
-
-        let gutter = CAGradientLayer()
-        gutter.frame = CGRect(x: 0, y: 0, width: bounds.width * 0.08, height: bounds.height)
-        gutter.colors = [edge, UIColor.clear.cgColor]
-        gutter.startPoint = CGPoint(x: 0, y: 0.5)
-        gutter.endPoint = CGPoint(x: 1, y: 0.5)
-        view.layer.addSublayer(gutter)
-
-        let gold = BookStyle.gold(dark)
-        let frame = geometry.frame
-        for (rect, alpha) in [(frame, 0.55), (frame.insetBy(dx: 5, dy: 5), 0.35)] {
-            let line = CAShapeLayer()
-            line.path = UIBezierPath(rect: rect).cgPath
-            line.fillColor = nil
-            line.strokeColor = gold.withAlphaComponent(alpha).cgColor
-            line.lineWidth = 1
-            view.layer.addSublayer(line)
-        }
-        let corners: [(CGPoint, CGFloat, CGFloat)] = [
-            (CGPoint(x: frame.minX - 6, y: frame.minY - 6), 1, 1),
-            (CGPoint(x: frame.maxX + 6, y: frame.minY - 6), -1, 1),
-            (CGPoint(x: frame.minX - 6, y: frame.maxY + 6), 1, -1),
-            (CGPoint(x: frame.maxX + 6, y: frame.maxY + 6), -1, -1),
-        ]
-        for (origin, sx, sy) in corners {
-            let flourish = CAShapeLayer()
-            flourish.path = Self.flourish
-            flourish.fillColor = nil
-            flourish.strokeColor = gold.cgColor
-            flourish.lineWidth = 1.2
-            flourish.lineCap = .round
-            flourish.setAffineTransform(CGAffineTransform(translationX: origin.x, y: origin.y).scaledBy(x: sx, y: sy))
-            view.layer.addSublayer(flourish)
-            let dots = CAShapeLayer()
-            dots.path = Self.flourishDots
-            dots.fillColor = gold.cgColor
-            dots.setAffineTransform(flourish.affineTransform())
-            view.layer.addSublayer(dots)
-        }
+        PaperDecor.draw(on: view.layer, geometry: geometry, dark: dark, back: false)
     }
 
     /// 一个角的卷草（46×46，原点在角上）。
-    private static let flourish: CGPath = {
+    static let flourish: CGPath = {
         let p = UIBezierPath()
         p.move(to: CGPoint(x: 12, y: 30)); p.addCurve(to: CGPoint(x: 30, y: 12), controlPoint1: CGPoint(x: 12, y: 18), controlPoint2: CGPoint(x: 18, y: 12))
         p.move(to: CGPoint(x: 30, y: 12))
@@ -768,7 +819,7 @@ final class StoryPageController: UIViewController {
         return p.cgPath
     }()
 
-    private static let flourishDots: CGPath = UIBezierPath(ovalIn: CGRect(x: 12.2, y: 12.2, width: 3.6, height: 3.6)).cgPath
+    static let flourishDots: CGPath = UIBezierPath(ovalIn: CGRect(x: 12.2, y: 12.2, width: 3.6, height: 3.6)).cgPath
 
     /// 第一个字的方框：粉底、一圈纸色、一道金线，字是金的。
     private func makeCapital(_ letter: String) -> UIView {
@@ -861,6 +912,87 @@ final class StoryPageController: UIViewController {
     }
 }
 
+/// 纸上的装饰：书页和背面共用。
+enum PaperDecor {
+    /// 四周微暗、装订处一道阴影（阅读设置里能关）、两道金线、四角卷草。背面装订处在右边。
+    static func draw(on layer: CALayer, geometry: PageGeometry, dark: Bool, back: Bool) {
+        let defaults = UserDefaults.standard
+        let bounds = CGRect(origin: .zero, size: geometry.size)
+        let edge = BookStyle.edge(dark).cgColor
+        let vignette = CAGradientLayer()
+        vignette.type = .radial
+        vignette.frame = bounds
+        vignette.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, edge]
+        vignette.locations = [0, 0.62, 1]
+        vignette.startPoint = CGPoint(x: 0.55, y: 0.5)
+        vignette.endPoint = CGPoint(x: 1.15, y: 1.02)
+        if defaults.object(forKey: ReadingSettingsSheet.vignetteKey) as? Bool ?? true { layer.addSublayer(vignette) }
+
+        let gutter = CAGradientLayer()
+        let gutterWidth = bounds.width * 0.08
+        gutter.frame = CGRect(x: back ? bounds.width - gutterWidth : 0, y: 0, width: gutterWidth, height: bounds.height)
+        gutter.colors = back ? [UIColor.clear.cgColor, edge] : [edge, UIColor.clear.cgColor]
+        gutter.startPoint = CGPoint(x: 0, y: 0.5)
+        gutter.endPoint = CGPoint(x: 1, y: 0.5)
+        if defaults.object(forKey: ReadingSettingsSheet.gutterKey) as? Bool ?? true { layer.addSublayer(gutter) }
+
+        let gold = BookStyle.gold(dark)
+        let frame = geometry.frame
+        for (rect, alpha) in [(frame, 0.55), (frame.insetBy(dx: 5, dy: 5), 0.35)] {
+            let line = CAShapeLayer()
+            line.path = UIBezierPath(rect: rect).cgPath
+            line.fillColor = nil
+            line.strokeColor = gold.withAlphaComponent(alpha).cgColor
+            line.lineWidth = 1
+            layer.addSublayer(line)
+        }
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: frame.minX - 6, y: frame.minY - 6), 1, 1),
+            (CGPoint(x: frame.maxX + 6, y: frame.minY - 6), -1, 1),
+            (CGPoint(x: frame.minX - 6, y: frame.maxY + 6), 1, -1),
+            (CGPoint(x: frame.maxX + 6, y: frame.maxY + 6), -1, -1),
+        ]
+        for (origin, sx, sy) in corners {
+            let flourish = CAShapeLayer()
+            flourish.path = StoryPageController.flourish
+            flourish.fillColor = nil
+            flourish.strokeColor = gold.cgColor
+            flourish.lineWidth = 1.2
+            flourish.lineCap = .round
+            flourish.setAffineTransform(CGAffineTransform(translationX: origin.x, y: origin.y).scaledBy(x: sx, y: sy))
+            layer.addSublayer(flourish)
+            let dots = CAShapeLayer()
+            dots.path = StoryPageController.flourishDots
+            dots.fillColor = gold.cgColor
+            dots.setAffineTransform(flourish.affineTransform())
+            layer.addSublayer(dots)
+        }
+    }
+
+}
+
+/// 一页的背面：只有纸、边框和花饰，卷起来的时候看得见。
+final class PageBackController: UIViewController {
+    let index: Int
+    private let geometry: PageGeometry
+    private let dark: Bool
+
+    init(index: Int, geometry: PageGeometry, dark: Bool) {
+        self.index = index
+        self.geometry = geometry
+        self.dark = dark
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BookStyle.paper(dark)
+        PaperDecor.draw(on: view.layer, geometry: geometry, dark: dark, back: true)
+    }
+}
+
 // MARK: - 点中间叫出来的
 
 /// 顶上：还剩几页，右上角 ✕。
@@ -888,7 +1020,7 @@ struct BookTopBar: View {
                         .background(Circle().fill(.regularMaterial))
                         .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
                 }
-                .buttonStyle(BedtimePressStyle())
+                .buttonStyle(SoftPressStyle())
                 .accessibilityLabel("关闭")
             }
             .padding(.horizontal, 16)
@@ -896,29 +1028,44 @@ struct BookTopBar: View {
     }
 }
 
-/// 右下角的菜单：点开往上展开几行。以后字体、字号也放这里。
-struct BookMenu: View {
-    let onSettings: () -> Void
-    @State private var open = false
+/// 按下去轻轻缩一点，用不回弹的弹簧，按住和松开都跟着手指。
+struct SoftPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 1), value: configuration.isPressed)
+    }
+}
+
+/// 右下角的菜单按钮。
+struct BookMenuButton: View {
+    let open: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: open ? "xmark" : "line.3.horizontal")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(.regularMaterial))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        }
+        .buttonStyle(SoftPressStyle())
+        .accessibilityLabel(open ? "收起菜单" : "菜单")
+    }
+}
+
+/// 菜单展开的几行：本篇设置（这篇故事的版头、带了什么、删掉），阅读设置（怎么看：阴影，以后字体字号）。
+struct BookMenuRows: View {
+    let onStory: () -> Void
+    let onReading: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            if open {
-                row("这一篇的设置", icon: "slider.horizontal.3", action: onSettings)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-            }
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) { open.toggle() }
-            } label: {
-                Image(systemName: open ? "xmark" : "line.3.horizontal")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(.regularMaterial))
-                    .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-            }
-            .buttonStyle(BedtimePressStyle())
-            .accessibilityLabel(open ? "收起菜单" : "菜单")
+            row("本篇设置", icon: "book.closed", action: onStory)
+            row("阅读设置", icon: "textformat.size", action: onReading)
         }
     }
 
@@ -931,11 +1078,40 @@ struct BookMenu: View {
             }
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 18)
-            .frame(width: 230, height: 50)
+            .frame(width: 220, height: 50)
             .background(Capsule().fill(.regularMaterial))
             .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
         }
-        .buttonStyle(BedtimePressStyle())
+        .buttonStyle(SoftPressStyle())
+    }
+}
+
+/// 阅读设置：怎么看这本书。以后字体、字号也放这里。
+struct ReadingSettingsSheet: View {
+    static let gutterKey = "storyBookGutter"
+    static let vignetteKey = "storyBookVignette"
+    @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
+    @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
+    let onChange: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("阅读设置")
+                .font(.system(size: 20, design: .serif))
+                .foregroundStyle(Theme.text)
+                .padding(.bottom, 14)
+            Toggle("书脊阴影", isOn: $gutter).padding(.vertical, 10)
+            Divider()
+            Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 16))
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        .padding(.horizontal, 24)
+        .padding(.top, 26)
+        .onChange(of: gutter) { onChange() }
+        .onChange(of: vignette) { onChange() }
     }
 }
 
@@ -944,62 +1120,45 @@ struct BookMenu: View {
 final class ReadingBallModel: ObservableObject {
     @Published var story: Story?
     @Published var right = true
-    @Published var expanded = false
+    @Published var expanded = false {
+        didSet { if expanded != oldValue { onExpand?(expanded) } }
+    }
     var yFraction: Double = 0.72
+    var onExpand: ((Bool) -> Void)?
 }
 
-/// 朗读的悬浮球：读的时候里面的竖条跟着声音跳；点一下展开成播放 / 暂停和进度，几秒不碰自己收回。
-struct ReadingBall: View {
+/// 朗读的悬浮球：读的时候里面的竖条跟着声音跳。点一下，播放条从它旁边长出来；球自己不动。
+struct ReadingBallOrb: View {
     @ObservedObject var model: ReadingBallModel
     @ObservedObject private var player = StoryPlayer.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var touched = 0
 
     private var current: Bool { model.story.map { player.isCurrent($0.id) } ?? false }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if model.right {
-                if model.expanded { panel }
-                orb
-            } else {
-                orb
-                if model.expanded { panel }
-            }
-        }
-        .padding(model.expanded ? 5 : 0)
-        .background {
-            if model.expanded {
-                Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-            }
-        }
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: model.expanded)
-        .task(id: "\(model.expanded)-\(touched)") {
-            guard model.expanded else { return }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if !Task.isCancelled { model.expanded = false }
-        }
-    }
-
-    private var orb: some View {
         Button {
             model.expanded.toggle()
         } label: {
             Bars(active: current && player.playing && !player.loading, waiting: current && player.loading,
                  still: reduceMotion)
                 .frame(width: 52, height: 52)
-                .background {
-                    if !model.expanded {
-                        Circle().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-                    }
-                }
+                .background(Circle().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3))
                 .contentShape(Circle())
         }
-        .buttonStyle(BedtimePressStyle())
+        .buttonStyle(SoftPressStyle())
         .accessibilityLabel(model.expanded ? "收起朗读" : "朗读")
     }
+}
 
-    private var panel: some View {
+/// 球旁边的播放条：播放 / 暂停、读到哪、进度。5 秒不碰自己收回。
+struct ReadingBallPanel: View {
+    @ObservedObject var model: ReadingBallModel
+    @ObservedObject private var player = StoryPlayer.shared
+    @State private var touched = 0
+
+    private var current: Bool { model.story.map { player.isCurrent($0.id) } ?? false }
+
+    var body: some View {
         HStack(spacing: 12) {
             Button {
                 touched += 1
@@ -1008,10 +1167,11 @@ struct ReadingBall: View {
                 Image(systemName: current && player.loading ? "ellipsis" : (current && player.playing ? "pause.fill" : "play.fill"))
                     .font(.system(size: 15))
                     .foregroundStyle(Theme.background)
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
                     .background(Circle().fill(Theme.text))
             }
-            .buttonStyle(BedtimePressStyle())
+            .buttonStyle(SoftPressStyle())
             .accessibilityLabel(current && player.playing ? "暂停" : "朗读")
             VStack(alignment: .leading, spacing: 7) {
                 Text(lineText)
@@ -1028,8 +1188,15 @@ struct ReadingBall: View {
             }
             .frame(width: 140)
         }
-        .padding(.horizontal, 4)
-        .transition(.opacity)
+        .padding(.leading, 6)
+        .padding(.trailing, 16)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3))
+        .task(id: "\(model.expanded)-\(touched)") {
+            guard model.expanded else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { model.expanded = false }
+        }
     }
 
     private var lineText: String {
