@@ -74,11 +74,24 @@ enum BookStyle {
     }
 
     // 字：英文标题 IM Fell，正文 EB Garamond；中文用宋体（系统里没装就先下载，下好之前用系统字）。
-    static func title(_ zh: Bool) -> UIFont { zh ? Songti.font(27) : font("IM_FELL_English_Roman", 30) }
-    static func body(_ zh: Bool) -> UIFont { zh ? Songti.font(17.5) : font("EBGaramond-Regular", 18.5) }
-    static func caption(_ zh: Bool) -> UIFont { zh ? Songti.font(13.5) : font("EBGaramond-Italic", 14.5, italic: true) }
-    static func meta(_ zh: Bool) -> UIFont { zh ? Songti.font(12.5) : font("IM_FELL_English_SC", 13.5) }
-    static func capital(_ zh: Bool) -> UIFont { zh ? Songti.font(34) : font("IM_FELL_English_Roman", 46) }
+    // 正文的字体、字号、行距跟着阅读设置；标题、页码这些照旧。
+    static func title(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(27) : font("IM_FELL_English_Roman", 30) }
+    static func body(_ zh: Bool) -> UIFont {
+        let size = (zh ? 17.5 : 18.5) + ReadingFont.sizeStep
+        return zh ? ReadingFont.zh.font(size) : font(ReadingFont.en.regular, size)
+    }
+    static func caption(_ zh: Bool) -> UIFont {
+        zh ? ReadingFont.zh.font(13.5) : font(ReadingFont.en.italic, 14.5, italic: true)
+    }
+    static func meta(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(12.5) : font("IM_FELL_English_SC", 13.5) }
+    static func capital(_ zh: Bool) -> UIFont {
+        zh ? ReadingFont.zh.font(34 + ReadingFont.sizeStep) : font("IM_FELL_English_Roman", 46 + ReadingFont.sizeStep)
+    }
+    /// 行和行之间多空多少。
+    static func lineSpacing(_ zh: Bool) -> CGFloat {
+        let steps: [CGFloat] = zh ? [5, 9, 14] : [3, 6, 10]
+        return steps[min(max(ReadingFont.spacing, 0), 2)]
+    }
     static let fleuron = font("EBGaramond-Regular", 16)
     static let pageNumber = font("IM_FELL_English_Roman", 13)
 
@@ -89,17 +102,50 @@ enum BookStyle {
     }
 }
 
-/// 宋体：iOS 自带，但要用的时候才从苹果那里下载一次。下好之前先用系统字，下好了通知书重新排一遍。
-enum Songti {
-    static let name = "STSongti-SC-Regular"
-    static var ready: Bool { UIFont(name: name, size: 12) != nil }
-    private static var requested = false
+/// 阅读设置里选的字体、字号、行距。
+enum ReadingFont {
+    static let enKey = "storyBookFontEn"
+    static let zhKey = "storyBookFontZh"
+    static let sizeKey = "storyBookSize"
+    static let spacingKey = "storyBookSpacing"
 
-    static func font(_ size: CGFloat) -> UIFont { UIFont(name: name, size: size) ?? .systemFont(ofSize: size) }
+    struct English {
+        let regular: String
+        let italic: String
+    }
 
-    static func request(_ done: @escaping () -> Void) {
-        guard !ready, !requested else { return }
-        requested = true
+    static let english: [String: English] = [
+        "garamond": English(regular: "EBGaramond-Regular", italic: "EBGaramond-Italic"),
+        "iowan": English(regular: "IowanOldStyle-Roman", italic: "IowanOldStyle-Italic"),
+        "charter": English(regular: "Charter-Roman", italic: "Charter-Italic"),
+    ]
+    static let chinese: [String: SystemFont] = [
+        "song": SystemFont(name: "STSongti-SC-Regular", download: true),
+        "kai": SystemFont(name: "STKaitiSC-Regular", download: true),
+        "pingfang": SystemFont(name: "PingFangSC-Regular", download: false),
+    ]
+
+    static var en: English { english[UserDefaults.standard.string(forKey: enKey) ?? ""] ?? english["garamond"]! }
+    static var zh: SystemFont { chinese[UserDefaults.standard.string(forKey: zhKey) ?? ""] ?? chinese["song"]! }
+    /// 字号比默认大几号（-3…+5）。
+    static var sizeStep: CGFloat { CGFloat(UserDefaults.standard.integer(forKey: sizeKey)) }
+    /// 行距：0 紧凑、1 适中、2 宽松。
+    static var spacing: Int { UserDefaults.standard.object(forKey: spacingKey) as? Int ?? 1 }
+}
+
+/// 中文字体：宋体、楷体是 iOS 自带但要用时才从苹果那里下载一次；下好之前先用系统字，下好了通知书重新排一遍。
+struct SystemFont {
+    let name: String
+    let download: Bool
+    private static var requested: Set<String> = []
+
+    var ready: Bool { UIFont(name: name, size: 12) != nil }
+
+    func font(_ size: CGFloat) -> UIFont { UIFont(name: name, size: size) ?? .systemFont(ofSize: size) }
+
+    func request(_ done: @escaping () -> Void) {
+        guard download, !ready, !Self.requested.contains(name) else { return }
+        Self.requested.insert(name)
         let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: name] as CFDictionary)
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler([descriptor] as CFArray, nil) { state, _ in
             if state == .didFinish { DispatchQueue.main.async(execute: done) }
@@ -227,12 +273,6 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             readingPage = -1
             highlighted = -1
             needsLayout = true
-            if language == "zh" && !Songti.ready {
-                Songti.request { [weak self] in
-                    self?.needsLayout = true
-                    self?.view.setNeedsLayout()
-                }
-            }
         }
         if header != self.header || insets != self.insets {
             self.header = header
@@ -253,6 +293,12 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         laidOutSize = size
         laidOutDark = dark
         let zh = language == "zh"
+        if zh && !ReadingFont.zh.ready {
+            ReadingFont.zh.request { [weak self] in
+                self?.needsLayout = true
+                self?.view.setNeedsLayout()
+            }
+        }
         // 重排前记住这一页的第一个字，排完翻回有这个字的那页。
         let anchor = pages.indices.contains(current) ? pages[current].firstCharacter : 0
 
@@ -267,7 +313,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         // 正文接在版头那一块下面，至少从半页开始；剩下不到三行就整页留给标题和版头。
         let headerSpace = max(headerHeight + 18, geometry.text.height * 0.45)
-        let lineHeight = BookStyle.body(zh).lineHeight + (zh ? 9 : 6)
+        let lineHeight = BookStyle.body(zh).lineHeight + BookStyle.lineSpacing(zh)
         var firstHeight = geometry.text.height - headerSpace
         if firstHeight < lineHeight * 3 { firstHeight = 0 }
 
@@ -319,7 +365,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private func build() -> String? {
         let zh = language == "zh"
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = zh ? 9 : 6
+        style.lineSpacing = BookStyle.lineSpacing(zh)
         style.paragraphSpacing = zh ? 10 : 9
         style.alignment = .justified
         style.hyphenationFactor = zh ? 0 : 0.7
@@ -621,7 +667,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         sheet.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         sheet.view.backgroundColor = UIColor(Theme.background)
         if let controller = sheet.sheetPresentationController {
-            controller.detents = [.custom { _ in 250 }]
+            controller.detents = [.medium(), .large()]
             controller.prefersGrabberVisible = true
         }
         present(sheet, animated: true)
@@ -1173,36 +1219,81 @@ struct ReadingSettingsSheet: View {
     static let appearanceKey = "storyBookAppearance"
     static let awakeKey = "storyBookAwake"
     @AppStorage(ReadingSettingsSheet.appearanceKey) private var appearance = "system"
+    @AppStorage(ReadingFont.enKey) private var fontEn = "garamond"
+    @AppStorage(ReadingFont.zhKey) private var fontZh = "song"
+    @AppStorage(ReadingFont.sizeKey) private var size = 0
+    @AppStorage(ReadingFont.spacingKey) private var spacing = 1
     @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
     @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
     let onChange: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("阅读设置")
-                .font(.system(size: 20, design: .serif))
-                .foregroundStyle(Theme.text)
-                .padding(.bottom, 14)
-            Picker("外观", selection: $appearance) {
-                Text("跟随系统").tag("system")
-                Text("白天").tag("light")
-                Text("夜里").tag("dark")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("阅读设置")
+                    .font(.system(size: 20, design: .serif))
+                    .foregroundStyle(Theme.text)
+                    .padding(.bottom, 14)
+                label("外观")
+                Picker("外观", selection: $appearance) {
+                    Text("跟随系统").tag("system")
+                    Text("白天").tag("light")
+                    Text("夜里").tag("dark")
+                }
+                .pickerStyle(.segmented)
+                label("英文字体")
+                Picker("英文字体", selection: $fontEn) {
+                    Text("Garamond").tag("garamond")
+                    Text("Iowan").tag("iowan")
+                    Text("Charter").tag("charter")
+                }
+                .pickerStyle(.segmented)
+                label("中文字体")
+                Picker("中文字体", selection: $fontZh) {
+                    Text("宋体").tag("song")
+                    Text("楷体").tag("kai")
+                    Text("苹方").tag("pingfang")
+                }
+                .pickerStyle(.segmented)
+                label("字号")
+                HStack(spacing: 12) {
+                    Text("A").font(.system(size: 13))
+                    Slider(value: Binding(get: { Double(size) }, set: { size = Int($0.rounded()) }), in: -3...5, step: 1)
+                    Text("A").font(.system(size: 20))
+                }
+                label("行距")
+                Picker("行距", selection: $spacing) {
+                    Text("紧凑").tag(0)
+                    Text("适中").tag(1)
+                    Text("宽松").tag(2)
+                }
+                .pickerStyle(.segmented)
+                Toggle("书脊阴影", isOn: $gutter).padding(.top, 18).padding(.bottom, 10)
+                Divider()
+                Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
             }
-            .pickerStyle(.segmented)
-            .padding(.bottom, 8)
-            Toggle("书脊阴影", isOn: $gutter).padding(.vertical, 10)
-            Divider()
-            Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
-            Spacer(minLength: 0)
+            .font(.system(size: 16))
+            .foregroundStyle(Theme.text)
+            .tint(Theme.accent)
+            .padding(.horizontal, 24)
+            .padding(.top, 26)
+            .padding(.bottom, 20)
         }
-        .font(.system(size: 16))
-        .foregroundStyle(Theme.text)
-        .tint(Theme.accent)
-        .padding(.horizontal, 24)
-        .padding(.top, 26)
         .onChange(of: gutter) { onChange() }
         .onChange(of: vignette) { onChange() }
         .onChange(of: appearance) { onChange() }
+        .onChange(of: fontEn) { onChange() }
+        .onChange(of: fontZh) { onChange() }
+        .onChange(of: size) { onChange() }
+        .onChange(of: spacing) { onChange() }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.dim)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
     }
 }
 
