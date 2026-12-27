@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 默认设置：用哪间聊天、effort、听多久、上下文预算、语言、上下文；版头的稿数、模型、effort。
+/// 默认设置：用哪间聊天、effort、听多久、上下文预算、语言、上下文；版头的稿数、模型、effort；
+/// 小物件开不开、看图改几轮、模型、effort。
 /// 新纸条和箱子空了的时候都照这一套。每改一样就存。
 struct BedtimeSettings: View {
     @EnvironmentObject private var store: BedtimeStore
@@ -8,7 +9,7 @@ struct BedtimeSettings: View {
     @State private var note: String?
     @State private var budgetText = ""
     @State private var refresh = 0
-    @State private var studio: (ready: Bool, fast: Bool, missing: [String])?
+    @State private var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])?
     @FocusState private var budgetFocused: Bool
 
     private var cfg: StoryConfig { store.config }
@@ -100,6 +101,7 @@ struct BedtimeSettings: View {
         }), language: cfg.language, refresh: refresh)
 
         headpieceGroup
+        spotGroup
     }
 
     @ViewBuilder private var headpieceGroup: some View {
@@ -111,7 +113,7 @@ struct BedtimeSettings: View {
             .padding(.top, 18)
         if let studio {
             if studio.ready {
-                Text("画室装好了" + (studio.fast ? "" : " · 没有 C 滤镜"))
+                Text("画室装好了" + (studio.fast ? "" : " · 没有 C 滤镜") + (studio.spots ? "" : " · 没有 specimen"))
                     .font(.system(size: 13)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.top, 4)
             } else {
                 Text("画室没装好，缺：\n" + studio.missing.map { "· " + $0 }.joined(separator: "\n"))
@@ -131,26 +133,56 @@ struct BedtimeSettings: View {
             .padding(.top, 8)
 
         PageSection(text: "模型")
+        modelPicker("paint", modelID: cfg.paintModelID, effort: cfg.paintEffort)
+    }
+
+    @ViewBuilder private var spotGroup: some View {
+        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
+        Text("小物件")
+            .font(.system(size: 20, weight: .regular, design: .serif))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 4)
+            .padding(.top, 18)
+        PageGroup {
+            PageRow {
+                Toggle("写完就画", isOn: Binding(get: { cfg.spotsOn }, set: { on in
+                    store.config.spotsOn = on
+                    Task { await save(["spots_on": on]) }
+                }))
+                .tint(Theme.send)
+                .foregroundStyle(Theme.text)
+            }
+        }
+        .padding(.top, 12)
+        PageSection(text: "看图改几轮")
+        let low = cfg.spotRoundsRange.first ?? 0, high = cfg.spotRoundsRange.last ?? 3
+        BedtimeChips(options: Array(low...max(low, high)).map { ($0, $0 == 0 ? "不改" : "\($0) 轮") },
+                     selected: cfg.spotRounds) { n in Task { await save(["spot_rounds": n]) } }
+        PageSection(text: "模型")
+        modelPicker("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
+    }
+
+    /// 画版头 / 小物件各自的模型和 effort；空着是跟写故事一样。prefix 是 paint 或 spot。
+    @ViewBuilder private func modelPicker(_ prefix: String, modelID: String, effort: String) -> some View {
+        let same = "跟写故事一样" + (cfg.storyChat.map { $0.modelID.isEmpty ? "" : "（\($0.modelID)）" } ?? "")
         Menu {
-            Button("跟写故事一样" + (cfg.storyChat.map { $0.modelID.isEmpty ? "" : "（\($0.modelID)）" } ?? "")) {
-                Task { await save(["paint_provider_id": "", "paint_model_id": ""]) }
+            Button(same) {
+                Task { await save([prefix + "_provider_id": "", prefix + "_model_id": ""]) }
             }
             ForEach(providers, id: \.self) { provider in
                 Section(cfg.models.first { $0.providerID == provider }?.providerName ?? "") {
                     ForEach(cfg.models.filter { $0.providerID == provider }) { model in
                         Button(model.modelID) {
-                            Task { await save(["paint_provider_id": model.providerID, "paint_model_id": model.modelID]) }
+                            Task { await save([prefix + "_provider_id": model.providerID, prefix + "_model_id": model.modelID]) }
                         }
                     }
                 }
             }
         } label: {
-            selectLabel(cfg.paintModelID.isEmpty
-                        ? "跟写故事一样" + (cfg.storyChat.map { $0.modelID.isEmpty ? "" : "（\($0.modelID)）" } ?? "")
-                        : cfg.paintModelID)
+            selectLabel(modelID.isEmpty ? same : modelID)
         }
         BedtimeChips(options: [("", "跟着写故事的")] + StoryText.efforts.map { ($0.key, $0.name) },
-                     selected: cfg.paintEffort) { id in Task { await save(["paint_effort": id]) } }
+                     selected: effort) { id in Task { await save([prefix + "_effort": id]) } }
             .padding(.top, 10)
     }
 

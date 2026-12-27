@@ -27,6 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = Path(os.environ.get("DWELL_STUDIO_DIR") or ROOT / "studio" / "impasto").resolve()
 FINISH = ROOT / "studio" / "finish.py"
+# 小物件：specimen 刻线淡彩（只读挂在 /specimen），出图程序 studio/spot.mjs（挂在 /tools/spot.mjs）。
+SPECIMEN = Path(os.environ.get("DWELL_SPECIMEN_DIR") or ROOT / "studio" / "specimen").resolve()
+SPOT_RUNNER = ROOT / "studio" / "spot.mjs"
 PYTHON = Path(os.environ.get("DWELL_STUDIO_PYTHON") or ROOT / "studio" / ".venv" / "bin" / "python")
 WORK = Path(os.environ.get("DWELL_STUDIO_WORK", "./data/studio-work"))
 ART_DIR = Path(os.environ.get("DWELL_STORY_ART_DIR", "./data/story-art"))
@@ -171,6 +174,7 @@ def sandbox_command(job: Path, argv: list[str]) -> list[str]:
     if chrome:
         args += _chrome_binds(chrome)
     args += ["--ro-bind", str(ENGINE), "/studio", "--ro-bind", str(FINISH), "/tools/finish.py",
+             "--ro-bind-try", str(SPECIMEN), "/specimen", "--ro-bind-try", str(SPOT_RUNNER), "/tools/spot.mjs",
              "--bind", str(job), "/job", "--chdir", "/job", "--clearenv",
              "--setenv", "HOME", "/job", "--setenv", "PATH", ":".join(dict.fromkeys(path_dirs)),
              "--setenv", "LANG", "C.UTF-8", "--setenv", "MPLCONFIGDIR", "/tmp",
@@ -275,7 +279,8 @@ async def check(force: bool = False) -> dict:
             missing.append(f"沙盒起不来：{exc}")
         finally:
             shutil.rmtree(job, ignore_errors=True)
-    result = {"ready": not missing, "missing": missing, "fast": fast}
+    spots = not missing and (SPECIMEN / "lib" / "index.mjs").exists() and SPOT_RUNNER.exists()
+    result = {"ready": not missing, "missing": missing, "fast": fast, "spots": bool(spots)}
     _check_cache.update(result=result, until=now + (CHECK_TTL if not missing else 30))
     return result
 
@@ -393,16 +398,136 @@ def drop_art(story_id: str) -> None:
     look_path(story_id).unlink(missing_ok=True)
 
 
+# ---------------------------------------------------------------- 小物件
+
+SPOT_TIMEOUT = 60
+MAX_PIECE_CHARS = 60_000
+SPOT_OUTPUTS = {
+    "day": ("day.png", 3 * 1024 * 1024, b"\x89PNG\r\n\x1a\n"),
+    "night": ("night.png", 3 * 1024 * 1024, b"\x89PNG\r\n\x1a\n"),
+    "look": ("look.jpg", 3 * 1024 * 1024, b"\xff\xd8\xff"),
+}
+SPOT_ROWS = 48
+
+
+def _spot_meta(out: Path) -> dict:
+    """沙盒写的 meta.json：宽高和每行的左右边。不信它，一项项查过再收。"""
+    path = out / "meta.json"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
+        raise StudioError("没有 meta.json")
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise StudioError("meta.json 读不出来") from None
+    width, height, rows = meta.get("width"), meta.get("height"), meta.get("rows")
+    if not all(isinstance(v, int) and 24 <= v <= 2000 for v in (width, height)):
+        raise StudioError("meta.json 的宽高不对")
+    if not isinstance(rows, list) or len(rows) != SPOT_ROWS:
+        raise StudioError("meta.json 的外形不对")
+    clean: list = []
+    for row in rows:
+        if row is None:
+            clean.append(None)
+            continue
+        if (not isinstance(row, list) or len(row) != 2
+                or not all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in row) or row[0] > row[1]):
+            raise StudioError("meta.json 的外形不对")
+        clean.append([round(float(row[0]), 3), round(float(row[1]), 3)])
+    return {"width": width, "height": height, "rows": clean}
+
+
+async def draw_spot(job: Path, piece: str) -> dict:
+    """跑一件小物件的画稿。返回 {ok, seconds, log, day, night, look, meta}；ok 为 False 时 log 是给他看的出错信息。"""
+    if len(piece) > MAX_PIECE_CHARS:
+        return {"ok": False, "seconds": 0, "log": f"画稿太长了（{len(piece)} 字符，上限 {MAX_PIECE_CHARS}）"}
+    out = job / "out"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    (job / "piece.mjs").write_text(piece, encoding="utf-8")
+    node = node_path()
+    if not node:
+        return {"ok": False, "seconds": 0, "log": "没装 Node"}
+    run = await _sandboxed(job, [node, "/tools/spot.mjs", "/job/piece.mjs", "/job/out"], SPOT_TIMEOUT, "spot")
+    if run["timed_out"]:
+        return {"ok": False, "seconds": run["seconds"],
+                "log": f"超过 {SPOT_TIMEOUT} 秒还没画完，被停下了。线和点少一些。\n" + run["log"][-1500:]}
+    if run["code"] != 0:
+        return {"ok": False, "seconds": run["seconds"], "log": run["log"] or f"退出码 {run['code']}"}
+    found: dict = {}
+    try:
+        for key, (filename, limit, head) in SPOT_OUTPUTS.items():
+            path = out / filename
+            if path.is_symlink() or not path.is_file():
+                raise StudioError(f"没出 {filename}")
+            if path.stat().st_size > limit:
+                raise StudioError(f"{filename} 太大了")
+            data = path.read_bytes()
+            if not data.startswith(head):
+                raise StudioError(f"{filename} 不是图")
+            found[key] = data
+        found["meta"] = _spot_meta(out)
+    except StudioError as exc:
+        return {"ok": False, "seconds": run["seconds"], "log": str(exc)}
+    return {"ok": True, "seconds": run["seconds"], "log": run["log"][-600:], **found}
+
+
+def spot_path(story_id: str, index: int, kind: str) -> Path:
+    """kind：day / night（透明 PNG）、look（给他看的 JPEG）、piece（画稿）。"""
+    safe = re.sub(r"[^0-9a-zA-Z]", "", story_id)[:32]
+    suffix = {"day": "-day.png", "night": "-night.png", "look": "-look.jpg", "piece": ".mjs"}[kind]
+    return ART_DIR / f"{safe}-spot{int(index)}{suffix}"
+
+
+def save_spot(story_id: str, index: int, result: dict, piece: str) -> None:
+    ART_DIR.mkdir(parents=True, exist_ok=True)
+    for kind in ("day", "night", "look"):
+        path = spot_path(story_id, index, kind)
+        temp = path.with_name(path.name + ".part")
+        temp.write_bytes(result[kind])
+        os.replace(temp, path)
+    spot_path(story_id, index, "piece").write_text(piece, encoding="utf-8")
+
+
+def load_spot(story_id: str, index: int, kind: str) -> bytes:
+    try:
+        return spot_path(story_id, index, kind).read_bytes()
+    except OSError:
+        return b""
+
+
+def drop_spots(story_id: str) -> None:
+    safe = re.sub(r"[^0-9a-zA-Z]", "", story_id)[:32]
+    if not safe or not ART_DIR.is_dir():
+        return
+    for path in ART_DIR.glob(f"{safe}-spot*"):
+        if re.fullmatch(rf"{safe}-spot\d+(-day\.png|-night\.png|-look\.jpg|\.mjs)(\.part)?", path.name):
+            path.unlink(missing_ok=True)
+
+
+_PIECE_FENCE = re.compile(r"```[ \t]*(?:javascript|js|mjs|jsx)?[ \t]*\n(.*?)```", re.S)
+
+
+def parse_piece(text: str) -> tuple[str, str]:
+    """从他的回复里拿出画稿（最后一个 js 代码块）和代码块后面的话。"""
+    text = str(text or "")
+    matches = list(_PIECE_FENCE.finditer(text))
+    if not matches:
+        return "", ""
+    last = matches[-1]
+    return last.group(1).strip("\n"), text[last.end():].strip()[:600]
+
+
 # ---------------------------------------------------------------- 他看引擎
 
-def read_engine(path: str = "", offset: int = 1, limit: int = READ_LINES) -> str:
-    """读引擎里的文件，或列一个文件夹。只在 studio/impasto 里面，只读文字。"""
+def read_engine(path: str = "", offset: int = 1, limit: int = READ_LINES, specimen: bool = False) -> str:
+    """读引擎里的文件，或列一个文件夹。只在 studio/impasto（specimen：studio/specimen）里面，只读文字。"""
     rel = str(path or "").strip().replace("\\", "/")
-    for prefix in ("/studio/", "studio/impasto/", "impasto/"):
+    prefixes = ("/specimen/", "studio/specimen/", "specimen/") if specimen else ("/studio/", "studio/impasto/", "impasto/")
+    for prefix in prefixes:
         if rel.startswith(prefix):
             rel = rel[len(prefix):]
     rel = rel.lstrip("/")
-    root = ENGINE
+    root = SPECIMEN if specimen else ENGINE
     target = (root / rel).resolve() if rel else root
     try:
         parts = target.relative_to(root).parts

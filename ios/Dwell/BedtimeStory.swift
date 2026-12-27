@@ -24,6 +24,8 @@ struct BedtimeStoryView: View {
     @State private var pressing = -1
 
     @State private var bookImage: UIImage?
+    /// 小物件的图：第几件 → 昼、夜两张。
+    @State private var spotImages: [Int: BookSpotImages] = [:]
 
     var body: some View {
         Group {
@@ -41,13 +43,17 @@ struct BedtimeStoryView: View {
         .task(id: storyID) {
             while !Task.isCancelled {
                 await load()
-                guard let story, story.isBusy || story.isPainting else { break }
+                guard let story, story.isBusy || story.isPainting || story.isDrawingSpots else { break }
                 try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
             }
         }
         .task(id: story.map { "\($0.artVersion)|\($0.isPainting)|\($0.status)" } ?? "") {
             guard let story, story.status == "done" else { return }
             if let image = await BedtimeHeadpiece.fetch(story) { bookImage = image }
+        }
+        .task(id: story.map { $0.spots.map { "\($0.index):\($0.version)" }.joined(separator: ",") } ?? "") {
+            guard let story, story.status == "done" else { return }
+            await loadSpots(story)
         }
     }
 
@@ -59,6 +65,7 @@ struct BedtimeStoryView: View {
             StoryBookView(
                 story: story,
                 header: header(story),
+                spots: bookSpots(story),
                 insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: 0, bottom: geo.safeAreaInsets.bottom, right: 0),
                 readingPara: player.isCurrent(story.id) ? player.para : -1,
                 readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
@@ -79,6 +86,9 @@ struct BedtimeStoryView: View {
         if !story.artError.isEmpty {
             caption += (caption.isEmpty ? "" : "\n") + (story.artStatus == "error" ? "版头没画成：" : "") + story.artError
         }
+        if story.isDrawingSpots {
+            caption += (caption.isEmpty ? "" : "\n") + story.spotsProgressText
+        }
         return StoryBookHeader(
             image: showImage ? bookImage : nil,
             imageDimmed: story.isPainting,
@@ -86,6 +96,25 @@ struct BedtimeStoryView: View {
             title: story.title.isEmpty ? "没有标题" : story.title,
             subtitle: subtitle(story),
             slip: story.slipText.isEmpty ? "箱子空了，这篇是他自己挑的" : "纸条：" + story.slipText)
+    }
+
+    /// 画好、图也拿到了的那几件，交给书去排。
+    private func bookSpots(_ story: Story) -> [BookSpot] {
+        story.spots.compactMap { spot in
+            guard spot.drawn, let images = spotImages[spot.index], images.version == spot.version else { return nil }
+            return BookSpot(index: spot.index, version: spot.version, name: spot.name, para: spot.para, at: spot.at,
+                            quote: spot.quote, size: CGSize(width: spot.width, height: spot.height), rows: spot.rows,
+                            day: images.day, night: images.night)
+        }
+    }
+
+    private func loadSpots(_ story: Story) async {
+        for spot in story.spots where spot.drawn && spotImages[spot.index]?.version != spot.version {
+            guard let dayData = try? await StoryAPI.spot(story.id, index: spot.index, version: spot.version, night: false),
+                  let nightData = try? await StoryAPI.spot(story.id, index: spot.index, version: spot.version, night: true),
+                  let day = UIImage(data: dayData), let night = UIImage(data: nightData) else { continue }
+            spotImages[spot.index] = BookSpotImages(version: spot.version, day: day, night: night)
+        }
     }
 
     private var topBar: some View {
@@ -314,7 +343,7 @@ extension Story {
 
 // MARK: - 这一篇的设置
 
-/// 右上角进来：版头（继续修改 / 重画）、这篇写的时候带了什么、删掉。
+/// 右上角进来：版头（继续修改 / 重画）、小物件（重画）、这篇写的时候带了什么、删掉。
 struct BedtimeStorySettings: View {
     let storyID: String
     @Binding var path: [BedtimeRoute]
@@ -328,7 +357,10 @@ struct BedtimeStorySettings: View {
     var body: some View {
         PageScaffold(title: story?.title.isEmpty == false ? story!.title : "这一篇", subtitle: "") {
             if let story {
-                if story.status == "done" { headpiece(story) }
+                if story.status == "done" {
+                    headpiece(story)
+                    spots(story)
+                }
                 facts(story)
                 if let note {
                     Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 12)
@@ -369,6 +401,34 @@ struct BedtimeStorySettings: View {
                     Task { await paint(revise: false) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func spots(_ story: Story) -> some View {
+        PageSection(text: "小物件")
+        if story.isDrawingSpots {
+            Text("在画").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+        } else {
+            let names = story.spots.filter(\.drawn).map(\.name)
+            if !names.isEmpty {
+                Text(names.joined(separator: " · "))
+                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            }
+            BedtimeButton(title: story.spotsStatus.isEmpty ? "画小物件" : "重画小物件", busy: busy) {
+                Task { await redrawSpots() }
+            }
+        }
+    }
+
+    private func redrawSpots() async {
+        busy = true
+        note = nil
+        defer { busy = false }
+        do {
+            try await StoryAPI.redrawSpots(storyID)
+            dismiss()
+        } catch {
+            note = error.localizedDescription
         }
     }
 

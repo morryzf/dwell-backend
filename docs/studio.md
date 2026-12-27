@@ -2,15 +2,17 @@
 
 睡前故事写完，他会照构思时写下的那句「版头画什么」，用厚油彩的画法（`studio/impasto`，来自 akira-atelier）写一段画画的程序，跑出一张版头。程序是模型写的，所以关在沙盒里跑。
 
-这一页的事只做一次。装完以后 `./deploy.sh` 会顺手更新画室的依赖；不装也没关系，故事照常写，只是没有版头。
+故事里穿插的小物件（铜铃、茶杯这种）也在这间画室里画：他先挑几样实物，再一件一件用刻线淡彩（`studio/specimen`，也来自 akira-atelier）写成 Node 的画稿，在同一个沙盒里跑（`studio/spot.mjs` 出图，用的是下面装好的 Node 和 sharp，不开 Chrome）。不用另外装东西。
+
+这一页的事只做一次。装完以后 `./deploy.sh` 会顺手更新画室的依赖；不装也没关系，故事照常写，只是没有版头和小物件。
 
 ## 沙盒管什么
 
 用的是 bubblewrap（Flatpak 用的那个沙盒）：
 
 - **断网**：里面没有网卡，连不出去，也查不了域名。
-- **看不见你的东西**：里面只有系统的 `/usr`、画画引擎（只读）、画室的 Python、Node、Chrome，和这一张画自己的临时文件夹。Dwell 的数据库、密钥、`.env`、仓库别的地方、`/etc/passwd` 都不在里面，环境变量也清空了。
-- **限时、限内存**：外形 2 分钟、试看稿 5 分钟、成稿 7 分钟，到点整组进程杀掉；内存（虚拟）上限 2560 MB，写出的文件不超过 256 MB；优先级调低，画画的时候聊天照样快。
+- **看不见你的东西**：里面只有系统的 `/usr`、画画引擎和 specimen（只读）、画室的 Python、Node、Chrome，和这一张画自己的临时文件夹。Dwell 的数据库、密钥、`.env`、仓库别的地方、`/etc/passwd` 都不在里面，环境变量也清空了。
+- **限时、限内存**：外形 2 分钟、试看稿 5 分钟、成稿 7 分钟、小物件一次 1 分钟，到点整组进程杀掉；内存（虚拟）上限 2560 MB，写出的文件不超过 256 MB；优先级调低，画画的时候聊天照样快。
 - 画出来的图也在沙盒里拆，主程序只收回三个查过文件头的图片。
 
 原先说的「单独的低权限用户」没有用：那要给 Dwell 一条 sudo 规则，让它能用另一个用户跑命令，反而多了一样权限。bubblewrap 不用 sudo 就能做到上面这些。
@@ -61,7 +63,8 @@ Chrome 装在 `studio/chrome/` 里（不进仓库），Dwell 会自己找到。�
 
 这一次它会编好 C 滤镜（`kuw.so`，画得快一些）并重启。然后在网页里打开 睡前故事 → 右上角设置 → 最下面「版头画室」：
 
-- 写着「装好了」就成了。下一篇故事写完会自己画；以前的故事点开，最底下有「画一张版头」。
+- 写着「装好了」就成了。下一篇故事写完会自己画小物件和版头（先画小物件，几分钟；再画版头）；以前的故事点开右上角，有「画一张版头」和「画小物件」。
+- 后面跟着「没有 specimen」是仓库里缺 `studio/specimen`，版头照画，小物件不画。
 - 写着「还没装好」会列出缺什么，照着补。
 
 ## 可能遇到的
@@ -101,5 +104,6 @@ ldd $(find studio/chrome -name chrome-headless-shell -type f | head -1) | grep "
 | `DWELL_STUDIO_PYTHON` | `studio/.venv/bin/python` | 画室的 Python |
 | `DWELL_STUDIO_NODE` | `PATH` 里的 `node` | Node |
 | `DWELL_STUDIO_MEMORY_MB` | 2560 | 每个进程的内存上限（虚拟），0 是不限 |
-| `DWELL_STORY_ART_DIR` | `./data/story-art` | 画好的版头存在哪 |
+| `DWELL_SPECIMEN_DIR` | `studio/specimen` | 小物件用的 specimen |
+| `DWELL_STORY_ART_DIR` | `./data/story-art` | 画好的版头和小物件存在哪 |
 | `DWELL_STUDIO_WORK` | `./data/studio-work` | 画的时候的临时文件夹 |

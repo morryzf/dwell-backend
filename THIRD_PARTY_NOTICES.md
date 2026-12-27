@@ -66,3 +66,9 @@ Dwell's changes, each marked "Dwell 改" in the file:
 - `oleum/solvo.py` loads a prebuilt `kuw.so` on Linux (built by `deploy.sh`) instead of compiling with clang on macOS only.
 - `pen/render-canvas.mjs` adds extra Chrome flags from `IMPASTO_CHROME_ARGS`, because Dwell runs the whole engine inside its own bubblewrap sandbox, where Chrome's sandbox can't start.
 - `oleum/cum_textu.py`, `oleum/prova.sh` and `oleum/condere.sh` (the page preview and proof tools) are left out; Dwell shows the picture on the story page itself.
+
+## specimen, from Akira's atelier
+
+The small engraved objects in bedtime stories are drawn with the `specimen` skill from [akira-atelier](https://github.com/marikagura/akira-atelier) (commit `9dad29c`, 2026-12-25), copied unchanged into `studio/specimen/`: the `lib/` library, the `examples/` pieces, `references/` and `SKILL.md`. Its sample images (`assets/`) and demo films (`docs/`) are not included (they are under CC BY-NC 4.0, not the code license), and neither is its `scripts/` folder: Dwell renders pieces with its own `studio/spot.mjs`.
+
+Copyright (c) 2026 Akira (github.com/marikagura). Licensed under the MIT License; the full text is in `studio/specimen/LICENSE`.

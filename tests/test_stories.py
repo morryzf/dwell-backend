@@ -29,9 +29,13 @@ class StoryTestBase(unittest.TestCase):
         # 写完自动排版头：这里只测故事，画室另有 test_story_art.py。
         self.paint_maybe = mock.patch.object(main, "_story_paint_maybe", mock.AsyncMock())
         self.paint_maybe.start()
+        # 小物件另有 test_story_spots.py。
+        self.spots_maybe = mock.patch.object(main, "_story_spots_maybe", mock.AsyncMock())
+        self.spots_maybe.start()
 
     def tearDown(self):
         self.paint_maybe.stop()
+        self.spots_maybe.stop()
         main.app.dependency_overrides.pop(auth.require_auth, None)
         db.DB_PATH = self.previous_path
         for suffix in ("", "-wal", "-shm"):

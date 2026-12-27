@@ -2133,6 +2133,22 @@ html[data-theme="dark"] .composer {
   .st-art-note { font-size: 12.5px; color: var(--dim); line-height: 1.65; font-style: italic;
     margin: 0 4px 12px; white-space: pre-line; }
   .st-art-err { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 0 4px 12px; }
+  /* 小物件：刻线淡彩，浮在它第一次出现的那段，字沿着外形绕（shape-outside 由外形算出来）。左右轮流。 */
+  .st-spot { margin: 6px 0 4px; }
+  .st-spot.r { float: right; }
+  .st-spot.l { float: left; }
+  .st-spot img { display: block; height: auto; opacity: 0; transition: opacity 420ms var(--ease-out); }
+  .st-spot img.in { opacity: 1; }
+  .st-spot img.n { display: none; }
+  html[data-theme="dark"] .st-spot img.d { display: none; }
+  html[data-theme="dark"] .st-spot img.n { display: block; }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .st-spot img.d { display: none; }
+    html:not([data-theme="light"]) .st-spot img.n { display: block; }
+  }
+  .st-spot figcaption { font-size: 11.5px; line-height: 1.5; color: var(--dim); text-align: center; font-style: italic;
+    letter-spacing: .02em; white-space: nowrap; margin-top: 2px; }
+  .st-spot-tx { font-size: 12.5px; color: var(--dim); letter-spacing: .03em; margin: 0 4px 12px; }
   .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
     text-decoration: underline; cursor: pointer; }
   .st-select { margin: 0; appearance: none; -webkit-appearance: none; padding: 12px 38px 12px 15px; border-radius: 15px;
@@ -12944,6 +12960,7 @@ async function stRenderStory(first) {
   if (s.body || s.status === 'writing') {
     const read = stEl('div', 'st-read ' + (s.language === 'zh' ? 'zh' : 'en'));
     String(s.body || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).forEach(p => read.appendChild(stEl('p', '', p)));
+    stSpots(s).forEach(([para, fig]) => { const p = read.children[para]; if (p) p.insertBefore(fig, p.firstChild); });
     if (s.status === 'done') stHoldToRead(read, s);
     if (busy) {
       let last = read.lastElementChild;
@@ -12954,10 +12971,12 @@ async function stRenderStory(first) {
   } else if (busy) {
     stBody.appendChild(stEl('div', 'st-wait', s.status === 'queued' ? '他来了…' : '他在想这个故事讲什么、怎么收尾…'));
   }
+  const spotNote = stSpotNote(s);
+  if (spotNote) stBody.appendChild(stEl('div', 'st-spot-tx', spotNote));
   stBody.scrollTop = keep;
   stPlayerMark();
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
-  else if (painting) stPoll = setTimeout(stArtCheck, 3000);
+  else if (painting || ST_SPOT_ACTIVE.includes(s.spots_status)) stPoll = setTimeout(stArtCheck, 3000);
 }
 
 /* ---- 版头：故事写完他自己画（外形 → 试看稿 → 成稿），画不成就空着，她按「重画」 ---- */
@@ -12966,7 +12985,76 @@ const ST_ART_STAGE = { shape: '外形', proof: '试看稿', final: '成稿' };
 const ST_EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra'], ['max', 'Max']];
 const stEffortName = id => (ST_EFFORTS.find(e => e[0] === id) || [id, id || 'High'])[1];
 let stArtKey = '';
-function stArtState(s) { return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error].join('|'); }
+function stArtState(s) {
+  return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error, s.spots_status, s.spots_error]
+    .concat((s.spots || []).map(p => p.status + p.version)).join('|');
+}
+
+/* ---- 小物件：故事写完他挑几样实物，一件一件用 specimen 刻出来，放在第一次出现的那段 ---- */
+const ST_SPOT_ACTIVE = ['queued', 'picking', 'drawing'];
+const ST_SPOT_GAP = 7;            // 字离外形多远
+const ST_SPOT_BOX = [84, 100];    // 最宽、最高
+
+// 外形每行的左右边 → shape-outside 的多边形（以浮动框为准，图下的名字那一行整行让开）。
+function stSpotShape(spot, side, w, h, boxW, boxH, top) {
+  const rows = spot.rows || [], n = rows.length || 1, pts = [];
+  const edge = i => {
+    let lo = 1, hi = 0;
+    for (let k = Math.max(0, i - 1); k <= Math.min(n - 1, i + 1); k++)
+      if (rows[k]) { lo = Math.min(lo, rows[k][0]); hi = Math.max(hi, rows[k][1]); }
+    return lo > hi ? null : [lo, hi];
+  };
+  if (side === 'r') {
+    pts.push([boxW, 0]);
+    for (let i = 0; i < n; i++) {
+      const e = edge(i), x = e ? e[0] * w : boxW;      // 图从 GAP 起，字停在外形左边再往左 GAP
+      pts.push([x, top + i * h / n], [x, top + (i + 1) * h / n]);
+    }
+    pts.push([0, top + h], [0, boxH], [boxW, boxH]);
+  } else {
+    pts.push([0, 0]);
+    for (let i = 0; i < n; i++) {
+      const e = edge(i), x = e ? Math.min(boxW, e[1] * w + ST_SPOT_GAP) : 0;
+      pts.push([x, top + i * h / n], [x, top + (i + 1) * h / n]);
+    }
+    pts.push([boxW, top + h], [boxW, boxH], [0, boxH]);
+  }
+  return 'polygon(' + pts.map(([x, y]) => x.toFixed(1) + 'px ' + y.toFixed(1) + 'px').join(',') + ')';
+}
+
+// 画好的每一件：[第几段, <figure>]。
+function stSpots(s) {
+  return (s.spots || []).filter(p => p.version > 0 && p.width > 0 && p.height > 0).map((spot, i) => {
+    const side = i % 2 ? 'l' : 'r';
+    const scale = Math.min(ST_SPOT_BOX[0] / spot.width, ST_SPOT_BOX[1] / spot.height);
+    const w = Math.round(spot.width * scale), h = Math.round(spot.height * scale);
+    const fig = stEl('figure', 'st-spot ' + side);
+    const url = 'api/stories/' + encodeURIComponent(s.id) + '/spots/' + spot.index + '?v=' + spot.version + '&side=';
+    [['d', 'day'], ['n', 'night']].forEach(([cls, k]) => {
+      const img = stArtImg(url + k, spot.name);
+      img.className = cls; img.width = w; img.height = h; img.style.width = w + 'px';
+      fig.appendChild(img);
+    });
+    fig.appendChild(stEl('figcaption', '', spot.name));
+    // 浮动框 = 上边距 6 + 图 + 名字一行（2 + 17）+ 下边距 4；多边形按这个框算。
+    const boxW = w + ST_SPOT_GAP, boxH = 6 + h + 19 + 4;
+    fig.style.width = w + 'px';
+    fig.style[side === 'r' ? 'marginLeft' : 'marginRight'] = ST_SPOT_GAP + 'px';
+    fig.style.shapeOutside = stSpotShape(spot, side, w, h, boxW, boxH, 6);
+    return [spot.para, fig];
+  });
+}
+
+function stSpotNote(s) {
+  if (s.spots_status === 'queued') return '小物件排着队…';
+  if (s.spots_status === 'picking') return '他在挑要画的小物件…';
+  if (s.spots_status === 'drawing') {
+    const spots = s.spots || [], now = spots.find(p => p.status === 'drawing');
+    return '他在画小物件' + (now ? ' · ' + now.name + '（' + (spots.indexOf(now) + 1) + ' / ' + spots.length + '）' : '…');
+  }
+  if (s.spots_error) return (s.spots_status === 'error' ? '小物件没画成：' : '小物件：') + s.spots_error;
+  return '';
+}
 
 function stArtImg(src, alt) {
   const img = new Image();
@@ -13046,6 +13134,24 @@ async function stStoryMenu(id) {
       const row = stEl('div', 'st-actions'); row.style.marginTop = s.art_revisable ? '8px' : '10px';
       const again = stEl('button', '', s.art_status ? '重画版头' : '画一张版头'); again.type = 'button';
       again.onclick = () => stPaint(s, again);
+      row.appendChild(again);
+      stBody.appendChild(row);
+    }
+  }
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '小物件'));
+    if (ST_SPOT_ACTIVE.includes(s.spots_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在画'));
+    } else {
+      const names = (s.spots || []).filter(p => p.version > 0).map(p => p.name);
+      if (names.length) stBody.appendChild(stEl('div', 'st-note', names.join(' · ')));
+      const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+      const again = stEl('button', '', s.spots_status ? '重画小物件' : '画小物件'); again.type = 'button';
+      again.onclick = async () => {
+        again.disabled = true;
+        try { await stSend('/' + encodeURIComponent(s.id) + '/spots', 'POST', {}); stOpenStory(s.id); }
+        catch (e) { note0(e.message || '这次没画成'); again.disabled = false; }
+      };
       row.appendChild(again);
       stBody.appendChild(row);
     }
@@ -13390,42 +13496,41 @@ async function stSettings() {
 
   // 画版头可以换一个模型（要能看图：每稿他都看着上一稿的图改），effort 也可以另选。
   stBody.appendChild(stEl('div', 'hsect', '模型'));
-  const paintSel = stEl('select', 'st-select');
-  const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
-  const sameLabel = () => '跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : '');
-  paintSel.appendChild(new Option(sameLabel(), ''));
-  const models = (cfg.models || []).slice();
-  if (cfg.paint_model_id && !models.some(m => m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id))
-    models.push({ provider_id: cfg.paint_provider_id, provider_name: '已不在模型列表里', model_id: cfg.paint_model_id });
-  const groups = {};
-  models.forEach((m, i) => {
-    if (!groups[m.provider_id]) {
-      groups[m.provider_id] = document.createElement('optgroup'); groups[m.provider_id].label = m.provider_name;
-      paintSel.appendChild(groups[m.provider_id]);
-    }
-    groups[m.provider_id].appendChild(new Option(m.model_id, String(i)));
-  });
-  const picked = models.findIndex(m => cfg.paint_model_id && m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id);
-  paintSel.value = picked >= 0 ? String(picked) : '';
-  paintSel.onchange = async () => {
-    const m = paintSel.value === '' ? null : models[Number(paintSel.value)];
-    await save({ paint_provider_id: m ? m.provider_id : '', paint_model_id: m ? m.model_id : '' });
+  stBody.append(...stModelPick(cfg, 'paint', save));
+
+  const spotGroup = stEl('div', 'st-group');
+  spotGroup.appendChild(stEl('h2', '', '小物件'));
+  stBody.appendChild(spotGroup);
+  const onCard = stEl('div', 'hcard');
+  const onRow = stEl('div', 'hrow'); onRow.setAttribute('role', 'switch');
+  const onSw = stEl('span', 'sw' + (cfg.spots_on ? ' on' : ''));
+  onRow.append(stEl('span', 'tx', '写完就画'), onSw);
+  onRow.setAttribute('aria-checked', cfg.spots_on ? 'true' : 'false');
+  onRow.onclick = async () => {
+    const next = !onSw.classList.contains('on');
+    const d = await save({ spots_on: next });
+    if (d) { onSw.classList.toggle('on', next); onRow.setAttribute('aria-checked', next ? 'true' : 'false'); }
   };
-  const paintEffRow = stEl('div', 'st-chips'); paintEffRow.style.marginTop = '10px';
-  [['', '跟着写故事的']].concat(ST_EFFORTS).forEach(([id, name]) => {
-    const c = stEl('button', 'chip' + ((cfg.paint_effort || '') === id ? ' on' : ''), name); c.type = 'button';
+  onCard.appendChild(onRow);
+  stBody.appendChild(onCard);
+  stBody.appendChild(stEl('div', 'hsect', '看图改几轮'));
+  const spotRounds = stEl('div', 'st-chips');
+  for (let n = cfg.spot_rounds_range[0]; n <= cfg.spot_rounds_range[1]; n++) {
+    const c = stEl('button', 'chip' + (cfg.spot_rounds === n ? ' on' : ''), n ? n + ' 轮' : '不改'); c.type = 'button';
     c.onclick = async () => {
-      const d = await save({ paint_effort: id });
-      if (d) paintEffRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+      const d = await save({ spot_rounds: n });
+      if (d) spotRounds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
     };
-    paintEffRow.appendChild(c);
-  });
-  stBody.append(paintSel, paintEffRow);
+    spotRounds.appendChild(c);
+  }
+  stBody.appendChild(spotRounds);
+  stBody.appendChild(stEl('div', 'hsect', '模型'));
+  stBody.append(...stModelPick(cfg, 'spot', save));
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';
     if (st.ready) {
-      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜');
+      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜') + (st.spots ? '' : ' · 没有 specimen');
     } else {
       studioBox.appendChild(document.createTextNode('画室没装好，缺：'));
       const ul = stEl('ul');
@@ -13433,6 +13538,41 @@ async function stSettings() {
       studioBox.appendChild(ul);
     }
   } catch (e) { studioBox.textContent = e.message || '没问到'; }
+}
+
+// 画版头 / 小物件各自的模型和 effort：空着是跟写故事一样。prefix 是 paint 或 spot。
+function stModelPick(cfg, prefix, save) {
+  const sel = stEl('select', 'st-select');
+  const providerKey = prefix + '_provider_id', modelKey = prefix + '_model_id', effortKey = prefix + '_effort';
+  const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
+  sel.appendChild(new Option('跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : ''), ''));
+  const models = (cfg.models || []).slice();
+  if (cfg[modelKey] && !models.some(m => m.provider_id === cfg[providerKey] && m.model_id === cfg[modelKey]))
+    models.push({ provider_id: cfg[providerKey], provider_name: '已不在模型列表里', model_id: cfg[modelKey] });
+  const groups = {};
+  models.forEach((m, i) => {
+    if (!groups[m.provider_id]) {
+      groups[m.provider_id] = document.createElement('optgroup'); groups[m.provider_id].label = m.provider_name;
+      sel.appendChild(groups[m.provider_id]);
+    }
+    groups[m.provider_id].appendChild(new Option(m.model_id, String(i)));
+  });
+  const picked = models.findIndex(m => cfg[modelKey] && m.provider_id === cfg[providerKey] && m.model_id === cfg[modelKey]);
+  sel.value = picked >= 0 ? String(picked) : '';
+  sel.onchange = async () => {
+    const m = sel.value === '' ? null : models[Number(sel.value)];
+    await save({ [providerKey]: m ? m.provider_id : '', [modelKey]: m ? m.model_id : '' });
+  };
+  const effRow = stEl('div', 'st-chips'); effRow.style.marginTop = '10px';
+  [['', '跟着写故事的']].concat(ST_EFFORTS).forEach(([id, name]) => {
+    const c = stEl('button', 'chip' + ((cfg[effortKey] || '') === id ? ' on' : ''), name); c.type = 'button';
+    c.onclick = async () => {
+      const d = await save({ [effortKey]: id });
+      if (d) effRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    };
+    effRow.appendChild(c);
+  });
+  return [sel, effRow];
 }
 
 stBackBtn.onclick = () => {

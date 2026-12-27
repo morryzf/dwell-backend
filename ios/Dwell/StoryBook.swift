@@ -11,6 +11,9 @@ import UIKit
 /// 分页用 TextKit：整篇正文放进一份 NSTextStorage，一页一个 NSTextContainer，排满一页再开下一页；
 /// 每页的 UITextView 就显示它那个 container，所以算出来的分页和画出来的字一模一样。
 /// 正在读的那段染一层粉；读过这一页的最后一个字就自动翻到下一页。长按一段从那段读。
+///
+/// 小物件（specimen 刻的实物）放在它第一次出现的那一行旁边，左右轮流；字沿着它的外形绕（container 的 exclusionPaths），
+/// 图下一行小字写名字。第一页不放，一页最多一件。最后一页收尾：一行花饰、「完」、一弯月亮。
 
 /// 第一页顶上那一块。
 struct StoryBookHeader: Equatable {
@@ -22,9 +25,103 @@ struct StoryBookHeader: Equatable {
     var slip = ""
 }
 
+struct BookSpotImages {
+    let version: Int
+    let day: UIImage
+    let night: UIImage
+}
+
+/// 一件画好的小物件，交给书去排：放在第几段的哪几个字旁边，图的大小、外形，昼夜两张图。
+struct BookSpot: Equatable {
+    let index: Int
+    let version: Int
+    let name: String
+    let para: Int
+    let at: Int
+    let quote: String
+    let size: CGSize
+    /// 从上到下每一行最左、最右有东西的地方（0–1），空行是 nil。
+    let rows: [ClosedRange<Double>?]
+    let day: UIImage
+    let night: UIImage
+
+    static func == (a: BookSpot, b: BookSpot) -> Bool {
+        a.index == b.index && a.version == b.version && a.para == b.para && a.at == b.at && a.name == b.name
+    }
+}
+
+/// 排在某一页上的一件：图和名字在这页 text container 里的位置，字躲开的那条外形。
+struct PlacedSpot {
+    let spot: BookSpot
+    let image: CGRect
+    let caption: CGRect
+    let path: UIBezierPath
+
+    static let maxSize = CGSize(width: 80, height: 96)
+    /// 字离外形多远。
+    static let gap: CGFloat = 7
+    static let captionGap: CGFloat = 2
+
+    /// 放在这页 top 那一行旁边（放不下就往上挪）；right 是靠右。页太矮放不下就是 nil。
+    static func place(_ spot: BookSpot, top: CGFloat, width: CGFloat, height: CGFloat, right: Bool, zh: Bool) -> PlacedSpot? {
+        guard spot.size.width > 0, spot.size.height > 0 else { return nil }
+        let scale = min(maxSize.width / spot.size.width, maxSize.height / spot.size.height)
+        let w = (spot.size.width * scale).rounded(), h = (spot.size.height * scale).rounded()
+        let font = BookStyle.spotCaption(zh)
+        let captionHeight = ceil(font.lineHeight)
+        let textWidth = ceil((spot.name as NSString).size(withAttributes: [.font: font]).width)
+        let captionWidth = min(max(w, textWidth), width * 0.45)
+        let total = h + captionGap + captionHeight
+        guard total + 4 < height, w + gap * 2 < width * 0.6 else { return nil }
+        let y = max(0, min(top, height - total - 4))
+        let x = right ? width - w : 0
+        let image = CGRect(x: x, y: y, width: w, height: h)
+        let captionX = min(max(0, image.midX - captionWidth / 2), width - captionWidth)
+        let caption = CGRect(x: captionX, y: y + h + captionGap, width: captionWidth, height: captionHeight)
+
+        // 外形：每行取上下各一行里最宽的那段，免得锯齿；字停在外形外面 gap 的地方。
+        let rows = spot.rows, n = max(rows.count, 1)
+        func edge(_ i: Int) -> ClosedRange<Double>? {
+            var lo = 1.0, hi = 0.0
+            for k in max(0, i - 1)...min(n - 1, i + 1) where k < rows.count {
+                if let row = rows[k] { lo = min(lo, row.lowerBound); hi = max(hi, row.upperBound) }
+            }
+            return lo > hi ? nil : lo...hi
+        }
+        let path = UIBezierPath()
+        let bottom = caption.maxY + 4
+        if right {
+            path.move(to: CGPoint(x: width, y: y))
+            for i in 0..<n {
+                let e: ClosedRange<Double>? = rows.isEmpty ? 0.0...1.0 : edge(i)
+                let ex = e.map { x + CGFloat($0.lowerBound) * w - gap } ?? width
+                path.addLine(to: CGPoint(x: ex, y: y + CGFloat(i) * h / CGFloat(n)))
+                path.addLine(to: CGPoint(x: ex, y: y + CGFloat(i + 1) * h / CGFloat(n)))
+            }
+            path.addLine(to: CGPoint(x: min(caption.minX, x) - gap, y: y + h))
+            path.addLine(to: CGPoint(x: min(caption.minX, x) - gap, y: bottom))
+            path.addLine(to: CGPoint(x: width, y: bottom))
+        } else {
+            path.move(to: CGPoint(x: 0, y: y))
+            for i in 0..<n {
+                let e: ClosedRange<Double>? = rows.isEmpty ? 0.0...1.0 : edge(i)
+                let ex = e.map { x + CGFloat($0.upperBound) * w + gap } ?? 0
+                path.addLine(to: CGPoint(x: ex, y: y + CGFloat(i) * h / CGFloat(n)))
+                path.addLine(to: CGPoint(x: ex, y: y + CGFloat(i + 1) * h / CGFloat(n)))
+            }
+            path.addLine(to: CGPoint(x: max(caption.maxX, x + w) + gap, y: y + h))
+            path.addLine(to: CGPoint(x: max(caption.maxX, x + w) + gap, y: bottom))
+            path.addLine(to: CGPoint(x: 0, y: bottom))
+        }
+        path.close()
+        return PlacedSpot(spot: spot, image: image, caption: caption, path: path)
+    }
+}
+
 struct StoryBookView: UIViewControllerRepresentable {
     let story: Story
     let header: StoryBookHeader
+    var spots: [BookSpot] = []
     /// 屏幕的安全区（刘海、底下的横条），书页的边框和字躲开它。
     let insets: UIEdgeInsets
     /// 正在读的段和这段读到几分之几；没在读是 -1。
@@ -49,7 +146,7 @@ struct StoryBookView: UIViewControllerRepresentable {
         controller.onLongPress = onLongPress
         controller.onClose = onClose
         controller.onSettings = onSettings
-        controller.configure(story: story, header: header, insets: insets)
+        controller.configure(story: story, header: header, spots: spots, insets: insets)
     }
 }
 
@@ -92,6 +189,10 @@ enum BookStyle {
         let steps: [CGFloat] = zh ? [5, 9, 14] : [3, 6, 10]
         return steps[min(max(ReadingFont.spacing, 0), 2)]
     }
+    /// 小物件图下的名字。
+    static func spotCaption(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(11.5) : font("EBGaramond-Italic", 12.5, italic: true) }
+    /// 最后一页的「完」/ The End。
+    static func theEnd(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(23) : font("EBGaramond-Italic", 25, italic: true) }
     static let fleuron = font("EBGaramond-Regular", 16)
     static let pageNumber = font("IM_FELL_English_Roman", 13)
 
@@ -186,6 +287,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var paragraphs: [String] = []
     private var language = "zh"
     private var header = StoryBookHeader()
+    private var spots: [BookSpot] = []
     private var insets = UIEdgeInsets.zero
     private var laidOutSize = CGSize.zero
     private var laidOutDark = false
@@ -195,6 +297,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private let layout = NSLayoutManager()
     /// 每个自然段在 storage 里的范围（UTF-16）。第一段的第一个字放进了方框，不在 storage 里。
     private var paraRanges: [NSRange] = []
+    /// 第一段的第一个字拿去放方框了（小物件按位置找字时要少算一个）。
+    private var capitalTaken = false
     private var highlighted = -1
     private var readingPage = -1
 
@@ -263,7 +367,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if needsLayout { paginate() }
     }
 
-    func configure(story: Story, header: StoryBookHeader, insets: UIEdgeInsets) {
+    func configure(story: Story, header: StoryBookHeader, spots: [BookSpot], insets: UIEdgeInsets) {
         self.story = story
         ballModel.story = story
         let paragraphs = story.paragraphs
@@ -275,6 +379,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             anchorCharacter = 0
             readingPage = -1
             highlighted = -1
+            needsLayout = true
+        }
+        if spots != self.spots {
+            self.spots = spots
             needsLayout = true
         }
         if header != self.header || insets != self.insets {
@@ -324,6 +432,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         var glyphEnd = 0
         var capPage = -1
         let total = layout.numberOfGlyphs
+        let pending = spotAnchors()
+        var nextSpot = 0
         repeat {
             let index = made.count
             let height = index == 0 ? firstHeight : geometry.text.height
@@ -335,16 +445,41 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
                 container.exclusionPaths = [UIBezierPath(rect: CGRect(x: 0, y: 0, width: capSize + 9, height: capSize + 3))]
             }
             layout.addTextContainer(container)
-            let range = layout.glyphRange(for: container)
+            var range = layout.glyphRange(for: container)
             if range.length == 0 && index > 0 {
                 layout.removeTextContainer(at: layout.textContainers.count - 1)
                 break
+            }
+            // 小物件：第一页不放，一页最多一件。它那几个字落在这页（或在前面没放下）就放在那一行旁边，
+            // 字绕开以后那几个字被挤到下一页了，就撤掉，留给下一页。
+            var placed: PlacedSpot?
+            if index > 0, nextSpot < pending.count, capPage != index {
+                let (spot, character) = pending[nextSpot]
+                let glyph = layout.glyphIndexForCharacter(at: min(character, max(storage.length - 1, 0)))
+                if glyph < NSMaxRange(range) {
+                    let top = glyph >= range.location ? layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY : 0
+                    if let spotPlace = PlacedSpot.place(spot, top: top, width: width, height: height,
+                                                        right: nextSpot % 2 == 0, zh: zh) {
+                        let before = container.exclusionPaths
+                        container.exclusionPaths = before + [spotPlace.path]
+                        range = layout.glyphRange(for: container)
+                        if glyph < NSMaxRange(range) {
+                            placed = spotPlace
+                            nextSpot += 1
+                        } else {
+                            container.exclusionPaths = before
+                            range = layout.glyphRange(for: container)
+                        }
+                    } else {
+                        nextSpot += 1
+                    }
+                }
             }
             glyphEnd = NSMaxRange(range)
             let page = StoryPageController(
                 index: index, container: container, layout: layout, geometry: geometry, dark: dark,
                 header: index == 0 ? headerView : nil, headerSpace: index == 0 ? (firstHeight > 0 ? headerSpace : geometry.text.height) : 0,
-                capital: index == capPage ? capital : nil, capSize: capSize, zh: zh)
+                capital: index == capPage ? capital : nil, capSize: capSize, zh: zh, spot: placed)
             page.firstCharacter = range.length > 0 ? layout.characterIndexForGlyph(at: range.location) : 0
             page.onLongPress = { [weak self] index in self?.pressed(at: index) }
             made.append(page)
@@ -379,6 +514,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             capital = String(first)
             texts[0].removeFirst()
         }
+        capitalTaken = capital != nil
         let text = NSMutableAttributedString()
         paraRanges = []
         for (i, paragraph) in texts.enumerated() {
@@ -387,15 +523,44 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             paraRanges.append(NSRange(location: start, length: text.length - start))
             if i < texts.count - 1 { text.append(NSAttributedString(string: "\n", attributes: attributes)) }
         }
-        // 故事完了，一朵小花。
+        // 故事完了：一行花饰、「完」、一弯月亮。
         let end = NSMutableParagraphStyle()
         end.alignment = .center
-        end.paragraphSpacingBefore = 6
-        text.append(NSAttributedString(string: "\n❦", attributes: [
-            .font: BookStyle.fleuron.withSize(22), .paragraphStyle: end, .foregroundColor: BookStyle.gold(dark),
+        end.paragraphSpacingBefore = 18
+        text.append(NSAttributedString(string: "\n❧ ✦ ☙", attributes: [
+            .font: BookStyle.fleuron.withSize(15), .paragraphStyle: end, .foregroundColor: BookStyle.gold(dark), .kern: 6,
         ]))
+        let word = NSMutableParagraphStyle()
+        word.alignment = .center
+        word.paragraphSpacingBefore = 4
+        text.append(NSAttributedString(string: zh ? "\n完" : "\nThe End", attributes: [
+            .font: BookStyle.theEnd(zh), .paragraphStyle: word, .foregroundColor: BookStyle.ink(dark), .kern: zh ? 8 : 0.5,
+        ]))
+        let moon = NSTextAttachment()
+        moon.image = PaperDecor.moon(dark)
+        moon.bounds = CGRect(origin: .zero, size: PaperDecor.moonSize)
+        let moonLine = NSMutableAttributedString(string: "\n", attributes: [.paragraphStyle: word])
+        moonLine.append(NSAttributedString(attachment: moon))
+        moonLine.addAttribute(.paragraphStyle, value: word, range: NSRange(location: 0, length: moonLine.length))
+        text.append(moonLine)
         storage.setAttributedString(text)
         return capital
+    }
+
+    /// 每件小物件落在 storage 里哪个字：先在它那段里找引的那几个字，找不到就按服务器给的位置。按先后排。
+    private func spotAnchors() -> [(BookSpot, Int)] {
+        let text = storage.string as NSString
+        let found: [(BookSpot, Int)] = spots.compactMap { spot in
+            guard paraRanges.indices.contains(spot.para) else { return nil }
+            let para = paraRanges[spot.para]
+            if !spot.quote.isEmpty {
+                let hit = text.range(of: spot.quote, options: [.caseInsensitive], range: para)
+                if hit.location != NSNotFound { return (spot, hit.location) }
+            }
+            let shift = spot.para == 0 && capitalTaken ? 1 : 0
+            return (spot, para.location + min(max(0, spot.at - shift), max(para.length - 1, 0)))
+        }
+        return found.sorted { $0.1 < $1.1 }
     }
 
     private func page(containing character: Int) -> Int {
@@ -843,10 +1008,11 @@ final class StoryPageController: UIViewController {
     private let capital: String?
     private let capSize: CGFloat
     private let zh: Bool
+    private let spot: PlacedSpot?
     private var textView: UITextView?
 
     init(index: Int, container: NSTextContainer, layout: NSLayoutManager, geometry: PageGeometry, dark: Bool,
-         header: UIView?, headerSpace: CGFloat, capital: String?, capSize: CGFloat, zh: Bool) {
+         header: UIView?, headerSpace: CGFloat, capital: String?, capSize: CGFloat, zh: Bool, spot: PlacedSpot? = nil) {
         self.index = index
         self.container = container
         self.layout = layout
@@ -857,6 +1023,7 @@ final class StoryPageController: UIViewController {
         self.capital = capital
         self.capSize = capSize
         self.zh = zh
+        self.spot = spot
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -885,6 +1052,23 @@ final class StoryPageController: UIViewController {
         textView = text
 
         if let capital { text.addSubview(makeCapital(capital)) }
+        if let spot {
+            let image = UIImageView(image: dark ? spot.spot.night : spot.spot.day)
+            image.frame = spot.image
+            image.contentMode = .scaleAspectFit
+            image.isAccessibilityElement = true
+            image.accessibilityLabel = spot.spot.name
+            text.addSubview(image)
+            let caption = UILabel(frame: spot.caption)
+            caption.text = spot.spot.name
+            caption.font = BookStyle.spotCaption(zh)
+            caption.textColor = BookStyle.meta(dark)
+            caption.textAlignment = .center
+            caption.adjustsFontSizeToFitWidth = true
+            caption.minimumScaleFactor = 0.8
+            caption.isAccessibilityElement = false
+            text.addSubview(caption)
+        }
 
         let press = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
         press.minimumPressDuration = 0.52
@@ -1015,6 +1199,53 @@ final class StoryPageController: UIViewController {
 
 /// 纸上的装饰：书页和背面共用。
 enum PaperDecor {
+    static let moonSize = CGSize(width: 120, height: 62)
+
+    /// 最后一页的一弯月亮：金线画的月牙、两颗小星星、左右两道短线和两个点（照 2026-12-27 的草图）。
+    static func moon(_ dark: Bool) -> UIImage {
+        let gold = BookStyle.gold(dark)
+        return UIGraphicsImageRenderer(size: moonSize).image { _ in
+            gold.setStroke()
+            gold.setFill()
+            let line = UIBezierPath()
+            line.lineWidth = 1.1
+            line.lineCapStyle = .round
+            line.lineJoinStyle = .round
+            // 月牙：外弧（半径 22）和里弧接起来
+            line.move(to: CGPoint(x: 52, y: 10))
+            line.addArc(withCenter: CGPoint(x: 53.527, y: 31.947), radius: 22, startAngle: -1.6403, endAngle: 0.3748,
+                        clockwise: false)
+            line.addArc(withCenter: CGPoint(x: 63, y: 25), radius: 18.601, startAngle: 0.9380, endAngle: -2.2035,
+                        clockwise: true)
+            line.close()
+            // 闭着的眼睛和嘴角
+            line.move(to: CGPoint(x: 50, y: 30)); line.addQuadCurve(to: CGPoint(x: 54, y: 30), controlPoint: CGPoint(x: 52, y: 32))
+            line.move(to: CGPoint(x: 58, y: 37)); line.addQuadCurve(to: CGPoint(x: 51, y: 38), controlPoint: CGPoint(x: 55, y: 40))
+            // 两边的短线和小弯
+            for (a, b) in [(18.0, 34.0), (86.0, 102.0)] {
+                line.move(to: CGPoint(x: a, y: 30)); line.addLine(to: CGPoint(x: b, y: 30))
+            }
+            for x in [34.0, 78.0] {
+                line.move(to: CGPoint(x: x, y: 30)); line.addQuadCurve(to: CGPoint(x: x + 8, y: 30), controlPoint: CGPoint(x: x + 4, y: 25))
+            }
+            // 两颗四角星
+            for (cx, cy, k) in [(84.0, 10.0, 1.0), (96.0, 20.0, 0.667)] {
+                let steps: [(Double, Double)] = [(1.2, 3), (3, 1.2), (-3, 1.2), (-1.2, 3), (-1.2, -3), (-3, -1.2), (3, -1.2)]
+                var point = CGPoint(x: cx, y: cy)
+                line.move(to: point)
+                for (dx, dy) in steps {
+                    point = CGPoint(x: point.x + dx * k, y: point.y + dy * k)
+                    line.addLine(to: point)
+                }
+                line.close()
+            }
+            line.stroke()
+            for x in [12.0, 108.0] {
+                UIBezierPath(ovalIn: CGRect(x: x - 1.6, y: 30 - 1.6, width: 3.2, height: 3.2)).fill()
+            }
+        }
+    }
+
     /// 四周微暗、装订处一道阴影（阅读设置里能关）、两道金线、四角卷草。背面装订处在右边。
     static func draw(on layer: CALayer, geometry: PageGeometry, dark: Bool, back: Bool) {
         let defaults = UserDefaults.standard

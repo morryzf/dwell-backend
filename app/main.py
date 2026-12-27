@@ -174,6 +174,21 @@ STUDIO_READ_TOOL = {"type": "function", "function": {
         "limit": {"type": "integer", "minimum": 1, "maximum": 300},
     }, "additionalProperties": False},
 }}
+# 画小物件时翻 specimen：只读、只在 studio/specimen 里面。
+SPECIMEN_READ_TOOL = {"type": "function", "function": {
+    "name": "DwellSpecimenRead",
+    "description": (
+        "Read the drawing library you are drawing with: SKILL.md (its guide), lib/ (index.mjs, relief.mjs, "
+        "strokes.mjs, solids.mjs, geom.mjs, palette.mjs, scene.mjs, svg.mjs), references/ (strokes.md, "
+        "materials.md) and examples/ (finished pieces worth copying from). A folder path lists what is in it. "
+        "Long files come in parts of up to 300 lines: give offset (the first line, from 1) and limit."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "path": {"type": "string", "description": "Relative to the library, e.g. examples/pebble.mjs or lib/. Empty lists the top."},
+        "offset": {"type": "integer", "minimum": 1},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 300},
+    }, "additionalProperties": False},
+}}
 # Skills：她写的做法说明。他手上只有名字和什么时候用，要用时调这把工具读正文。
 SKILL_TOOL = {"type": "function", "function": {
     "name": "DwellSkill",
@@ -2448,6 +2463,8 @@ async def _run_chat_tool(chat_id: str, name: str, server: object,
             return await _diary_wake_tool(name, arguments)
         if server == "builtin:studio":
             return _studio_read_tool(arguments), False
+        if server == "builtin:specimen":
+            return _studio_read_tool(arguments, specimen=True), False
         if not server:
             raise ValueError("模型请求了未启用的 MCP 工具")
         result = await mcp_call_tool(server, name.split("__", 2)[-1], arguments)
@@ -3537,7 +3554,7 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
     和普通聊天同一套：家里的工具、sigillo、网页工具、这间聊天挂的外部 MCP，
     开关都按这间聊天当下的设置。只读（心跳）沿用心跳那套筛法。
     写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把；写睡前故事（scope=story）只有翻记忆；
-    画版头（scope=studio）只有翻画画引擎。
+    画版头（scope=studio）只有翻画画引擎；画小物件（scope=specimen）只有翻 specimen。
     """
     if scope == "diary":
         tools, tool_map = DIARY_WAKE_TOOLS, {t["function"]["name"]: "builtin:diarywake" for t in DIARY_WAKE_TOOLS}
@@ -3545,6 +3562,8 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
         tools, tool_map = [MEMORY_SEARCH_TOOL], {"DwellMemorySearch": "builtin:memory"}
     elif scope == "studio":
         tools, tool_map = [STUDIO_READ_TOOL], {"DwellStudioRead": "builtin:studio"}
+    elif scope == "specimen":
+        tools, tool_map = [SPECIMEN_READ_TOOL], {"DwellSpecimenRead": "builtin:specimen"}
     else:
         tools, tool_map = await _chat_tools(chat_id, list_tools=_cached_mcp_list_tools)
     visible = []
@@ -5313,6 +5332,20 @@ def _studio_model() -> tuple[dict, dict, str]:
     return selection, provider, chat_id
 
 
+def _spot_model() -> tuple[dict, dict, str]:
+    """画小物件用的模型：跟版头那套分开设，没设就跟写故事一样。"""
+    selection, provider, chat_id = _story_model()
+    cfg = stories.config()
+    if cfg["spot_model_id"]:
+        chosen = db.provider_get(cfg["spot_provider_id"])
+        if chosen and chosen.get("enabled"):
+            provider = chosen
+            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg["spot_model_id"]}
+    if cfg["spot_effort"]:
+        selection = {**selection, "reasoning_effort": cfg["spot_effort"]}
+    return selection, provider, chat_id
+
+
 def _story_models() -> dict:
     """设置页挑画版头的模型用：已启用的供应商里存着的模型。"""
     providers = {item["id"]: item for item in db.provider_list() if item["enabled"]}
@@ -5431,6 +5464,7 @@ async def _story_run(story_id: str) -> None:
                                  outline=outline["outline"], headpiece=outline["headpiece"])
             body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
             stories.story_update(story_id, body=body, status="done")
+            await _story_spots_maybe(story_id)
             await _story_paint_maybe(story_id)
         except asyncio.CancelledError:
             stories.story_update(story_id, status="error", error="写到一半停下了")
@@ -5515,7 +5549,8 @@ async def stories_preview(request: Request):
 # 画室装没装好（设置页看）。要排在 /api/stories/{story_id} 前面，不然 studio 会被当成一篇故事的 id。
 @app.get("/api/stories/studio", dependencies=authed)
 async def stories_studio(force: int = 0):
-    return {"ok": True, **(await studio.check(force=bool(force))), "painting": stories.art_painting()}
+    return {"ok": True, **(await studio.check(force=bool(force))), "painting": stories.art_painting(),
+            "drawing": stories.spots_drawing()}
 
 
 @app.get("/api/stories/slips", dependencies=authed)
@@ -5588,6 +5623,7 @@ async def stories_retry(story_id: str):
         raise HTTPException(409, "上一篇还在写")
     try:
         story = stories.story_reset(story_id)
+        studio.drop_spots(story_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
     except ValueError as exc:
@@ -5606,6 +5642,7 @@ async def stories_delete(story_id: str):
     shutil.rmtree(_story_audio_dir(story_id), ignore_errors=True)
     shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
     studio.drop_art(story_id)
+    studio.drop_spots(story_id)
     return {"ok": True}
 
 
@@ -5753,9 +5790,9 @@ Fix the script and return all of it; it will run again as the {stage} (K={K}).""
 STUDIO_NO_SCRIPT = "Your reply had no ```python block with the whole script in it."
 
 
-def _studio_read_tool(arguments: dict) -> str:
+def _studio_read_tool(arguments: dict, specimen: bool = False) -> str:
     return studio.read_engine(str(arguments.get("path") or ""), arguments.get("offset") or 1,
-                              arguments.get("limit") or studio.READ_LINES)
+                              arguments.get("limit") or studio.READ_LINES, specimen=specimen)
 
 
 def _studio_plan(rounds: int, revise: bool = False) -> list[str]:
@@ -5827,18 +5864,23 @@ def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: 
     return [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]
 
 
-async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: str) -> str:
-    """问他一稿。走 function tools 的通道在这里接他翻引擎；走 Claude Agent SDK 的由桥接回调。"""
+async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: str,
+                      specimen: bool = False) -> str:
+    """问他一稿。走 function tools 的通道在这里接他翻引擎；走 Claude Agent SDK 的由桥接回调。
+    specimen：画小物件，翻的是 specimen。"""
     messages = list(messages)
+    read_tool = SPECIMEN_READ_TOOL if specimen else STUDIO_READ_TOOL
+    read_name = read_tool["function"]["name"]
     for round_no in range(STUDIO_READ_ROUNDS + 1):
         parts: list[str] = []
         calls: list[dict] = []
-        tools = [STUDIO_READ_TOOL] if round_no < STUDIO_READ_ROUNDS else None
+        tools = [read_tool] if round_no < STUDIO_READ_ROUNDS else None
         async for event in stream_chat(
             provider, selection["model_id"], messages, tools, max_tokens=STUDIO_REPLY_TOKENS,
             reasoning_effort=selection.get("reasoning_effort"),
             thinking_enabled=bool(selection.get("show_thinking", 1)),
-            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True, scope="studio"),
+            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True,
+                                               scope="specimen" if specimen else "studio"),
         ):
             if event.get("type") == "text":
                 parts.append(str(event.get("text") or ""))
@@ -5858,12 +5900,12 @@ async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: 
         messages.append({"role": "assistant", "content": "", "tool_calls": assistant_calls})
         for call in assistant_calls:
             try:
-                if call["function"]["name"] != "DwellStudioRead":
-                    raise ValueError("画版头时只能翻画画引擎")
+                if call["function"]["name"] != read_name:
+                    raise ValueError("画画的时候只能翻画画引擎")
                 arguments = json.loads(call["function"]["arguments"])
                 if not isinstance(arguments, dict):
                     raise ValueError("参数必须是对象")
-                result = _studio_read_tool(arguments)
+                result = _studio_read_tool(arguments, specimen=specimen)
             except Exception as exc:
                 result = _tool_error_text(exc)
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
@@ -6014,6 +6056,292 @@ async def stories_art(story_id: str, draft: int = 0):
     return FileResponse(path, media_type="image/jpeg" if draft else "image/webp", headers={
         "Cache-Control": "private, no-store" if draft else "private, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
+    })
+
+
+# ---------------------------------------------------------------- 小物件
+# 故事写完，先挑几样实物（只挑东西，不画人），服务器查过去重和间距，再一件一件用 specimen 画，
+# 也在 studio.py 的沙盒里跑。跟版头共用一把锁：画室一次只做一件事。画不成的那件就空着，故事照样看。
+SPOT_DRAW_SECONDS = 8 * 60       # 一件最多画多久，连他想的时间
+SPOT_MAX_FAILURES = 4
+SPOT_PICK_TOKENS = 4000
+SPOT_STORY_CHARS = 30000
+SPOT_PASSAGE_CHARS = 1200
+
+SPOT_PICK_RULES = """You just told Morry tonight's bedtime story. Now choose a few objects from it to draw as small engravings in the margin of the storybook. Each one sits on the page where it first appears, beside the words, with the text wrapping around its outline.
+
+What to choose:
+- Things you could hold, or at least look at closely on a table: a brass bell, a chipped teacup, a key, a lantern, a pear, a feather, a shell. An animal is fine if it is one of the story's things (a cat asleep, a sparrow).
+- No people, no faces, no hands. No places, rooms, weather or scenes (not a garden, not a storm, not the sea). Nothing abstract (not a song, not a memory, not a smell).
+- Things that matter to the story, or that the story lingers on, and that look distinct from each other. Different kinds of thing are better than three cups.
+- Each object once. If the story calls it by several names (the bell, the brass bell, the old bell), it is one object.
+
+For each object give:
+- name: what to print under the picture, in the story's language, short. English: a title-cased noun phrase with "The", e.g. "The Brass Bell". 中文：两到四个字的名字，如「铜铃」「旧茶杯」。
+- quote: a few words copied exactly, character for character, from the story where the object first appears (it must include the word for the object). For a Chinese story, 2 to 12 characters; for English, 2 to 8 words.
+- look: one or two sentences in English on how this object looks in this story: material, colour, shape, wear, anything the story says about it. Someone will draw it from this alone.
+
+Reply with JSON only, no other text: {"objects": [{"name": "...", "quote": "...", "look": "..."}]}"""
+
+SPOT_PICK_ASK = """Tonight's story: {title}
+Language of the story: {language}
+
+The story:
+{body}
+
+Choose {ask} objects, in the order they appear in the story. (The book will use about {target}; the extra ones are spares.)"""
+
+SPOT_RULES = """You just told Morry tonight's bedtime story. Now you draw a small object from it: an engraving printed in the margin of the storybook, beside the words where the object first appears, with the text wrapping around its outline. You draw in code, with specimen, an engraving-and-wash library. Its own guide is below (in Chinese). Follow it.
+
+How drawing works here:
+- You write one ES module. Import from "/specimen/lib/index.mjs" (the examples write "../lib/index.mjs"; here it is that absolute path), and export default a function that builds and returns the Scene, the way examples/pebble.mjs does:
+    import { Scene, relief, ... } from "/specimen/lib/index.mjs";
+    export default function piece() { const s = new Scene({ w: 200, h: 200, name: "bell" }); ...; return s; }
+- It runs in a locked sandbox: no network and nothing of the machine but the library. Import nothing else (no node: modules) and don't read or write files.
+- The server renders it for you, day and night, on a transparent background, and trims the empty edges. What the guide says about scripts/draw.mjs, --sheet and showing people the PNG doesn't apply. assets/*.png aren't here; references/strokes.md describes the strokes in words. You can't look things up online either: draw what you know well.
+- On the page it is small: about 80 to 90 points wide, beside the text. So draw the one object alone, filling the frame: no table, no background, no ground line, no text or label. A soft shadow right under it is fine. A clear, readable silhouette works best: the words follow its outline.
+- {rounds}
+- A run has {seconds} seconds. The examples are a good size; don't go far past them.
+- Read the library with DwellSpecimenRead before writing: at least examples/pebble.mjs and the example closest to your object; lib/index.mjs lists the parts.
+- Reply with the whole module in one ```js block. Nothing is needed after the block.
+
+—— The library's guide ——
+{skill}"""
+
+SPOT_ASK = """Tonight's story: {title}
+The object: {name}
+How it looks in this story: {look}
+Where it appears:
+{passage}
+{others}"""
+
+SPOT_NEXT_ASK = ("Draw {round} of {rounds}. The picture is what your module drew: left day on paper, right night on the "
+                 "dark paper, and below the same shrunk to 110 and 64 pixels (the page shows it at about 90). Check it "
+                 "against the guide's four checks and its table of what you see and how to fix it: can you tell what it "
+                 "is at the small size, is the silhouette clean, is it engraved rather than flat. Fix what is weakest, "
+                 "keep what already works, and return the whole module.")
+
+SPOT_FIX_ASK = """The run failed. The end of its output:
+```
+{log}
+```
+Fix the module and return all of it."""
+
+SPOT_NO_PIECE = "Your reply had no ```js block with the whole module in it."
+_spot_tasks: dict[str, asyncio.Task] = {}
+
+
+def _spot_rules(draws: int) -> str:
+    try:
+        skill = (studio.SPECIMEN / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        skill = "(SKILL.md is missing; read the examples.)"
+    rounds = ("You draw it once: one run, and that is the picture." if draws == 1 else
+              f"You draw it {draws} times: after each run you see the picture and revise. If a run fails you get "
+              "the error and fix it; that doesn't use up a draw.")
+    return (SPOT_RULES.replace("{rounds}", rounds).replace("{seconds}", str(studio.SPOT_TIMEOUT))
+            .replace("{skill}", skill))
+
+
+def _spot_passage(story: dict, spot: dict) -> str:
+    paras = stories.paragraphs(story.get("body") or "")
+    if not paras:
+        return ""
+    text = paras[min(max(0, int(spot.get("para") or 0)), len(paras) - 1)]
+    if len(text) > SPOT_PASSAGE_CHARS:
+        at = int(spot.get("at") or 0)
+        start = max(0, min(at - SPOT_PASSAGE_CHARS // 2, len(text) - SPOT_PASSAGE_CHARS))
+        text = ("……" if start else "") + text[start:start + SPOT_PASSAGE_CHARS] + "……"
+    return text
+
+
+def _spot_content(story: dict, spot: dict, others: list[str], piece: str, look: bytes, failure: str,
+                  round_no: int, rounds: int) -> list | str:
+    """这一稿发给他的那条消息：每一稿都从头说清楚，不靠前面几轮的对话。"""
+    others_text = (f"\nThe other objects drawn for this story (keep them looking like one set): {', '.join(others)}\n"
+                   if others else "")
+    parts = [SPOT_ASK.format(title=story.get("title") or "", name=spot["name"], look=spot.get("look") or "(as the story says)",
+                             passage=_spot_passage(story, spot), others=others_text)]
+    if not piece and not failure:
+        parts.append(f"Draw 1 of {rounds}. Read what you need from the library, then write the whole module.")
+        return "\n\n".join(parts)
+    parts.append(f"Your module so far:\n```js\n{piece}\n```")
+    if failure:
+        parts.append(SPOT_FIX_ASK.format(log=failure[-studio.LOG_TAIL:]))
+        return "\n\n".join(parts)
+    parts.append(SPOT_NEXT_ASK.format(round=round_no, rounds=rounds))
+    image = "data:image/jpeg;base64," + base64.b64encode(look).decode("ascii")
+    return [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": "\n\n".join(parts)}]
+
+
+def _spot_json(raw: str) -> list:
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("挑小物件的时候他没有交回能读的清单")
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise ValueError("挑小物件的时候他没有交回能读的清单") from exc
+    objects = data.get("objects") if isinstance(data, dict) else None
+    if not isinstance(objects, list):
+        raise ValueError("挑小物件的时候他没有交回能读的清单")
+    return objects
+
+
+async def _spot_pick(story: dict, selection: dict, provider: dict) -> list:
+    body = story.get("body") or ""
+    if len(body) > SPOT_STORY_CHARS:
+        body = body[:SPOT_STORY_CHARS] + "\n……"
+    target = stories.spot_target(story.get("body") or "", story.get("language"))
+    messages = [{"role": "system", "content": SPOT_PICK_RULES}, {"role": "user", "content": SPOT_PICK_ASK.format(
+        title=story.get("title") or "", body=body, target=target, ask=target + 2,
+        language="中文" if stories.normalize_language(story.get("language")) == "zh" else "English")}]
+    parts: list[str] = []
+    async for event in stream_chat(provider, selection["model_id"], messages, None, max_tokens=SPOT_PICK_TOKENS,
+                                   reasoning_effort=selection.get("reasoning_effort"),
+                                   thinking_enabled=bool(selection.get("show_thinking", 1))):
+        if event.get("type") == "text":
+            parts.append(str(event.get("text") or ""))
+        elif event.get("type") == "reset":
+            parts.clear()
+    raw = "".join(parts).strip()
+    if raw.startswith(STORY_ERROR_PREFIXES):
+        raise RuntimeError(raw[:300])
+    return _spot_json(raw)
+
+
+async def _spot_draw(story: dict, spot: dict, others: list[str], draws: int, system: list,
+                     selection: dict, provider: dict, chat_id: str) -> None:
+    """画一件。画成了存图、记下宽高和外形；画不成记下为什么。"""
+    story_id, index = story["id"], spot["index"]
+    stories.spot_update(story_id, index, status="drawing", error="")
+    started = time.monotonic()
+    job = studio.new_job(story_id)
+    piece, look, failure = "", b"", ""
+    done = failures = 0
+    saved = False
+    try:
+        while done < draws:
+            if time.monotonic() - started > SPOT_DRAW_SECONDS:
+                raise RuntimeError("画得太久了，停下了")
+            messages = system + [{"role": "user", "content": _spot_content(
+                story, spot, others, piece, look, failure, done + 1, draws)}]
+            reply = await _studio_ask(messages, selection, provider, chat_id, specimen=True)
+            new_piece, _note = studio.parse_piece(reply)
+            if new_piece:
+                piece = new_piece
+                result = await studio.draw_spot(job, piece)
+            else:
+                result = {"ok": False, "log": SPOT_NO_PIECE}
+            if not result["ok"]:
+                failures += 1
+                failure = result["log"]
+                if failures > SPOT_MAX_FAILURES:
+                    raise RuntimeError(f"改了几次还是跑不通：{failure[-200:]}")
+                continue
+            failure = ""
+            look = result["look"]
+            studio.save_spot(story_id, index, result, piece)
+            saved = True
+            # 版本号用时间：整套重画后编号从 0 再来，地址也不会跟旧图撞上（图是永久缓存的）。
+            current = stories.spot_get(story_id, index) or {}
+            stories.spot_update(story_id, index, version=max(int(time.time()), int(current.get("version") or 0) + 1),
+                                width=result["meta"]["width"], height=result["meta"]["height"],
+                                rows=result["meta"]["rows"])
+            done += 1
+        stories.spot_update(story_id, index, status="done", error="")
+    except asyncio.CancelledError:
+        stories.spot_update(story_id, index, status="done" if saved else "error", error="画到一半停下了")
+        raise
+    except Exception as exc:
+        stories.spot_update(story_id, index, status="done" if saved else "error", error=str(exc)[:300])
+        _log_failure("story-spot", exc, chat_id=_story_chat_id())
+    finally:
+        studio.drop_job(job)
+
+
+async def _story_spots(story_id: str) -> None:
+    """挑物件、一件一件画。重画也走这里：整套重新挑过。"""
+    async with _studio_lock:
+        story = stories.story_get(story_id)
+        if not story or story["status"] != "done":
+            if story:
+                stories.story_update(story_id, spots_status="", spots_error="")
+            return
+        stories.story_update(story_id, spots_status="picking", spots_error="")
+        try:
+            selection, provider, chat_id = _spot_model()
+            objects = await _spot_pick(story, selection, provider)
+            items = stories.pick_spots(story.get("body") or "", story.get("language"), objects)
+            studio.drop_spots(story_id)
+            stories.spots_replace(story_id, items)
+            if not items:
+                stories.story_update(story_id, spots_status="done", spots_error="这篇没挑到能画的东西")
+                return
+            stories.story_update(story_id, spots_status="drawing")
+            draws = 1 + stories.config()["spot_rounds"]
+            system = [{"role": "system", "content": _spot_rules(draws)}]
+            spots = stories.spot_list(story_id)
+            for spot in spots:
+                others = [item["name"] for item in spots if item["index"] != spot["index"]]
+                await _spot_draw(story, spot, others, draws, system, selection, provider, chat_id)
+            drawn = [item for item in stories.spot_list(story_id) if item["version"] > 0]
+            failed = len(spots) - len(drawn)
+            stories.story_update(story_id, spots_status="done" if drawn else "error",
+                                 spots_error=(f"{failed} 件没画成" if failed and drawn else
+                                              "" if drawn else "一件都没画成"))
+        except asyncio.CancelledError:
+            stories.story_update(story_id, spots_status="error", spots_error="画到一半停下了")
+            raise
+        except Exception as exc:
+            stories.story_update(story_id, spots_status="error", spots_error=str(exc)[:300])
+            _log_failure("story-spot", exc, chat_id=_story_chat_id())
+
+
+def _story_spots_start(story_id: str) -> None:
+    stories.story_update(story_id, spots_status="queued", spots_error="")
+    task = asyncio.create_task(_story_spots(story_id))
+    _spot_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _spot_tasks.pop(key, None))
+
+
+async def _story_spots_maybe(story_id: str) -> None:
+    """故事写完就排上画小物件（设置里关了就不画）；画室没装好就算了，不打扰故事。"""
+    try:
+        if stories.config()["spots_on"] and (await studio.check()).get("spots"):
+            _story_spots_start(story_id)
+    except Exception as exc:
+        _log_failure("story-spot", exc, chat_id=_story_chat_id())
+
+
+@app.post("/api/stories/{story_id}/spots", dependencies=authed)
+async def stories_spots_redraw(story_id: str):
+    """小物件整套重画：重新挑、重新画。"""
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事写完才能画小物件")
+    if story.get("spots_status") in stories.SPOTS_ACTIVE:
+        raise HTTPException(409, "小物件已经在画了")
+    ready = await studio.check()
+    if not ready.get("spots"):
+        raise HTTPException(409, "画室还没装好：" + ("；".join(ready["missing"]) or "缺 studio/specimen"))
+    _story_spots_start(story_id)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.get("/api/stories/{story_id}/spots/{index}", dependencies=authed)
+async def stories_spot_image(story_id: str, index: int, side: str = "day"):
+    if side not in ("day", "night"):
+        raise HTTPException(400, "side 只能是 day 或 night")
+    path = studio.spot_path(story_id, index, side)
+    if not path.is_file():
+        raise HTTPException(404, "还没有这件")
+    # 地址里带着 v（第几版），换了一版地址就变，所以可以一直缓存。
+    return FileResponse(path, media_type="image/png", headers={
+        "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
     })
 
 
