@@ -77,7 +77,7 @@ enum BookStyle {
     // 正文的字体、字号、行距跟着阅读设置；标题、页码这些照旧。
     static func title(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(27) : font("IM_FELL_English_Roman", 30) }
     static func body(_ zh: Bool) -> UIFont {
-        let size = (zh ? 17.5 : 18.5) + ReadingFont.sizeStep
+        let size = (zh ? 17.5 : 18.5) + ReadingFont.sizeStep(zh)
         return zh ? ReadingFont.zh.font(size) : font(ReadingFont.en.regular, size)
     }
     static func caption(_ zh: Bool) -> UIFont {
@@ -85,7 +85,7 @@ enum BookStyle {
     }
     static func meta(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(12.5) : font("IM_FELL_English_SC", 13.5) }
     static func capital(_ zh: Bool) -> UIFont {
-        zh ? ReadingFont.zh.font(34 + ReadingFont.sizeStep) : font("IM_FELL_English_Roman", 46 + ReadingFont.sizeStep)
+        zh ? ReadingFont.zh.font(34 + ReadingFont.sizeStep(true)) : font("IM_FELL_English_Roman", 46 + ReadingFont.sizeStep(false))
     }
     /// 行和行之间多空多少。
     static func lineSpacing(_ zh: Bool) -> CGFloat {
@@ -106,7 +106,6 @@ enum BookStyle {
 enum ReadingFont {
     static let enKey = "storyBookFontEn"
     static let zhKey = "storyBookFontZh"
-    static let sizeKey = "storyBookSize"
     static let spacingKey = "storyBookSpacing"
 
     struct English {
@@ -128,7 +127,13 @@ enum ReadingFont {
     static var en: English { english[UserDefaults.standard.string(forKey: enKey) ?? ""] ?? english["garamond"]! }
     static var zh: SystemFont { chinese[UserDefaults.standard.string(forKey: zhKey) ?? ""] ?? chinese["song"]! }
     /// 字号比默认大几号（-3…+5）。
-    static var sizeStep: CGFloat { CGFloat(UserDefaults.standard.integer(forKey: sizeKey)) }
+    /// 每种字体各记各的字号（换字体时滑杆跳到那种字体自己的大小）。
+    static func sizeKey(_ zh: Bool) -> String {
+        let defaults = UserDefaults.standard
+        let font = zh ? (defaults.string(forKey: zhKey) ?? "song") : (defaults.string(forKey: enKey) ?? "garamond")
+        return "storyBookSize." + font
+    }
+    static func sizeStep(_ zh: Bool) -> CGFloat { CGFloat(UserDefaults.standard.integer(forKey: sizeKey(zh))) }
     /// 行距：0 紧凑、1 适中、2 宽松。
     static var spacing: Int { UserDefaults.standard.object(forKey: spacingKey) as? Int ?? 1 }
 }
@@ -172,6 +177,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
     private var pages: [StoryPageController] = []
     private var current = 0
+    /// 停在哪个字：翻页时记下，重排（换字号、字体、行距）都回到有它的那页。
+    /// 不用「重排前这一页的第一个字」，否则连着调几次会一页页往前漂。
+    private var anchorCharacter = 0
 
     private var story: Story?
     private var storyID = ""
@@ -264,6 +272,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             self.paragraphs = paragraphs
             language = story.language
             current = 0
+            anchorCharacter = 0
             readingPage = -1
             highlighted = -1
             needsLayout = true
@@ -293,8 +302,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
                 self?.view.setNeedsLayout()
             }
         }
-        // 重排前记住这一页的第一个字，排完翻回有这个字的那页。
-        let anchor = pages.indices.contains(current) ? pages[current].firstCharacter : 0
+        let anchor = anchorCharacter
 
         let capital = build()
         while !layout.textContainers.isEmpty { layout.removeTextContainer(at: 0) }
@@ -419,6 +427,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
         current = page
+        anchorCharacter = pages[page].firstCharacter
         pager.setViewControllers([pages[page]], direction: direction, animated: animate)
         updateChrome()
     }
@@ -467,6 +476,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if finished { turning = false }
         if completed, let page = controller.viewControllers?.first as? StoryPageController {
             current = page.index
+            anchorCharacter = page.firstCharacter
             updateChrome()
             // 翻过一页，按钮收起来。
             setChrome(false)
@@ -645,7 +655,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     private func showReadingSettings() {
-        let sheet = UIHostingController(rootView: ReadingSettingsSheet(onChange: { [weak self] in
+        let sheet = UIHostingController(rootView: ReadingSettingsSheet(zh: language == "zh", onChange: { [weak self] in
             self?.needsLayout = true
             self?.view.setNeedsLayout()
         }))
@@ -683,7 +693,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let right = defaults.object(forKey: "storyBallRight") as? Bool ?? true
         let y = defaults.object(forKey: "storyBallY") as? Double ?? 0.72
         ballLeading = ball.view.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10)
-        ballTrailing = ball.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10)
+        ballTrailing = ball.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18)
         ballY = ball.view.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 0)
         ballY?.isActive = true
         panel.view.centerYAnchor.constraint(equalTo: ball.view.centerYAnchor).isActive = true
@@ -718,7 +728,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     private func clampedBallY(_ y: CGFloat) -> CGFloat {
-        let top = insets.top + 70
+        let top = insets.top + 92  // 帽子高出球 38，别碰到右上角的 ✕
         let bottom = view.bounds.height - insets.bottom - 50
         return min(max(y, top), max(top, bottom))
     }
@@ -1183,10 +1193,12 @@ struct ReadingSettingsSheet: View {
     static let awakeKey = "storyBookAwake"
     @AppStorage(ReadingFont.enKey) private var fontEn = "garamond"
     @AppStorage(ReadingFont.zhKey) private var fontZh = "song"
-    @AppStorage(ReadingFont.sizeKey) private var size = 0
+    @State private var size = 0
     @AppStorage(ReadingFont.spacingKey) private var spacing = 1
     @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
     @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
+    /// 这篇是中文还是英文：字号滑杆管的是这篇正在用的那种字体。
+    let zh: Bool
     let onChange: () -> Void
 
     var body: some View {
@@ -1213,7 +1225,13 @@ struct ReadingSettingsSheet: View {
                 label("字号")
                 HStack(spacing: 12) {
                     Text("A").font(.system(size: 13))
-                    Slider(value: Binding(get: { Double(size) }, set: { size = Int($0.rounded()) }), in: -3...5, step: 1)
+                    Slider(value: Binding(get: { Double(size) }, set: { value in
+                        let step = Int(value.rounded())
+                        guard step != size else { return }
+                        size = step
+                        UserDefaults.standard.set(step, forKey: ReadingFont.sizeKey(zh))
+                        onChange()
+                    }), in: -3...5, step: 1)
                     Text("A").font(.system(size: 20))
                 }
                 label("行距")
@@ -1236,10 +1254,15 @@ struct ReadingSettingsSheet: View {
         }
         .onChange(of: gutter) { onChange() }
         .onChange(of: vignette) { onChange() }
-        .onChange(of: fontEn) { onChange() }
-        .onChange(of: fontZh) { onChange() }
-        .onChange(of: size) { onChange() }
+        .onAppear { size = UserDefaults.standard.integer(forKey: ReadingFont.sizeKey(zh)) }
+        .onChange(of: fontEn) { fontChanged() }
+        .onChange(of: fontZh) { fontChanged() }
         .onChange(of: spacing) { onChange() }
+    }
+
+    private func fontChanged() {
+        size = UserDefaults.standard.integer(forKey: ReadingFont.sizeKey(zh))
+        onChange()
     }
 
     private func label(_ text: String) -> some View {
@@ -1279,10 +1302,26 @@ struct ReadingBallOrb: View {
                  still: reduceMotion)
                 .frame(width: 52, height: 52)
                 .background(Circle().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3))
+                .overlay(alignment: .topLeading) { hat }
                 .contentShape(Circle())
         }
         .buttonStyle(SoftPressStyle())
         .accessibilityLabel(model.expanded ? "收起朗读" : "朗读")
+    }
+}
+
+extension ReadingBallOrb {
+    /// 睡帽（Morry 画的）：帽檐左端贴着球边，往右歪着，尾巴垂在球右边。只是装饰，点不到。
+    /// 图 861×757，帽檐底边中点在 (360, 450)，绕这一点顺时针转 3°。
+    var hat: some View {
+        let width: CGFloat = 51.6
+        return Image("StoryHat")
+            .resizable()
+            .frame(width: width, height: width * 757 / 861)
+            .rotationEffect(.degrees(3), anchor: UnitPoint(x: 360.0 / 861, y: 450.0 / 757))
+            .offset(x: 15, y: -12.2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
