@@ -171,8 +171,6 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     private let pager = UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal)
     private var pages: [StoryPageController] = []
-    /// 每页的背面：卷起来时看到的是纸，不是系统那层发白的透影。
-    private var backs: [PageBackController] = []
     private var current = 0
 
     private var story: Story?
@@ -225,7 +223,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
         pager.dataSource = self
         pager.delegate = self
-        pager.isDoubleSided = true
+        // 试过双面（每页给一张纸的背面），iOS 26 上一设当前页就抛异常闪退，所以还是单面。
+        pager.isDoubleSided = false
         addChild(pager)
         pager.view.frame = view.bounds
         pager.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -349,7 +348,6 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         } while glyphEnd < total && made.count < 400
         made.forEach { $0.count = made.count }
         pages = made
-        backs = made.map { PageBackController(index: $0.index, geometry: geometry, dark: dark) }
 
         // 第一页可能整页都是标题和版头（没有字），一开始就停在它上面。
         current = anchor == 0 ? 0 : page(containing: anchor)
@@ -357,7 +355,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let shown = highlighted
         highlighted = -1
         paint(shown)
-        pager.setViewControllers([pages[current], backs[current]], direction: .forward, animated: false)
+        pager.setViewControllers([pages[current]], direction: .forward, animated: false)
         updateChrome()
     }
 
@@ -426,7 +424,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
         current = page
-        pager.setViewControllers([pages[page], backs[page]], direction: direction, animated: animate)
+        pager.setViewControllers([pages[page]], direction: direction, animated: animate)
         updateChrome()
     }
 
@@ -454,18 +452,14 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     func pageViewController(_ controller: UIPageViewController,
                             viewControllerBefore viewController: UIViewController) -> UIViewController? {
-        if let back = viewController as? PageBackController { return pages.indices.contains(back.index) ? pages[back.index] : nil }
         guard let page = viewController as? StoryPageController, page.index > 0 else { return nil }
-        return backs[page.index - 1]
+        return pages[page.index - 1]
     }
 
     func pageViewController(_ controller: UIPageViewController,
                             viewControllerAfter viewController: UIViewController) -> UIViewController? {
-        if let back = viewController as? PageBackController {
-            return back.index + 1 < pages.count ? pages[back.index + 1] : nil
-        }
         guard let page = viewController as? StoryPageController, page.index + 1 < pages.count else { return nil }
-        return backs[page.index]
+        return pages[page.index + 1]
     }
 
     func pageViewController(_ controller: UIPageViewController,
@@ -1072,28 +1066,6 @@ enum PaperDecor {
         }
     }
 
-}
-
-/// 一页的背面：只有纸、边框和花饰，卷起来的时候看得见。
-final class PageBackController: UIViewController {
-    let index: Int
-    private let geometry: PageGeometry
-    private let dark: Bool
-
-    init(index: Int, geometry: PageGeometry, dark: Bool) {
-        self.index = index
-        self.geometry = geometry
-        self.dark = dark
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = BookStyle.paper(dark)
-        PaperDecor.draw(on: view.layer, geometry: geometry, dark: dark, back: true)
-    }
 }
 
 // MARK: - 点中间叫出来的
