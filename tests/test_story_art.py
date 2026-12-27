@@ -199,7 +199,7 @@ class PaintLoopTest(ArtTestBase):
         self.assertEqual(studio.load_look(first["id"]), JPEG)      # 成稿的预览留着
         self.assertEqual(self.client.get(f"/api/stories/{first['id']}").json()["item"]["art_revisable"], True)
         self.runs.clear(); self.seen.clear()
-        self.rounds = [reply(SCRIPT + "# ears", "The cat's ears are rounder now.")]
+        self.rounds = [reply(SCRIPT + "# ears", "A cat with round ears sleeps by the bell.")]
         asyncio.run(main._story_paint(first["id"], revise=True, wish="  the ears   look too pointy "))
         story = stories.story_get(first["id"])
 
@@ -208,7 +208,7 @@ class PaintLoopTest(ArtTestBase):
         self.assertEqual(len(self.seen), 1)
         self.assertEqual(story["art_status"], "done")
         self.assertEqual(story["art_rounds"], 1)
-        self.assertIn("rounder", story["art_note"])
+        self.assertIn("round ears", story["art_note"])
         self.assertIn("# ears", studio.load_script(first["id"]))
         system = self.seen[0]["messages"][0]["content"]
         self.assertIn("You get one round", system)
@@ -217,10 +217,11 @@ class PaintLoopTest(ArtTestBase):
         self.assertEqual(ask[0]["type"], "image_url")
         self.assertIn("the ears look too pointy", ask[1]["text"])
         self.assertIn("keep the rest as it is", ask[1]["text"])
+        self.assertIn("don't mention what you changed", ask[1]["text"])
         self.assertIn("# r2", ask[1]["text"])
 
     def test_revise_without_a_saved_picture_reruns_the_current_one_first(self):
-        self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(3)]
+        self.rounds = [reply(SCRIPT + "# r0"), reply(SCRIPT + "# r1"), reply(SCRIPT + "# r2", "A second moon hides in the button.")]
         first = self.paint()
         studio.look_path(first["id"]).unlink()
         self.runs.clear(); self.seen.clear()
@@ -229,6 +230,7 @@ class PaintLoopTest(ArtTestBase):
         self.assertEqual([stage for stage, _ in self.runs], ["proof", "final"])
         self.assertIn("# r2", self.runs[0][1])
         self.assertEqual(len(self.seen), 1)
+        self.assertIn("second moon", stories.story_get(first["id"])["art_note"])   # 没写新的那段，留着原来的
         self.assertIn("Morry didn't say what to change", self.seen[0]["messages"][1]["content"][1]["text"])
 
     def test_revise_that_fails_keeps_the_old_headpiece(self):

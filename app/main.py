@@ -5735,8 +5735,10 @@ STUDIO_NEXT_ASK = {
 STUDIO_REVISE_RULES = """- This time the headpiece is already painted and Morry has looked at it. You get one round: the picture as it stands, your script, and what Morry would like changed. Return the whole revised script; it runs as the final, K=1.3. Change what Morry asked for and leave everything else as it is. If a run fails you get the error and fix it."""
 
 STUDIO_REVISE_ASK = ("Here is the headpiece as it stands: the picture is your current script, shrunk on the paper colour. "
-                     "{wish}Return the whole revised script; it will run as the final, K=1.3. After the block, one or two "
-                     "short lines for Morry in the story's language: what you changed.")
+                     "{wish}Return the whole revised script; it will run as the final, K=1.3. After the block, write the "
+                     "two or three short lines for Morry again, in the story's language, about the whole picture as it "
+                     "is now: what you painted (who is doing what to whom) and, if you hid something, where. They sit "
+                     "under the headpiece as its caption, so don't mention what you changed.")
 STUDIO_REVISE_WISH = "What Morry would like changed: {wish}\nChange that, and keep the rest as it is. "
 STUDIO_REVISE_SELF = ("Morry didn't say what to change. Look at it the way the guide's last list says, fix the one thing that "
                       "is weakest, and keep the rest as it is. ")
@@ -5938,7 +5940,8 @@ async def _story_paint(story_id: str, revise: bool = False, wish: str = "") -> N
                 version += 1
                 stories.story_update(story_id, art_version=version)
                 index += 1
-            stories.story_update(story_id, art_status="done", art_stage="", art_round=0, art_note=note[:400])
+            stories.story_update(story_id, art_status="done", art_stage="", art_round=0,
+                                 art_note=(note or (old_note if revise else ""))[:400])
         except asyncio.CancelledError:
             stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
                                  art_error="画到一半停下了" + (("，还是原来那张" if revise and not changed else
