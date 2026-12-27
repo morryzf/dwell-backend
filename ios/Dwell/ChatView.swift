@@ -130,6 +130,7 @@ struct ChatView: View {
                 case .focus: FocusPage()
                 case .library: LibraryPage()
                 case .journal: JournalPage()
+                case .bedtime: BedtimePage()
                 }
             }
             .environmentObject(store)

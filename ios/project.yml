@@ -42,6 +42,9 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: 拍一张照片发给 Cloudy。
+        # 睡前故事锁屏也接着念。
+        UIBackgroundModes:
+          - audio
         UIAppFonts:
           - Ephesis-Regular.ttf
         # Bark 通知点开时用 dwell://open?chat=… 回到 app 里那一间。
