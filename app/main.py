@@ -4771,7 +4771,7 @@ def _tts_public_config(cfg: dict | None = None, assistant: str = "cloudy") -> di
         "profiles": profiles,
         "has_key": bool(saved.get("api_key_box")),
         "encryption_ready": provider_secrets.encryption_ready(),
-    }
+    } | _tts_tag_public(profile)
 
 
 def _tts_base_url(value: object) -> str:
@@ -4938,6 +4938,7 @@ async def tts_config_set(request: Request):
                 raise HTTPException(503, str(exc)) from exc
         else:
             cfg["api_key_box"] = ""
+    _tts_tagger_set(payload)
     db.setting_set(TTS_CONFIG_KEY, json.dumps(cfg, ensure_ascii=False))
     return {"ok": True, **_tts_public_config(cfg, assistant)}
 
@@ -5044,13 +5045,32 @@ def _tts_message_cache_details(chat_id: str, message_id: str, cfg: dict) -> dict
     if len(spoken) > TTS_MAX_TEXT_CHARS:
         raise HTTPException(413, "这轮回复过长，暂时不能一次朗读")
     material = "\n".join((cfg["base_url"], cfg["model_id"], cfg["voice_id"], cfg["read_mode"], spoken))
+    if _tts_tag_signature(cfg):
+        material += "\n" + _tts_tag_signature(cfg)
     cache_key = hashlib.sha256(material.encode("utf-8")).hexdigest()
     return {
         "message": message,
         "spoken": spoken,
+        "written": "\n".join(turn_parts),
         "turn_id": turn_id or message_id,
         "path": _tts_cache_path(chat_id, message_id, cache_key),
     }
+
+
+def _tts_heard(message: dict) -> str:
+    """这条回复之前她说的最后一句（给加语气的小模型看心情）。"""
+    rowid = int(message.get("rowid") or 0)
+    if not rowid:
+        return ""
+    for item in reversed(db.message_list(message["chat_id"], limit=12, before=rowid)):
+        if item.get("role") == "user":
+            return str(item.get("content") or "")
+    return ""
+
+
+def _tts_speaker_name(chat_id: str) -> str:
+    assistant = db.chat_assistant(chat_id)
+    return "Cloudy" if assistant == db.DEFAULT_ASSISTANT else assistant
 
 
 @app.get("/api/tts/cache/messages", dependencies=authed)
@@ -5091,6 +5111,9 @@ async def tts_message_audio(message_id: str, cached_only: bool = False):
     if not path.exists() and cached_only:
         raise HTTPException(404, "这条语音还没有缓存")
     if not path.exists():
+        if _tts_tag_signature(cfg):
+            spoken = await _tts_tag(cfg, spoken, "chat", name=_tts_speaker_name(chat_id),
+                                    written=details["written"], heard=_tts_heard(details["message"]))
         await _tts_render(cfg, spoken, path)
     try:
         path.touch()
@@ -5134,6 +5157,162 @@ async def _tts_render(cfg: dict, spoken: str, path: Path) -> None:
         _tts_prune_cache()
     except httpx.HTTPError as exc:
         raise HTTPException(502, "语音服务网络错误") from exc
+
+
+# ---------------------------------------------------------------- 语气标记
+
+# ElevenLabs v4 / v3 认中括号里的语气（[softly] [laughs] …）。聊天里的模型不用学：
+# 点语音时先把要念的字交给一个小模型插标记，服务器逐字核对没改字，再交给 ElevenLabs。
+# 标记只进语音，从来不存进消息、不出现在聊天里。核对不过、超时、没选模型，都照原文念。
+TTS_TAGGER_KEY = "tts_tagger"
+TTS_TAG_LAST_KEY = "tts_tag_last"
+TTS_TAG_MODELS = ("eleven_v4", "eleven_v3")
+TTS_TAG_SECONDS = 25
+TTS_TAG_NOTE_CHARS = 300
+TTS_TAG_HINT_CHARS = 400
+TTS_TAG_RE = re.compile(r"\[[^\[\]\n]{1,48}\]")
+
+TTS_TAG_RULES = (
+    "You add ElevenLabs audio tags to text that a text-to-speech voice (eleven_v4) will read aloud.\n\n"
+    "Reply with exactly the text inside <speak>, with tags inserted, and nothing else: no quotes, no notes, "
+    "no code fences.\n"
+    "Never change, add, remove or reorder any character of that text, including punctuation, spaces and line "
+    "breaks. You only insert tags.\n\n"
+    "A tag is a few plain English words in square brackets, put right before the words it colors. "
+    "It holds until the next tag, so add one only where the delivery changes: usually one to four in a reply, "
+    "none if the text is plain. Write tags in English even when the text is Chinese. No hyphens inside tags.\n"
+    "Tags describe how the words sound:\n"
+    "- feeling: [warmly] [tenderly] [teasing] [playfully] [happy] [excited] [curious] [sad] [tired] [shy] [surprised]\n"
+    "- delivery: [softly] [whispers] [slowly] [quietly] [gently]\n"
+    "- sounds the voice makes: [laughs] [laughs softly] [chuckles] [giggles] [sighs] [exhales] [gasps] [hums]\n"
+    "- pauses: [short pause] [pause]\n"
+    "Never put actions, gestures, looks or the scene in a tag: not [smiles], [hugs you], [nods], [looks away], "
+    "[stretches], [pats your head]. They are not performed and can be read out as words. "
+    "<written> shows the message as it was written, with actions between asterisks; those are not read aloud. "
+    "If an action makes a sound (a sigh, a laugh, a yawn), you may put that sound as a tag where the action was; "
+    "if it makes no sound, leave it out.\n"
+    "Use <scene>, <voice>, <heard> and <before> only to judge the mood. Keep it natural; do not perform every "
+    "sentence, and never shout unless the words clearly call for it."
+)
+TTS_TAG_SCENES = {
+    "chat": "A reply in an ongoing chat, spoken by {name} to the person they are talking with.",
+    "story": ("{name} is reading a bedtime story aloud to the person they love, who is falling asleep. "
+              "Calm and unhurried overall; a character's lines may carry that character's feeling."),
+    "aside": ("{name} pauses the bedtime story to say this quietly to the listener, leaning in close, "
+              "then goes back to reading."),
+}
+
+
+def _tts_tagger() -> dict:
+    try:
+        saved = json.loads(db.setting_get(TTS_TAGGER_KEY, "") or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    return {"tag_provider_id": str(saved.get("provider_id") or ""), "tag_model_id": str(saved.get("model_id") or ""),
+            "tag_note": str(saved.get("note") or "")[:TTS_TAG_NOTE_CHARS]}
+
+
+def _tts_tags_supported(cfg: dict) -> bool:
+    model = str(cfg.get("model_id") or "")
+    return any(model == name or model.startswith(name + "_") for name in TTS_TAG_MODELS)
+
+
+def _tts_tag_signature(cfg: dict) -> str:
+    """缓存键的一部分：标记会加的时候，换了小模型或「他的声音」，同一段要重新念。"""
+    if not _tts_tags_supported(cfg):
+        return ""
+    tagger = _tts_tagger()
+    if not tagger["tag_model_id"]:
+        return ""
+    return "tags:" + tagger["tag_provider_id"] + "/" + tagger["tag_model_id"] + "/" + tagger["tag_note"]
+
+
+def _tts_tag_check(spoken: str, raw: str) -> str | None:
+    """小模型交回来的：去掉标记以后要跟原文一字不差，标记要是英文、不能太密。不合格就是 None。"""
+    text = str(raw or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\n?|\n?```$", "", text).strip()
+    text = re.sub(r"^<speak>\s*|\s*</speak>$", "", text).strip()
+    if not text:
+        return None
+    tags = [tag for tag in TTS_TAG_RE.findall(text) if tag not in TTS_TAG_RE.findall(spoken)]
+    if any(re.search(r"[^\x20-\x7e]", tag) for tag in tags):
+        return None
+    if len(tags) > max(4, len(spoken) // 20):
+        return None
+    squash = lambda value: re.sub(r"\s+", "", TTS_TAG_RE.sub("", value))
+    if squash(text) != squash(spoken):
+        return None
+    return text
+
+
+async def _tts_tag(cfg: dict, spoken: str, scene: str, name: str = "Cloudy", written: str = "",
+                   heard: str = "", before: str = "") -> str:
+    """给要念的字加语气标记；用不上（模型不认、没选小模型、出错、核对不过）就原样返回。"""
+    if not _tts_tags_supported(cfg):
+        return spoken
+    tagger = _tts_tagger()
+    provider = db.provider_get(tagger["tag_provider_id"]) if tagger["tag_model_id"] else None
+    if not provider or not provider.get("enabled"):
+        return spoken
+    parts = [f"<scene>{TTS_TAG_SCENES.get(scene, TTS_TAG_SCENES['chat']).format(name=name)}</scene>"]
+    if tagger["tag_note"]:
+        parts.append(f"<voice>{tagger['tag_note']}</voice>")
+    if heard.strip():
+        parts.append(f"<heard>{heard.strip()[-TTS_TAG_HINT_CHARS:]}</heard>")
+    if before.strip():
+        parts.append(f"<before>{before.strip()[-TTS_TAG_HINT_CHARS:]}</before>")
+    if written.strip() and written.strip() != spoken.strip():
+        parts.append(f"<written>{written.strip()}</written>")
+    parts.append(f"<speak>{spoken}</speak>")
+    tagged = None
+    note = ""
+    try:
+        raw = await asyncio.wait_for(
+            _memory_completion(provider, tagger["tag_model_id"], TTS_TAG_RULES, "\n\n".join(parts)),
+            TTS_TAG_SECONDS,
+        )
+        tagged = _tts_tag_check(spoken, raw)
+        if tagged is None:
+            note = "改了字，没用上"
+    except asyncio.TimeoutError:
+        note = "太慢，没用上"
+    except Exception as exc:  # 小模型出什么错都不该挡住朗读
+        note = "出错，没用上"
+        _log_failure("tts_tagging", exc, provider=provider, model_id=tagger["tag_model_id"])
+    db.setting_set(TTS_TAG_LAST_KEY, json.dumps(
+        {"text": tagged or spoken, "note": note, "scene": scene, "at": int(time.time())}, ensure_ascii=False))
+    return tagged or spoken
+
+
+def _tts_tag_public(cfg: dict) -> dict:
+    try:
+        last = json.loads(db.setting_get(TTS_TAG_LAST_KEY, "") or "{}")
+    except json.JSONDecodeError:
+        last = {}
+    last = last if isinstance(last, dict) else {}
+    return {**_tts_tagger(), "tags_supported": _tts_tags_supported(cfg),
+            "tag_last": str(last.get("text") or ""), "tag_last_note": str(last.get("note") or ""),
+            "tag_models": _story_models()["models"]}
+
+
+def _tts_tagger_set(payload: dict) -> None:
+    if not any(key in payload for key in ("tag_provider_id", "tag_model_id", "tag_note")):
+        return
+    current = _tts_tagger()
+    provider_id = str(payload.get("tag_provider_id", current["tag_provider_id"]) or "").strip()
+    model_id = str(payload.get("tag_model_id", current["tag_model_id"]) or "").strip()[:200]
+    note = str(payload.get("tag_note", current["tag_note"]) or "").strip()[:TTS_TAG_NOTE_CHARS]
+    if model_id:
+        provider = db.provider_get(provider_id)
+        if not provider or not provider.get("enabled"):
+            raise HTTPException(400, "加语气的模型要选一个已启用的供应商")
+        if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
+            raise HTTPException(400, "加语气的模型要选这个供应商已保存的模型")
+    else:
+        provider_id = ""
+    db.setting_set(TTS_TAGGER_KEY, json.dumps(
+        {"provider_id": provider_id, "model_id": model_id, "note": note}, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------- 睡前故事
@@ -5689,9 +5868,12 @@ async def stories_audio_chunk(story_id: str, index: int):
     if not 0 <= index < len(chunks):
         raise HTTPException(404, "没有这一段")
     spoken = chunks[index]
-    key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken]).encode("utf-8")).hexdigest()[:16]
+    material = [cfg["voice_id"], cfg["model_id"], spoken] + ([_tts_tag_signature(cfg)] if _tts_tag_signature(cfg) else [])
+    key = hashlib.sha256("\0".join(material).encode("utf-8")).hexdigest()[:16]
     path = _story_audio_dir(story["id"]) / f"{index:03d}-{key}.mp3"
     if not path.exists():
+        if _tts_tag_signature(cfg):
+            spoken = await _tts_tag(cfg, spoken, "story", before=chunks[index - 1] if index > 0 else "")
         await _tts_render(cfg, spoken, path)
         # 换了音色重念的：这一段旧的那份不留。
         for old in path.parent.glob(f"{index:03d}-*.mp3"):

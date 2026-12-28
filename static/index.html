@@ -1131,6 +1131,14 @@ html[data-theme="dark"] .composer {
   .tts-page .tts-hero.empty strong { font-size:14.5px; }
   .tts-page .tts-storage .grow { min-height:54px; }
   .tts-page .tts-storage-copy small { font-size:11.5px; }
+  .tts-tag-select { margin-left:auto; max-width:58%; font:inherit; font-size:14px; color:var(--text); background:transparent; border:0; text-align:right; }
+  .tts-tag-note { flex-direction:column; align-items:stretch !important; gap:6px; }
+  .tts-tag-note textarea { width:100%; box-sizing:border-box; font:inherit; font-size:14px; color:var(--text); background:var(--bubble, transparent);
+    border:1px solid var(--line, rgba(0,0,0,.08)); border-radius:10px; padding:8px 10px; resize:vertical; }
+  .tts-tag-off { color:var(--dim); font-size:13px; }
+  .tts-tag-last { flex-direction:column; align-items:stretch !important; gap:3px; }
+  .tts-tag-last small { color:var(--dim); font-size:12px; }
+  .tts-tag-last span { font-size:13px; line-height:1.45; white-space:pre-wrap; word-break:break-word; }
   .tts-page .gnote { font-size:12px; }
   .tts-storage .grow { min-height:68px; }
   .tts-storage-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
@@ -9989,6 +9997,28 @@ async function postTtsConfig(payload) {
   const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.detail || '没有保存');
   return d;
 }
+/* 语气（两位共用）：点语音时先让一个小模型往要念的字里加 [softly] 这种标记，只有 v4 / v3 认。 */
+function ttsTagModels(cfg) {
+  const models = (cfg.tag_models || []).slice();
+  if (cfg.tag_model_id && !models.some(m => m.provider_id === cfg.tag_provider_id && m.model_id === cfg.tag_model_id))
+    models.push({provider_id: cfg.tag_provider_id, provider_name: '已不在模型列表里', model_id: cfg.tag_model_id});
+  return models;
+}
+function ttsTagGroup(cfg) {
+  const esc = instructionEsc, models = ttsTagModels(cfg), groups = {};
+  models.forEach((m, i) => { (groups[m.provider_id] = groups[m.provider_id] || {name: m.provider_name, items: []}).items.push([i, m]); });
+  const picked = models.findIndex(m => cfg.tag_model_id && m.provider_id === cfg.tag_provider_id && m.model_id === cfg.tag_model_id);
+  const options = '<option value="">不加</option>' + Object.values(groups).map(g => '<optgroup label="' + esc(g.name) + '">'
+    + g.items.map(([i, m]) => '<option value="' + i + '"' + (i === picked ? ' selected' : '') + '>' + esc(m.model_id) + '</option>').join('')
+    + '</optgroup>').join('');
+  const last = cfg.tag_last ? esc(cfg.tag_last) + (cfg.tag_last_note ? '（' + esc(cfg.tag_last_note) + '）' : '') : '';
+  return '<div class="group-label">语气 · 两位共用</div><div class="group">'
+    + '<label class="grow static"><span>加语气的模型</span><select class="tts-tag-select" id="ttsTagModel">' + options + '</select></label>'
+    + '<label class="grow static tts-tag-note"><span>他的声音</span><textarea id="ttsTagNote" rows="2" maxlength="300">' + esc(cfg.tag_note || '') + '</textarea></label>'
+    + (cfg.tags_supported ? '' : '<div class="grow static"><span class="tts-tag-off">现在的语音模型不认语气标记（要 v4 或 v3）</span></div>')
+    + (last ? '<div class="grow static tts-tag-last"><small>上一次</small><span>' + last + '</span></div>' : '')
+    + '</div>';
+}
 function renderTtsSettings(cfg) {
   const body = document.getElementById('ttsBody');
   const who = cfg.assistant || ttsEditAssistant;
@@ -10029,6 +10059,7 @@ function renderTtsSettings(cfg) {
     + '<button type="button" data-read="plain_and_italic" class="' + (cfg.read_mode === 'plain_and_italic' ? 'on' : '') + '">含斜体</button></div></div>'
     + '<button class="grow" id="ttsAutoRow" type="button" aria-pressed="' + (cfg.auto_play ? 'true' : 'false') + '"><span>自动朗读</span><span class="val">回复完就播</span><span class="sw' + (cfg.auto_play ? ' on' : '') + '"></span></button>'
     + '</div>'
+    + ttsTagGroup(cfg)
     + '<div class="group-label tts-lib-label"><span>音色库 · 两位共用</span>' + (voices.length ? '<button type="button" id="ttsLibEdit">' + (ttsLibEditing ? '完成' : '编辑') + '</button>' : '') + '</div>'
     + '<div class="group" id="ttsLib">' + voiceRows
     + '<button class="grow tts-add" id="ttsAddVoice" type="button">＋ 从 ElevenLabs 添加音色</button></div>'
@@ -10081,6 +10112,13 @@ function renderTtsSettings(cfg) {
     if (!cfg.auto_play) unlockTtsAudio();
     saveProfile({auto_play: !cfg.auto_play}, cfg.auto_play ? '自动朗读已关' : '自动朗读已开');
   };
+  const tagModel = body.querySelector('#ttsTagModel');
+  tagModel.onchange = () => {
+    const m = tagModel.value === '' ? null : ttsTagModels(cfg)[Number(tagModel.value)];
+    saveProfile({tag_provider_id: m ? m.provider_id : '', tag_model_id: m ? m.model_id : ''}, m ? '语气用 ' + m.model_id : '不加语气');
+  };
+  const tagNote = body.querySelector('#ttsTagNote');
+  tagNote.onchange = () => { if (tagNote.value.trim() !== (cfg.tag_note || '')) saveProfile({tag_note: tagNote.value.trim()}); };
   const libEdit = body.querySelector('#ttsLibEdit');
   if (libEdit) libEdit.onclick = () => { ttsLibEditing = !ttsLibEditing; renderTtsSettings(cfg); };
   body.querySelectorAll('.tts-voice-row').forEach(row => row.onclick = event => {
