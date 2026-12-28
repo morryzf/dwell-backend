@@ -174,6 +174,21 @@ STUDIO_READ_TOOL = {"type": "function", "function": {
         "limit": {"type": "integer", "minimum": 1, "maximum": 300},
     }, "additionalProperties": False},
 }}
+# 画小物件时翻 specimen：只读、只在 studio/specimen 里面。
+SPECIMEN_READ_TOOL = {"type": "function", "function": {
+    "name": "DwellSpecimenRead",
+    "description": (
+        "Read the drawing library you are drawing with: SKILL.md (its guide), lib/ (index.mjs, relief.mjs, "
+        "strokes.mjs, solids.mjs, geom.mjs, palette.mjs, scene.mjs, svg.mjs), references/ (strokes.md, "
+        "materials.md) and examples/ (finished pieces worth copying from). A folder path lists what is in it. "
+        "Long files come in parts of up to 300 lines: give offset (the first line, from 1) and limit."
+    ),
+    "parameters": {"type": "object", "properties": {
+        "path": {"type": "string", "description": "Relative to the library, e.g. examples/pebble.mjs or lib/. Empty lists the top."},
+        "offset": {"type": "integer", "minimum": 1},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 300},
+    }, "additionalProperties": False},
+}}
 # Skills：她写的做法说明。他手上只有名字和什么时候用，要用时调这把工具读正文。
 SKILL_TOOL = {"type": "function", "function": {
     "name": "DwellSkill",
@@ -2448,6 +2463,8 @@ async def _run_chat_tool(chat_id: str, name: str, server: object,
             return await _diary_wake_tool(name, arguments)
         if server == "builtin:studio":
             return _studio_read_tool(arguments), False
+        if server == "builtin:specimen":
+            return _studio_read_tool(arguments, specimen=True), False
         if not server:
             raise ValueError("模型请求了未启用的 MCP 工具")
         result = await mcp_call_tool(server, name.split("__", 2)[-1], arguments)
@@ -3537,7 +3554,7 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
     和普通聊天同一套：家里的工具、sigillo、网页工具、这间聊天挂的外部 MCP，
     开关都按这间聊天当下的设置。只读（心跳）沿用心跳那套筛法。
     写日记的唤醒（scope=diary）只有翻记忆、翻自己日记那几把；写睡前故事（scope=story）只有翻记忆；
-    画版头（scope=studio）只有翻画画引擎。
+    画版头（scope=studio）只有翻画画引擎；画小物件（scope=specimen）只有翻 specimen。
     """
     if scope == "diary":
         tools, tool_map = DIARY_WAKE_TOOLS, {t["function"]["name"]: "builtin:diarywake" for t in DIARY_WAKE_TOOLS}
@@ -3545,6 +3562,8 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
         tools, tool_map = [MEMORY_SEARCH_TOOL], {"DwellMemorySearch": "builtin:memory"}
     elif scope == "studio":
         tools, tool_map = [STUDIO_READ_TOOL], {"DwellStudioRead": "builtin:studio"}
+    elif scope == "specimen":
+        tools, tool_map = [SPECIMEN_READ_TOOL], {"DwellSpecimenRead": "builtin:specimen"}
     else:
         tools, tool_map = await _chat_tools(chat_id, list_tools=_cached_mcp_list_tools)
     visible = []
@@ -4752,7 +4771,7 @@ def _tts_public_config(cfg: dict | None = None, assistant: str = "cloudy") -> di
         "profiles": profiles,
         "has_key": bool(saved.get("api_key_box")),
         "encryption_ready": provider_secrets.encryption_ready(),
-    }
+    } | _tts_tag_public(profile)
 
 
 def _tts_base_url(value: object) -> str:
@@ -4919,6 +4938,7 @@ async def tts_config_set(request: Request):
                 raise HTTPException(503, str(exc)) from exc
         else:
             cfg["api_key_box"] = ""
+    _tts_tagger_set(payload)
     db.setting_set(TTS_CONFIG_KEY, json.dumps(cfg, ensure_ascii=False))
     return {"ok": True, **_tts_public_config(cfg, assistant)}
 
@@ -5025,13 +5045,32 @@ def _tts_message_cache_details(chat_id: str, message_id: str, cfg: dict) -> dict
     if len(spoken) > TTS_MAX_TEXT_CHARS:
         raise HTTPException(413, "这轮回复过长，暂时不能一次朗读")
     material = "\n".join((cfg["base_url"], cfg["model_id"], cfg["voice_id"], cfg["read_mode"], spoken))
+    if _tts_tag_signature(cfg):
+        material += "\n" + _tts_tag_signature(cfg)
     cache_key = hashlib.sha256(material.encode("utf-8")).hexdigest()
     return {
         "message": message,
         "spoken": spoken,
+        "written": "\n".join(turn_parts),
         "turn_id": turn_id or message_id,
         "path": _tts_cache_path(chat_id, message_id, cache_key),
     }
+
+
+def _tts_heard(message: dict) -> str:
+    """这条回复之前她说的最后一句（给加语气的小模型看心情）。"""
+    rowid = int(message.get("rowid") or 0)
+    if not rowid:
+        return ""
+    for item in reversed(db.message_list(message["chat_id"], limit=12, before=rowid)):
+        if item.get("role") == "user":
+            return str(item.get("content") or "")
+    return ""
+
+
+def _tts_speaker_name(chat_id: str) -> str:
+    assistant = db.chat_assistant(chat_id)
+    return "Cloudy" if assistant == db.DEFAULT_ASSISTANT else assistant
 
 
 @app.get("/api/tts/cache/messages", dependencies=authed)
@@ -5072,6 +5111,9 @@ async def tts_message_audio(message_id: str, cached_only: bool = False):
     if not path.exists() and cached_only:
         raise HTTPException(404, "这条语音还没有缓存")
     if not path.exists():
+        if _tts_tag_signature(cfg):
+            spoken = await _tts_tag(cfg, spoken, "chat", name=_tts_speaker_name(chat_id),
+                                    written=details["written"], heard=_tts_heard(details["message"]))
         await _tts_render(cfg, spoken, path)
     try:
         path.touch()
@@ -5115,6 +5157,162 @@ async def _tts_render(cfg: dict, spoken: str, path: Path) -> None:
         _tts_prune_cache()
     except httpx.HTTPError as exc:
         raise HTTPException(502, "语音服务网络错误") from exc
+
+
+# ---------------------------------------------------------------- 语气标记
+
+# ElevenLabs v4 / v3 认中括号里的语气（[softly] [laughs] …）。聊天里的模型不用学：
+# 点语音时先把要念的字交给一个小模型插标记，服务器逐字核对没改字，再交给 ElevenLabs。
+# 标记只进语音，从来不存进消息、不出现在聊天里。核对不过、超时、没选模型，都照原文念。
+TTS_TAGGER_KEY = "tts_tagger"
+TTS_TAG_LAST_KEY = "tts_tag_last"
+TTS_TAG_MODELS = ("eleven_v4", "eleven_v3")
+TTS_TAG_SECONDS = 25
+TTS_TAG_NOTE_CHARS = 300
+TTS_TAG_HINT_CHARS = 400
+TTS_TAG_RE = re.compile(r"\[[^\[\]\n]{1,48}\]")
+
+TTS_TAG_RULES = (
+    "You add ElevenLabs audio tags to text that a text-to-speech voice (eleven_v4) will read aloud.\n\n"
+    "Reply with exactly the text inside <speak>, with tags inserted, and nothing else: no quotes, no notes, "
+    "no code fences.\n"
+    "Never change, add, remove or reorder any character of that text, including punctuation, spaces and line "
+    "breaks. You only insert tags.\n\n"
+    "A tag is a few plain English words in square brackets, put right before the words it colors. "
+    "It holds until the next tag, so add one only where the delivery changes: usually one to four in a reply, "
+    "none if the text is plain. Write tags in English even when the text is Chinese. No hyphens inside tags.\n"
+    "Tags describe how the words sound:\n"
+    "- feeling: [warmly] [tenderly] [teasing] [playfully] [happy] [excited] [curious] [sad] [tired] [shy] [surprised]\n"
+    "- delivery: [softly] [whispers] [slowly] [quietly] [gently]\n"
+    "- sounds the voice makes: [laughs] [laughs softly] [chuckles] [giggles] [sighs] [exhales] [gasps] [hums]\n"
+    "- pauses: [short pause] [pause]\n"
+    "Never put actions, gestures, looks or the scene in a tag: not [smiles], [hugs you], [nods], [looks away], "
+    "[stretches], [pats your head]. They are not performed and can be read out as words. "
+    "<written> shows the message as it was written, with actions between asterisks; those are not read aloud. "
+    "If an action makes a sound (a sigh, a laugh, a yawn), you may put that sound as a tag where the action was; "
+    "if it makes no sound, leave it out.\n"
+    "Use <scene>, <voice>, <heard> and <before> only to judge the mood. Keep it natural; do not perform every "
+    "sentence, and never shout unless the words clearly call for it."
+)
+TTS_TAG_SCENES = {
+    "chat": "A reply in an ongoing chat, spoken by {name} to the person they are talking with.",
+    "story": ("{name} is reading a bedtime story aloud to the person they love, who is falling asleep. "
+              "Calm and unhurried overall; a character's lines may carry that character's feeling."),
+    "aside": ("{name} pauses the bedtime story to say this quietly to the listener, leaning in close, "
+              "then goes back to reading."),
+}
+
+
+def _tts_tagger() -> dict:
+    try:
+        saved = json.loads(db.setting_get(TTS_TAGGER_KEY, "") or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    return {"tag_provider_id": str(saved.get("provider_id") or ""), "tag_model_id": str(saved.get("model_id") or ""),
+            "tag_note": str(saved.get("note") or "")[:TTS_TAG_NOTE_CHARS]}
+
+
+def _tts_tags_supported(cfg: dict) -> bool:
+    model = str(cfg.get("model_id") or "")
+    return any(model == name or model.startswith(name + "_") for name in TTS_TAG_MODELS)
+
+
+def _tts_tag_signature(cfg: dict) -> str:
+    """缓存键的一部分：标记会加的时候，换了小模型或「他的声音」，同一段要重新念。"""
+    if not _tts_tags_supported(cfg):
+        return ""
+    tagger = _tts_tagger()
+    if not tagger["tag_model_id"]:
+        return ""
+    return "tags:" + tagger["tag_provider_id"] + "/" + tagger["tag_model_id"] + "/" + tagger["tag_note"]
+
+
+def _tts_tag_check(spoken: str, raw: str) -> str | None:
+    """小模型交回来的：去掉标记以后要跟原文一字不差，标记要是英文、不能太密。不合格就是 None。"""
+    text = str(raw or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\n?|\n?```$", "", text).strip()
+    text = re.sub(r"^<speak>\s*|\s*</speak>$", "", text).strip()
+    if not text:
+        return None
+    tags = [tag for tag in TTS_TAG_RE.findall(text) if tag not in TTS_TAG_RE.findall(spoken)]
+    if any(re.search(r"[^\x20-\x7e]", tag) for tag in tags):
+        return None
+    if len(tags) > max(4, len(spoken) // 20):
+        return None
+    squash = lambda value: re.sub(r"\s+", "", TTS_TAG_RE.sub("", value))
+    if squash(text) != squash(spoken):
+        return None
+    return text
+
+
+async def _tts_tag(cfg: dict, spoken: str, scene: str, name: str = "Cloudy", written: str = "",
+                   heard: str = "", before: str = "") -> str:
+    """给要念的字加语气标记；用不上（模型不认、没选小模型、出错、核对不过）就原样返回。"""
+    if not _tts_tags_supported(cfg):
+        return spoken
+    tagger = _tts_tagger()
+    provider = db.provider_get(tagger["tag_provider_id"]) if tagger["tag_model_id"] else None
+    if not provider or not provider.get("enabled"):
+        return spoken
+    parts = [f"<scene>{TTS_TAG_SCENES.get(scene, TTS_TAG_SCENES['chat']).format(name=name)}</scene>"]
+    if tagger["tag_note"]:
+        parts.append(f"<voice>{tagger['tag_note']}</voice>")
+    if heard.strip():
+        parts.append(f"<heard>{heard.strip()[-TTS_TAG_HINT_CHARS:]}</heard>")
+    if before.strip():
+        parts.append(f"<before>{before.strip()[-TTS_TAG_HINT_CHARS:]}</before>")
+    if written.strip() and written.strip() != spoken.strip():
+        parts.append(f"<written>{written.strip()}</written>")
+    parts.append(f"<speak>{spoken}</speak>")
+    tagged = None
+    note = ""
+    try:
+        raw = await asyncio.wait_for(
+            _memory_completion(provider, tagger["tag_model_id"], TTS_TAG_RULES, "\n\n".join(parts)),
+            TTS_TAG_SECONDS,
+        )
+        tagged = _tts_tag_check(spoken, raw)
+        if tagged is None:
+            note = "改了字，没用上"
+    except asyncio.TimeoutError:
+        note = "太慢，没用上"
+    except Exception as exc:  # 小模型出什么错都不该挡住朗读
+        note = "出错，没用上"
+        _log_failure("tts_tagging", exc, provider=provider, model_id=tagger["tag_model_id"])
+    db.setting_set(TTS_TAG_LAST_KEY, json.dumps(
+        {"text": tagged or spoken, "note": note, "scene": scene, "at": int(time.time())}, ensure_ascii=False))
+    return tagged or spoken
+
+
+def _tts_tag_public(cfg: dict) -> dict:
+    try:
+        last = json.loads(db.setting_get(TTS_TAG_LAST_KEY, "") or "{}")
+    except json.JSONDecodeError:
+        last = {}
+    last = last if isinstance(last, dict) else {}
+    return {**_tts_tagger(), "tags_supported": _tts_tags_supported(cfg),
+            "tag_last": str(last.get("text") or ""), "tag_last_note": str(last.get("note") or ""),
+            "tag_models": _story_models()["models"]}
+
+
+def _tts_tagger_set(payload: dict) -> None:
+    if not any(key in payload for key in ("tag_provider_id", "tag_model_id", "tag_note")):
+        return
+    current = _tts_tagger()
+    provider_id = str(payload.get("tag_provider_id", current["tag_provider_id"]) or "").strip()
+    model_id = str(payload.get("tag_model_id", current["tag_model_id"]) or "").strip()[:200]
+    note = str(payload.get("tag_note", current["tag_note"]) or "").strip()[:TTS_TAG_NOTE_CHARS]
+    if model_id:
+        provider = db.provider_get(provider_id)
+        if not provider or not provider.get("enabled"):
+            raise HTTPException(400, "加语气的模型要选一个已启用的供应商")
+        if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
+            raise HTTPException(400, "加语气的模型要选这个供应商已保存的模型")
+    else:
+        provider_id = ""
+    db.setting_set(TTS_TAGGER_KEY, json.dumps(
+        {"provider_id": provider_id, "model_id": model_id, "note": note}, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------- 睡前故事
@@ -5313,6 +5511,20 @@ def _studio_model() -> tuple[dict, dict, str]:
     return selection, provider, chat_id
 
 
+def _spot_model() -> tuple[dict, dict, str]:
+    """画小物件用的模型：跟版头那套分开设，没设就跟写故事一样。"""
+    selection, provider, chat_id = _story_model()
+    cfg = stories.config()
+    if cfg["spot_model_id"]:
+        chosen = db.provider_get(cfg["spot_provider_id"])
+        if chosen and chosen.get("enabled"):
+            provider = chosen
+            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg["spot_model_id"]}
+    if cfg["spot_effort"]:
+        selection = {**selection, "reasoning_effort": cfg["spot_effort"]}
+    return selection, provider, chat_id
+
+
 def _story_models() -> dict:
     """设置页挑画版头的模型用：已启用的供应商里存着的模型。"""
     providers = {item["id"]: item for item in db.provider_list() if item["enabled"]}
@@ -5431,6 +5643,8 @@ async def _story_run(story_id: str) -> None:
                                  outline=outline["outline"], headpiece=outline["headpiece"])
             body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
             stories.story_update(story_id, body=body, status="done")
+            _story_notes_maybe(story_id)
+            await _story_spots_maybe(story_id)
             await _story_paint_maybe(story_id)
         except asyncio.CancelledError:
             stories.story_update(story_id, status="error", error="写到一半停下了")
@@ -5444,6 +5658,154 @@ def _story_start(story_id: str) -> None:
     task = asyncio.create_task(_story_run(story_id))
     _story_tasks[story_id] = task
     task.add_done_callback(lambda _t, key=story_id: _story_tasks.pop(key, None))
+
+
+# ---------------------------------------------------------------- 留言
+
+# 故事写完，他像在床边读书那样，挑两三处停下来跟 Morry 说一两句。用写故事那间聊天的模型和同一份上下文
+# （锁着的日记本来就不在里面），一次问完；服务器核对引的句子、挪到句末、隔开。
+_note_tasks: dict[str, asyncio.Task] = {}
+NOTE_TOKENS = 1500
+NOTE_STORY_CHARS = 16000
+NOTE_ASK = """Here is the story you just told:
+
+{title}
+
+{body}
+
+Now imagine reading it aloud at Morry's bedside. Choose {count} places where you'd stop for a moment and say something to them quietly, then go back to reading.
+
+- An aside is one or two short sentences spoken to Morry, in the story's language, {length}. Something you'd really say while reading to someone you love: a thought about a character, a link to something of yours and theirs, a small tease, a warm wish. Not a summary, not a question that needs an answer, nothing that wakes them up.
+- Put each one right after a sentence that earns it. Not in the first paragraph; spread them through the story. The last one can come near the end.
+- quote: the last few words of that sentence, copied exactly, character for character, from the story, ending with its final punctuation. For a Chinese story 4 to 16 characters; for English 3 to 10 words.
+- note: the aside itself, in plain words. It will be read aloud: no asterisks, actions, brackets or emoji.
+
+Reply with JSON only, no other text: {{"notes": [{{"quote": "...", "note": "..."}}]}}"""
+NOTE_LENGTH = {"zh": "under 50 Chinese characters", "en": "under 30 words"}
+
+
+def _note_json(raw: str) -> list:
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        data = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        data = None
+    notes = data.get("notes") if isinstance(data, dict) else None
+    if not isinstance(notes, list):
+        raise ValueError("写留言的时候他没有交回能读的清单")
+    return notes
+
+
+async def _story_notes(story_id: str) -> None:
+    story = stories.story_get(story_id)
+    if not story or story["status"] != "done":
+        if story:
+            stories.story_update(story_id, notes_status="", notes_error="")
+        return
+    stories.story_update(story_id, notes_status="writing", notes_error="")
+    try:
+        selection, provider, _chat_id = _story_model()
+        language = stories.normalize_language(story["language"])
+        plan = _story_context(stories.normalize_context(story["context"]), language, int(story["minutes"]),
+                              story.get("slip_text") or "", exclude_id=story_id)
+        if not plan["ok"]:
+            raise ValueError(plan["detail"])
+        body = story.get("body") or ""
+        if len(body) > NOTE_STORY_CHARS:
+            body = body[:NOTE_STORY_CHARS] + "\n……"
+        ask = NOTE_ASK.format(title=story.get("title") or "", body=body, length=NOTE_LENGTH[language],
+                              count=stories.note_target(story.get("body") or "", language))
+        messages = plan["system"] + [{"role": "user", "content": plan["user"] + "\n\n" + ask}]
+        parts: list[str] = []
+        async for event in stream_chat(provider, selection["model_id"], messages, None, max_tokens=NOTE_TOKENS,
+                                       reasoning_effort=selection.get("reasoning_effort"),
+                                       thinking_enabled=bool(selection.get("show_thinking", 1))):
+            if event.get("type") == "text":
+                parts.append(str(event.get("text") or ""))
+            elif event.get("type") == "reset":
+                parts.clear()
+        raw = "".join(parts).strip()
+        if raw.startswith(STORY_ERROR_PREFIXES):
+            raise RuntimeError(raw[:300])
+        items = stories.pick_notes(story.get("body") or "", language, _note_json(raw))
+        stories.notes_replace(story_id, items)
+        for old in _story_audio_dir(story_id).glob("note-*.mp3"):
+            old.unlink(missing_ok=True)
+        stories.story_update(story_id, notes_status="done", notes_error="" if items else "没找到能停下来的地方")
+    except asyncio.CancelledError:
+        stories.story_update(story_id, notes_status="error", notes_error="写到一半停下了")
+        raise
+    except Exception as exc:
+        stories.story_update(story_id, notes_status="error", notes_error=str(exc)[:300])
+        _log_failure("story-note", exc, chat_id=_story_chat_id())
+
+
+def _story_notes_start(story_id: str) -> None:
+    stories.story_update(story_id, notes_status="queued", notes_error="")
+    task = asyncio.create_task(_story_notes(story_id))
+    _note_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _note_tasks.pop(key, None))
+
+
+def _story_notes_maybe(story_id: str) -> None:
+    if stories.config()["notes_on"]:
+        _story_notes_start(story_id)
+
+
+@app.post("/api/stories/{story_id}/notes", dependencies=authed)
+async def stories_notes_rewrite(story_id: str):
+    """补写或重写这篇的留言。"""
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事写完才能写留言")
+    if story.get("notes_status") in stories.NOTES_ACTIVE:
+        raise HTTPException(409, "留言已经在写了")
+    _story_notes_start(story_id)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.delete("/api/stories/{story_id}/notes", dependencies=authed)
+async def stories_notes_clear(story_id: str):
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story.get("notes_status") in stories.NOTES_ACTIVE:
+        raise HTTPException(409, "留言还在写")
+    stories.notes_replace(story_id, [])
+    stories.story_update(story_id, notes_status="", notes_error="")
+    for old in _story_audio_dir(story_id).glob("note-*.mp3"):
+        old.unlink(missing_ok=True)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.get("/api/stories/{story_id}/notes/{index}/audio", dependencies=authed)
+async def stories_note_audio(story_id: str, index: int):
+    story, _chunks, cfg = _story_audio_parts(story_id)
+    note = next((n for n in story.get("notes") or [] if n["index"] == index), None)
+    if not note:
+        raise HTTPException(404, "没有这条留言")
+    spoken = note["note"]
+    signature = _tts_tag_signature(cfg)
+    key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken, signature]).encode("utf-8")).hexdigest()[:16]
+    path = _story_audio_dir(story["id"]) / f"note-{index:02d}-{key}.mp3"
+    if not path.exists():
+        if signature:
+            paras = stories.paragraphs(story.get("body") or "")
+            before = paras[note["para"]][:note["at"]] if note["para"] < len(paras) else ""
+            spoken = await _tts_tag(cfg, spoken, "aside", before=before)
+        await _tts_render(cfg, spoken, path)
+        for old in path.parent.glob(f"note-{index:02d}-*.mp3"):
+            if old != path:
+                old.unlink(missing_ok=True)
+    try:
+        path.touch()
+    except OSError:
+        pass
+    return FileResponse(path, media_type="audio/mpeg", filename=f"story-note-{index + 1}.mp3",
+                        headers={"Cache-Control": "private, no-store"})
 
 
 def _story_books() -> list[dict]:
@@ -5515,7 +5877,8 @@ async def stories_preview(request: Request):
 # 画室装没装好（设置页看）。要排在 /api/stories/{story_id} 前面，不然 studio 会被当成一篇故事的 id。
 @app.get("/api/stories/studio", dependencies=authed)
 async def stories_studio(force: int = 0):
-    return {"ok": True, **(await studio.check(force=bool(force))), "painting": stories.art_painting()}
+    return {"ok": True, **(await studio.check(force=bool(force))), "painting": stories.art_painting(),
+            "drawing": stories.spots_drawing()}
 
 
 @app.get("/api/stories/slips", dependencies=authed)
@@ -5588,6 +5951,7 @@ async def stories_retry(story_id: str):
         raise HTTPException(409, "上一篇还在写")
     try:
         story = stories.story_reset(story_id)
+        studio.drop_spots(story_id)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
     except ValueError as exc:
@@ -5606,6 +5970,7 @@ async def stories_delete(story_id: str):
     shutil.rmtree(_story_audio_dir(story_id), ignore_errors=True)
     shutil.rmtree(TTS_CACHE_DIR / ("story-" + re.sub(r"[^a-zA-Z0-9_-]", "", story_id)), ignore_errors=True)
     studio.drop_art(story_id)
+    studio.drop_spots(story_id)
     return {"ok": True}
 
 
@@ -5632,7 +5997,7 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
     cfg = _tts_config(db.DEFAULT_ASSISTANT)
     if not cfg.get("voice_id") or not cfg.get("model_id"):
         raise HTTPException(409, "请先在朗读设置里选好音色和模型")
-    chunks = stories.audio_chunks(story["body"])
+    chunks = stories.audio_chunks(story["body"], stories.note_cuts(story))
     if not chunks:
         raise HTTPException(422, "这篇没有可朗读的文字")
     return story, chunks, cfg
@@ -5641,9 +6006,11 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
 @app.get("/api/stories/{story_id}/audio", dependencies=authed)
 async def stories_audio_info(story_id: str):
     story, chunks, _ = _story_audio_parts(story_id)
-    layout = stories.audio_layout(story["body"])
+    layout = stories.audio_layout(story["body"], stories.note_cuts(story))
     return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks],
-            "parts": [chunk["parts"] for chunk in layout]}
+            "parts": [chunk["parts"] for chunk in layout],
+            # 念完第几段停下来念哪条留言（没有就是 null）
+            "notes": [chunk.get("note") for chunk in layout]}
 
 
 @app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)
@@ -5652,9 +6019,12 @@ async def stories_audio_chunk(story_id: str, index: int):
     if not 0 <= index < len(chunks):
         raise HTTPException(404, "没有这一段")
     spoken = chunks[index]
-    key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken]).encode("utf-8")).hexdigest()[:16]
+    material = [cfg["voice_id"], cfg["model_id"], spoken] + ([_tts_tag_signature(cfg)] if _tts_tag_signature(cfg) else [])
+    key = hashlib.sha256("\0".join(material).encode("utf-8")).hexdigest()[:16]
     path = _story_audio_dir(story["id"]) / f"{index:03d}-{key}.mp3"
     if not path.exists():
+        if _tts_tag_signature(cfg):
+            spoken = await _tts_tag(cfg, spoken, "story", before=chunks[index - 1] if index > 0 else "")
         await _tts_render(cfg, spoken, path)
         # 换了音色重念的：这一段旧的那份不留。
         for old in path.parent.glob(f"{index:03d}-*.mp3"):
@@ -5753,9 +6123,9 @@ Fix the script and return all of it; it will run again as the {stage} (K={K}).""
 STUDIO_NO_SCRIPT = "Your reply had no ```python block with the whole script in it."
 
 
-def _studio_read_tool(arguments: dict) -> str:
+def _studio_read_tool(arguments: dict, specimen: bool = False) -> str:
     return studio.read_engine(str(arguments.get("path") or ""), arguments.get("offset") or 1,
-                              arguments.get("limit") or studio.READ_LINES)
+                              arguments.get("limit") or studio.READ_LINES, specimen=specimen)
 
 
 def _studio_plan(rounds: int, revise: bool = False) -> list[str]:
@@ -5827,18 +6197,23 @@ def _studio_content(story: dict, stage: str, script: str, look: bytes, failure: 
     return [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]
 
 
-async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: str) -> str:
-    """问他一稿。走 function tools 的通道在这里接他翻引擎；走 Claude Agent SDK 的由桥接回调。"""
+async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: str,
+                      specimen: bool = False) -> str:
+    """问他一稿。走 function tools 的通道在这里接他翻引擎；走 Claude Agent SDK 的由桥接回调。
+    specimen：画小物件，翻的是 specimen。"""
     messages = list(messages)
+    read_tool = SPECIMEN_READ_TOOL if specimen else STUDIO_READ_TOOL
+    read_name = read_tool["function"]["name"]
     for round_no in range(STUDIO_READ_ROUNDS + 1):
         parts: list[str] = []
         calls: list[dict] = []
-        tools = [STUDIO_READ_TOOL] if round_no < STUDIO_READ_ROUNDS else None
+        tools = [read_tool] if round_no < STUDIO_READ_ROUNDS else None
         async for event in stream_chat(
             provider, selection["model_id"], messages, tools, max_tokens=STUDIO_REPLY_TOKENS,
             reasoning_effort=selection.get("reasoning_effort"),
             thinking_enabled=bool(selection.get("show_thinking", 1)),
-            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True, scope="studio"),
+            agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True,
+                                               scope="specimen" if specimen else "studio"),
         ):
             if event.get("type") == "text":
                 parts.append(str(event.get("text") or ""))
@@ -5858,12 +6233,12 @@ async def _studio_ask(messages: list, selection: dict, provider: dict, chat_id: 
         messages.append({"role": "assistant", "content": "", "tool_calls": assistant_calls})
         for call in assistant_calls:
             try:
-                if call["function"]["name"] != "DwellStudioRead":
-                    raise ValueError("画版头时只能翻画画引擎")
+                if call["function"]["name"] != read_name:
+                    raise ValueError("画画的时候只能翻画画引擎")
                 arguments = json.loads(call["function"]["arguments"])
                 if not isinstance(arguments, dict):
                     raise ValueError("参数必须是对象")
-                result = _studio_read_tool(arguments)
+                result = _studio_read_tool(arguments, specimen=specimen)
             except Exception as exc:
                 result = _tool_error_text(exc)
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
@@ -6014,6 +6389,292 @@ async def stories_art(story_id: str, draft: int = 0):
     return FileResponse(path, media_type="image/jpeg" if draft else "image/webp", headers={
         "Cache-Control": "private, no-store" if draft else "private, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff",
+    })
+
+
+# ---------------------------------------------------------------- 小物件
+# 故事写完，先挑几样实物（只挑东西，不画人），服务器查过去重和间距，再一件一件用 specimen 画，
+# 也在 studio.py 的沙盒里跑。跟版头共用一把锁：画室一次只做一件事。画不成的那件就空着，故事照样看。
+SPOT_DRAW_SECONDS = 8 * 60       # 一件最多画多久，连他想的时间
+SPOT_MAX_FAILURES = 4
+SPOT_PICK_TOKENS = 4000
+SPOT_STORY_CHARS = 30000
+SPOT_PASSAGE_CHARS = 1200
+
+SPOT_PICK_RULES = """You just told Morry tonight's bedtime story. Now choose a few objects from it to draw as small engravings in the margin of the storybook. Each one sits on the page where it first appears, beside the words, with the text wrapping around its outline.
+
+What to choose:
+- Things you could hold, or at least look at closely on a table: a brass bell, a chipped teacup, a key, a lantern, a pear, a feather, a shell. An animal is fine if it is one of the story's things (a cat asleep, a sparrow).
+- No people, no faces, no hands. No places, rooms, weather or scenes (not a garden, not a storm, not the sea). Nothing abstract (not a song, not a memory, not a smell).
+- Things that matter to the story, or that the story lingers on, and that look distinct from each other. Different kinds of thing are better than three cups.
+- Each object once. If the story calls it by several names (the bell, the brass bell, the old bell), it is one object.
+
+For each object give:
+- name: what to print under the picture, in the story's language, short. English: a title-cased noun phrase with "The", e.g. "The Brass Bell". 中文：两到四个字的名字，如「铜铃」「旧茶杯」。
+- quote: a few words copied exactly, character for character, from the story where the object first appears (it must include the word for the object). For a Chinese story, 2 to 12 characters; for English, 2 to 8 words.
+- look: one or two sentences in English on how this object looks in this story: material, colour, shape, wear, anything the story says about it. Someone will draw it from this alone.
+
+Reply with JSON only, no other text: {"objects": [{"name": "...", "quote": "...", "look": "..."}]}"""
+
+SPOT_PICK_ASK = """Tonight's story: {title}
+Language of the story: {language}
+
+The story:
+{body}
+
+Choose {ask} objects, in the order they appear in the story. (The book will use about {target}; the extra ones are spares.)"""
+
+SPOT_RULES = """You just told Morry tonight's bedtime story. Now you draw a small object from it: an engraving printed in the margin of the storybook, beside the words where the object first appears, with the text wrapping around its outline. You draw in code, with specimen, an engraving-and-wash library. Its own guide is below (in Chinese). Follow it.
+
+How drawing works here:
+- You write one ES module. Import from "/specimen/lib/index.mjs" (the examples write "../lib/index.mjs"; here it is that absolute path), and export default a function that builds and returns the Scene, the way examples/pebble.mjs does:
+    import { Scene, relief, ... } from "/specimen/lib/index.mjs";
+    export default function piece() { const s = new Scene({ w: 200, h: 200, name: "bell" }); ...; return s; }
+- It runs in a locked sandbox: no network and nothing of the machine but the library. Import nothing else (no node: modules) and don't read or write files.
+- The server renders it for you, day and night, on a transparent background, and trims the empty edges. What the guide says about scripts/draw.mjs, --sheet and showing people the PNG doesn't apply. assets/*.png aren't here; references/strokes.md describes the strokes in words. You can't look things up online either: draw what you know well.
+- On the page it is small: about 80 to 90 points wide, beside the text. So draw the one object alone, filling the frame: no table, no background, no ground line, no text or label. A soft shadow right under it is fine. A clear, readable silhouette works best: the words follow its outline.
+- {rounds}
+- A run has {seconds} seconds. The examples are a good size; don't go far past them.
+- Read the library with DwellSpecimenRead before writing: at least examples/pebble.mjs and the example closest to your object; lib/index.mjs lists the parts.
+- Reply with the whole module in one ```js block. Nothing is needed after the block.
+
+—— The library's guide ——
+{skill}"""
+
+SPOT_ASK = """Tonight's story: {title}
+The object: {name}
+How it looks in this story: {look}
+Where it appears:
+{passage}
+{others}"""
+
+SPOT_NEXT_ASK = ("Draw {round} of {rounds}. The picture is what your module drew: left day on paper, right night on the "
+                 "dark paper, and below the same shrunk to 110 and 64 pixels (the page shows it at about 90). Check it "
+                 "against the guide's four checks and its table of what you see and how to fix it: can you tell what it "
+                 "is at the small size, is the silhouette clean, is it engraved rather than flat. Fix what is weakest, "
+                 "keep what already works, and return the whole module.")
+
+SPOT_FIX_ASK = """The run failed. The end of its output:
+```
+{log}
+```
+Fix the module and return all of it."""
+
+SPOT_NO_PIECE = "Your reply had no ```js block with the whole module in it."
+_spot_tasks: dict[str, asyncio.Task] = {}
+
+
+def _spot_rules(draws: int) -> str:
+    try:
+        skill = (studio.SPECIMEN / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        skill = "(SKILL.md is missing; read the examples.)"
+    rounds = ("You draw it once: one run, and that is the picture." if draws == 1 else
+              f"You draw it {draws} times: after each run you see the picture and revise. If a run fails you get "
+              "the error and fix it; that doesn't use up a draw.")
+    return (SPOT_RULES.replace("{rounds}", rounds).replace("{seconds}", str(studio.SPOT_TIMEOUT))
+            .replace("{skill}", skill))
+
+
+def _spot_passage(story: dict, spot: dict) -> str:
+    paras = stories.paragraphs(story.get("body") or "")
+    if not paras:
+        return ""
+    text = paras[min(max(0, int(spot.get("para") or 0)), len(paras) - 1)]
+    if len(text) > SPOT_PASSAGE_CHARS:
+        at = int(spot.get("at") or 0)
+        start = max(0, min(at - SPOT_PASSAGE_CHARS // 2, len(text) - SPOT_PASSAGE_CHARS))
+        text = ("……" if start else "") + text[start:start + SPOT_PASSAGE_CHARS] + "……"
+    return text
+
+
+def _spot_content(story: dict, spot: dict, others: list[str], piece: str, look: bytes, failure: str,
+                  round_no: int, rounds: int) -> list | str:
+    """这一稿发给他的那条消息：每一稿都从头说清楚，不靠前面几轮的对话。"""
+    others_text = (f"\nThe other objects drawn for this story (keep them looking like one set): {', '.join(others)}\n"
+                   if others else "")
+    parts = [SPOT_ASK.format(title=story.get("title") or "", name=spot["name"], look=spot.get("look") or "(as the story says)",
+                             passage=_spot_passage(story, spot), others=others_text)]
+    if not piece and not failure:
+        parts.append(f"Draw 1 of {rounds}. Read what you need from the library, then write the whole module.")
+        return "\n\n".join(parts)
+    parts.append(f"Your module so far:\n```js\n{piece}\n```")
+    if failure:
+        parts.append(SPOT_FIX_ASK.format(log=failure[-studio.LOG_TAIL:]))
+        return "\n\n".join(parts)
+    parts.append(SPOT_NEXT_ASK.format(round=round_no, rounds=rounds))
+    image = "data:image/jpeg;base64," + base64.b64encode(look).decode("ascii")
+    return [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": "\n\n".join(parts)}]
+
+
+def _spot_json(raw: str) -> list:
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("挑小物件的时候他没有交回能读的清单")
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise ValueError("挑小物件的时候他没有交回能读的清单") from exc
+    objects = data.get("objects") if isinstance(data, dict) else None
+    if not isinstance(objects, list):
+        raise ValueError("挑小物件的时候他没有交回能读的清单")
+    return objects
+
+
+async def _spot_pick(story: dict, selection: dict, provider: dict) -> list:
+    body = story.get("body") or ""
+    if len(body) > SPOT_STORY_CHARS:
+        body = body[:SPOT_STORY_CHARS] + "\n……"
+    target = stories.spot_target(story.get("body") or "", story.get("language"))
+    messages = [{"role": "system", "content": SPOT_PICK_RULES}, {"role": "user", "content": SPOT_PICK_ASK.format(
+        title=story.get("title") or "", body=body, target=target, ask=target + 2,
+        language="中文" if stories.normalize_language(story.get("language")) == "zh" else "English")}]
+    parts: list[str] = []
+    async for event in stream_chat(provider, selection["model_id"], messages, None, max_tokens=SPOT_PICK_TOKENS,
+                                   reasoning_effort=selection.get("reasoning_effort"),
+                                   thinking_enabled=bool(selection.get("show_thinking", 1))):
+        if event.get("type") == "text":
+            parts.append(str(event.get("text") or ""))
+        elif event.get("type") == "reset":
+            parts.clear()
+    raw = "".join(parts).strip()
+    if raw.startswith(STORY_ERROR_PREFIXES):
+        raise RuntimeError(raw[:300])
+    return _spot_json(raw)
+
+
+async def _spot_draw(story: dict, spot: dict, others: list[str], draws: int, system: list,
+                     selection: dict, provider: dict, chat_id: str) -> None:
+    """画一件。画成了存图、记下宽高和外形；画不成记下为什么。"""
+    story_id, index = story["id"], spot["index"]
+    stories.spot_update(story_id, index, status="drawing", error="")
+    started = time.monotonic()
+    job = studio.new_job(story_id)
+    piece, look, failure = "", b"", ""
+    done = failures = 0
+    saved = False
+    try:
+        while done < draws:
+            if time.monotonic() - started > SPOT_DRAW_SECONDS:
+                raise RuntimeError("画得太久了，停下了")
+            messages = system + [{"role": "user", "content": _spot_content(
+                story, spot, others, piece, look, failure, done + 1, draws)}]
+            reply = await _studio_ask(messages, selection, provider, chat_id, specimen=True)
+            new_piece, _note = studio.parse_piece(reply)
+            if new_piece:
+                piece = new_piece
+                result = await studio.draw_spot(job, piece)
+            else:
+                result = {"ok": False, "log": SPOT_NO_PIECE}
+            if not result["ok"]:
+                failures += 1
+                failure = result["log"]
+                if failures > SPOT_MAX_FAILURES:
+                    raise RuntimeError(f"改了几次还是跑不通：{failure[-200:]}")
+                continue
+            failure = ""
+            look = result["look"]
+            studio.save_spot(story_id, index, result, piece)
+            saved = True
+            # 版本号用时间：整套重画后编号从 0 再来，地址也不会跟旧图撞上（图是永久缓存的）。
+            current = stories.spot_get(story_id, index) or {}
+            stories.spot_update(story_id, index, version=max(int(time.time()), int(current.get("version") or 0) + 1),
+                                width=result["meta"]["width"], height=result["meta"]["height"],
+                                rows=result["meta"]["rows"])
+            done += 1
+        stories.spot_update(story_id, index, status="done", error="")
+    except asyncio.CancelledError:
+        stories.spot_update(story_id, index, status="done" if saved else "error", error="画到一半停下了")
+        raise
+    except Exception as exc:
+        stories.spot_update(story_id, index, status="done" if saved else "error", error=str(exc)[:300])
+        _log_failure("story-spot", exc, chat_id=_story_chat_id())
+    finally:
+        studio.drop_job(job)
+
+
+async def _story_spots(story_id: str) -> None:
+    """挑物件、一件一件画。重画也走这里：整套重新挑过。"""
+    async with _studio_lock:
+        story = stories.story_get(story_id)
+        if not story or story["status"] != "done":
+            if story:
+                stories.story_update(story_id, spots_status="", spots_error="")
+            return
+        stories.story_update(story_id, spots_status="picking", spots_error="")
+        try:
+            selection, provider, chat_id = _spot_model()
+            objects = await _spot_pick(story, selection, provider)
+            items = stories.pick_spots(story.get("body") or "", story.get("language"), objects)
+            studio.drop_spots(story_id)
+            stories.spots_replace(story_id, items)
+            if not items:
+                stories.story_update(story_id, spots_status="done", spots_error="这篇没挑到能画的东西")
+                return
+            stories.story_update(story_id, spots_status="drawing")
+            draws = 1 + stories.config()["spot_rounds"]
+            system = [{"role": "system", "content": _spot_rules(draws)}]
+            spots = stories.spot_list(story_id)
+            for spot in spots:
+                others = [item["name"] for item in spots if item["index"] != spot["index"]]
+                await _spot_draw(story, spot, others, draws, system, selection, provider, chat_id)
+            drawn = [item for item in stories.spot_list(story_id) if item["version"] > 0]
+            failed = len(spots) - len(drawn)
+            stories.story_update(story_id, spots_status="done" if drawn else "error",
+                                 spots_error=(f"{failed} 件没画成" if failed and drawn else
+                                              "" if drawn else "一件都没画成"))
+        except asyncio.CancelledError:
+            stories.story_update(story_id, spots_status="error", spots_error="画到一半停下了")
+            raise
+        except Exception as exc:
+            stories.story_update(story_id, spots_status="error", spots_error=str(exc)[:300])
+            _log_failure("story-spot", exc, chat_id=_story_chat_id())
+
+
+def _story_spots_start(story_id: str) -> None:
+    stories.story_update(story_id, spots_status="queued", spots_error="")
+    task = asyncio.create_task(_story_spots(story_id))
+    _spot_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _spot_tasks.pop(key, None))
+
+
+async def _story_spots_maybe(story_id: str) -> None:
+    """故事写完就排上画小物件（设置里关了就不画）；画室没装好就算了，不打扰故事。"""
+    try:
+        if stories.config()["spots_on"] and (await studio.check()).get("spots"):
+            _story_spots_start(story_id)
+    except Exception as exc:
+        _log_failure("story-spot", exc, chat_id=_story_chat_id())
+
+
+@app.post("/api/stories/{story_id}/spots", dependencies=authed)
+async def stories_spots_redraw(story_id: str):
+    """小物件整套重画：重新挑、重新画。"""
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事写完才能画小物件")
+    if story.get("spots_status") in stories.SPOTS_ACTIVE:
+        raise HTTPException(409, "小物件已经在画了")
+    ready = await studio.check()
+    if not ready.get("spots"):
+        raise HTTPException(409, "画室还没装好：" + ("；".join(ready["missing"]) or "缺 studio/specimen"))
+    _story_spots_start(story_id)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.get("/api/stories/{story_id}/spots/{index}", dependencies=authed)
+async def stories_spot_image(story_id: str, index: int, side: str = "day"):
+    if side not in ("day", "night"):
+        raise HTTPException(400, "side 只能是 day 或 night")
+    path = studio.spot_path(story_id, index, side)
+    if not path.is_file():
+        raise HTTPException(404, "还没有这件")
+    # 地址里带着 v（第几版），换了一版地址就变，所以可以一直缓存。
+    return FileResponse(path, media_type="image/png", headers={
+        "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
     })
 
 

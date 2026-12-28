@@ -1131,6 +1131,14 @@ html[data-theme="dark"] .composer {
   .tts-page .tts-hero.empty strong { font-size:14.5px; }
   .tts-page .tts-storage .grow { min-height:54px; }
   .tts-page .tts-storage-copy small { font-size:11.5px; }
+  .tts-tag-select { margin-left:auto; max-width:58%; font:inherit; font-size:14px; color:var(--text); background:transparent; border:0; text-align:right; }
+  .tts-tag-note { flex-direction:column; align-items:stretch !important; gap:6px; }
+  .tts-tag-note textarea { width:100%; box-sizing:border-box; font:inherit; font-size:14px; color:var(--text); background:var(--bubble, transparent);
+    border:1px solid var(--line, rgba(0,0,0,.08)); border-radius:10px; padding:8px 10px; resize:vertical; }
+  .tts-tag-off { color:var(--dim); font-size:13px; }
+  .tts-tag-last { flex-direction:column; align-items:stretch !important; gap:3px; }
+  .tts-tag-last small { color:var(--dim); font-size:12px; }
+  .tts-tag-last span { font-size:13px; line-height:1.45; white-space:pre-wrap; word-break:break-word; }
   .tts-page .gnote { font-size:12px; }
   .tts-storage .grow { min-height:68px; }
   .tts-storage-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
@@ -2133,12 +2141,62 @@ html[data-theme="dark"] .composer {
   .st-art-note { font-size: 12.5px; color: var(--dim); line-height: 1.65; font-style: italic;
     margin: 0 4px 12px; white-space: pre-line; }
   .st-art-err { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 0 4px 12px; }
+  /* 小物件：刻线淡彩，浮在它第一次出现的那段，字沿着外形绕（shape-outside 由外形算出来）。左右轮流。 */
+  .st-spot { margin: 6px 0 4px; }
+  .st-spot.r { float: right; }
+  .st-spot.l { float: left; }
+  .st-spot img { display: block; height: auto; opacity: 0; transition: opacity 420ms var(--ease-out); }
+  .st-spot img.in { opacity: 1; }
+  .st-spot img.n { display: none; }
+  html[data-theme="dark"] .st-spot img.d { display: none; }
+  html[data-theme="dark"] .st-spot img.n { display: block; }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .st-spot img.d { display: none; }
+    html:not([data-theme="light"]) .st-spot img.n { display: block; }
+  }
+  .st-spot figcaption { font-size: 11.5px; line-height: 1.5; color: var(--dim); text-align: center; font-style: italic;
+    letter-spacing: .02em; white-space: nowrap; margin-top: 2px; }
+  /* 留言：句尾一颗星星，隔几秒原地跳一下转一圈；点开从星星长出一张半透明卡片 */
+  .st-star { display: inline-block; text-indent: 0; font-size: .8em; line-height: 1; padding: .2em .14em; margin: -.2em 0 -.2em .06em;
+    vertical-align: .1em; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    transform-origin: 50% 58%; animation: st-star-hop 5.6s var(--ease-out) infinite; animation-delay: var(--d, 0s);
+    transition: filter 200ms ease; }
+  .st-star:active { filter: brightness(1.15); }
+  .st-star.speaking { animation: st-star-glow 1.6s ease-in-out infinite; }
+  @keyframes st-star-hop {
+    0%, 84% { transform: translateY(0) rotate(0deg); }
+    89% { transform: translateY(-5px) rotate(200deg); }
+    94% { transform: translateY(0) rotate(360deg); }
+    97% { transform: translateY(-1.5px) rotate(360deg); }
+    100% { transform: translateY(0) rotate(360deg); }
+  }
+  @keyframes st-star-glow {
+    0%, 100% { opacity: .7; filter: drop-shadow(0 0 0 transparent); }
+    50% { opacity: 1; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .st-star { animation: st-star-glow 5.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
+  }
+  .st-pop { position: fixed; z-index: 90; display: flex; align-items: flex-start; gap: 10px; max-width: min(300px, calc(100vw - 32px));
+    padding: 11px 12px 11px 14px; border-radius: 16px; color: var(--text); font-size: 14.5px; line-height: 1.55;
+    background: color-mix(in srgb, var(--card) 72%, transparent); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: 0 10px 30px rgba(60, 40, 50, .14); opacity: 1; transform: scale(1);
+    transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out); }
+  .st-pop.off { opacity: 0; transform: scale(.94); }
+  .st-pop.out { opacity: 0; transform: scale(.97); transition-duration: 120ms; }
+  .st-pop p { margin: 0; flex: 1; white-space: pre-wrap; }
+  .st-pop button { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
+    color: var(--text); background: color-mix(in srgb, var(--accent) 30%, transparent); transition: transform 140ms ease-out; }
+  .st-pop button:active { transform: scale(.94); }
+  @media (prefers-reduced-transparency: reduce) { .st-pop { background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; } }
+  .st-spot-tx { white-space: pre-line; font-size: 12.5px; color: var(--dim); letter-spacing: .03em; margin: 0 4px 12px; }
   .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
     text-decoration: underline; cursor: pointer; }
   .st-select { margin: 0; appearance: none; -webkit-appearance: none; padding: 12px 38px 12px 15px; border-radius: 15px;
     font-size: 15px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 16px center;
     text-overflow: ellipsis; }
-  .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; }
+  .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; white-space: pre-line; }
   .st-group { margin: 38px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
   .st-group h2 { margin: 0 4px 4px; font-family: var(--serif); font-size: 20px; font-weight: 400; color: var(--text); }
   .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
@@ -9973,6 +10031,28 @@ async function postTtsConfig(payload) {
   const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.detail || '没有保存');
   return d;
 }
+/* 语气（两位共用）：点语音时先让一个小模型往要念的字里加 [softly] 这种标记，只有 v4 / v3 认。 */
+function ttsTagModels(cfg) {
+  const models = (cfg.tag_models || []).slice();
+  if (cfg.tag_model_id && !models.some(m => m.provider_id === cfg.tag_provider_id && m.model_id === cfg.tag_model_id))
+    models.push({provider_id: cfg.tag_provider_id, provider_name: '已不在模型列表里', model_id: cfg.tag_model_id});
+  return models;
+}
+function ttsTagGroup(cfg) {
+  const esc = instructionEsc, models = ttsTagModels(cfg), groups = {};
+  models.forEach((m, i) => { (groups[m.provider_id] = groups[m.provider_id] || {name: m.provider_name, items: []}).items.push([i, m]); });
+  const picked = models.findIndex(m => cfg.tag_model_id && m.provider_id === cfg.tag_provider_id && m.model_id === cfg.tag_model_id);
+  const options = '<option value="">不加</option>' + Object.values(groups).map(g => '<optgroup label="' + esc(g.name) + '">'
+    + g.items.map(([i, m]) => '<option value="' + i + '"' + (i === picked ? ' selected' : '') + '>' + esc(m.model_id) + '</option>').join('')
+    + '</optgroup>').join('');
+  const last = cfg.tag_last ? esc(cfg.tag_last) + (cfg.tag_last_note ? '（' + esc(cfg.tag_last_note) + '）' : '') : '';
+  return '<div class="group-label">语气 · 两位共用</div><div class="group">'
+    + '<label class="grow static"><span>加语气的模型</span><select class="tts-tag-select" id="ttsTagModel">' + options + '</select></label>'
+    + '<label class="grow static tts-tag-note"><span>他的声音</span><textarea id="ttsTagNote" rows="2" maxlength="300">' + esc(cfg.tag_note || '') + '</textarea></label>'
+    + (cfg.tags_supported ? '' : '<div class="grow static"><span class="tts-tag-off">现在的语音模型不认语气标记（要 v4 或 v3）</span></div>')
+    + (last ? '<div class="grow static tts-tag-last"><small>上一次</small><span>' + last + '</span></div>' : '')
+    + '</div>';
+}
 function renderTtsSettings(cfg) {
   const body = document.getElementById('ttsBody');
   const who = cfg.assistant || ttsEditAssistant;
@@ -10013,6 +10093,7 @@ function renderTtsSettings(cfg) {
     + '<button type="button" data-read="plain_and_italic" class="' + (cfg.read_mode === 'plain_and_italic' ? 'on' : '') + '">含斜体</button></div></div>'
     + '<button class="grow" id="ttsAutoRow" type="button" aria-pressed="' + (cfg.auto_play ? 'true' : 'false') + '"><span>自动朗读</span><span class="val">回复完就播</span><span class="sw' + (cfg.auto_play ? ' on' : '') + '"></span></button>'
     + '</div>'
+    + ttsTagGroup(cfg)
     + '<div class="group-label tts-lib-label"><span>音色库 · 两位共用</span>' + (voices.length ? '<button type="button" id="ttsLibEdit">' + (ttsLibEditing ? '完成' : '编辑') + '</button>' : '') + '</div>'
     + '<div class="group" id="ttsLib">' + voiceRows
     + '<button class="grow tts-add" id="ttsAddVoice" type="button">＋ 从 ElevenLabs 添加音色</button></div>'
@@ -10065,6 +10146,13 @@ function renderTtsSettings(cfg) {
     if (!cfg.auto_play) unlockTtsAudio();
     saveProfile({auto_play: !cfg.auto_play}, cfg.auto_play ? '自动朗读已关' : '自动朗读已开');
   };
+  const tagModel = body.querySelector('#ttsTagModel');
+  tagModel.onchange = () => {
+    const m = tagModel.value === '' ? null : ttsTagModels(cfg)[Number(tagModel.value)];
+    saveProfile({tag_provider_id: m ? m.provider_id : '', tag_model_id: m ? m.model_id : ''}, m ? '语气用 ' + m.model_id : '不加语气');
+  };
+  const tagNote = body.querySelector('#ttsTagNote');
+  tagNote.onchange = () => { if (tagNote.value.trim() !== (cfg.tag_note || '')) saveProfile({tag_note: tagNote.value.trim()}); };
   const libEdit = body.querySelector('#ttsLibEdit');
   if (libEdit) libEdit.onclick = () => { ttsLibEditing = !ttsLibEditing; renderTtsSettings(cfg); };
   body.querySelectorAll('.tts-voice-row').forEach(row => row.onclick = event => {
@@ -12599,7 +12687,7 @@ function stTakeLists(d) {
   if (d.chat_instruction_ids) stChatInstr = d.chat_instruction_ids;
 }
 const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false,
-  parts: [], para: -1 };
+  parts: [], para: -1, notes: [], note: -1 };
 
 async function stApi(path, opts) {
   const r = await fetch('api/stories' + path, Object.assign({ cache: 'no-store' }, opts || {}));
@@ -12640,13 +12728,12 @@ async function stShelf() {
   if (d.active) tell.onclick = () => stOpenStory(d.active.id);
   else tell.onclick = () => stTell('', tell);
   stBody.appendChild(tell);
-  const next = d.next_slip ? ('下一张：' + d.next_slip.text) : '箱子空了：他按设置里那套默认，自己挑一个';
-  if (!d.active) stBody.appendChild(stEl('div', 'st-next', next));
+  if (!d.active && d.next_slip) stBody.appendChild(stEl('div', 'st-next', '下一张：' + d.next_slip.text));
 
   stBody.appendChild(stEl('div', 'hsect', '投稿箱'));
   const box = stEl('div', 'hcard');
   const open = stEl('button', 'hrow'); open.type = 'button';
-  const tx = stEl('span', 'tx', '投稿箱'); tx.appendChild(stEl('small', '', '置顶的先讲，其余按投进来的先后'));
+  const tx = stEl('span', 'tx', '投稿箱');
   open.append(tx, stEl('span', 'val', d.slips + ' 张'));
   open.onclick = stBox;
   const add = stEl('button', 'hplus'); add.type = 'button';
@@ -12694,7 +12781,7 @@ async function stBox() {
   stTakeLists(d);
   if (stView !== 'box') return;
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead('投稿箱', '置顶的先讲，其余按投进来的先后。箱子空了他自己挑。'));
+  stBody.appendChild(nkHead('投稿箱', d.items.length + ' 张'));
   const list = stEl('div', 'hcard');
   const add = stEl('button', 'hplus'); add.type = 'button';
   add.innerHTML = '<span class="ic" data-i="plus"></span>'; add.appendChild(document.createTextNode('投一张'));
@@ -12860,14 +12947,14 @@ async function stSlip(slip) {
     context: Object.assign({}, slip ? slip.context : cfg.context), pinned: slip ? slip.pinned : false,
   };
   stBody.innerHTML = '';
-  stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', '想听什么、用什么语言、这篇带哪些上下文，都在这张纸条上'));
+  stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', ''));
   const ta = stEl('textarea', 'st-ta'); ta.value = state.text; ta.maxLength = 2000;
-  ta.placeholder = '一个题目、一句话，或者「想听一个关于……的」';
+  ta.placeholder = '想听什么';
   stBody.appendChild(ta);
   stBody.appendChild(stEl('div', 'hsect', '语言'));
   let picker;
   stBody.appendChild(stLangChips(state, () => picker && picker.refresh()));
-  stBody.appendChild(stEl('div', 'hsect', '这篇带哪些上下文'));
+  stBody.appendChild(stEl('div', 'hsect', '上下文'));
   picker = stContextPicker(state, () => ta.value);
   stBody.appendChild(picker);
   const actions = stEl('div', 'st-actions');
@@ -12945,6 +13032,8 @@ async function stRenderStory(first) {
   if (s.body || s.status === 'writing') {
     const read = stEl('div', 'st-read ' + (s.language === 'zh' ? 'zh' : 'en'));
     String(s.body || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).forEach(p => read.appendChild(stEl('p', '', p)));
+    if (s.status === 'done') stStars(s, read);
+    stSpots(s).forEach(([para, fig]) => { const p = read.children[para]; if (p) p.insertBefore(fig, p.firstChild); });
     if (s.status === 'done') stHoldToRead(read, s);
     if (busy) {
       let last = read.lastElementChild;
@@ -12955,10 +13044,12 @@ async function stRenderStory(first) {
   } else if (busy) {
     stBody.appendChild(stEl('div', 'st-wait', s.status === 'queued' ? '他来了…' : '他在想这个故事讲什么、怎么收尾…'));
   }
+  const spotNote = [stSpotNote(s), stNotesNote(s)].filter(Boolean).join('\n');
+  if (spotNote) stBody.appendChild(stEl('div', 'st-spot-tx', spotNote));
   stBody.scrollTop = keep;
   stPlayerMark();
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
-  else if (painting) stPoll = setTimeout(stArtCheck, 3000);
+  else if (painting || ST_SPOT_ACTIVE.includes(s.spots_status) || ST_NOTE_ACTIVE.includes(s.notes_status)) stPoll = setTimeout(stArtCheck, 3000);
 }
 
 /* ---- 版头：故事写完他自己画（外形 → 试看稿 → 成稿），画不成就空着，她按「重画」 ---- */
@@ -12967,7 +13058,156 @@ const ST_ART_STAGE = { shape: '外形', proof: '试看稿', final: '成稿' };
 const ST_EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra'], ['max', 'Max']];
 const stEffortName = id => (ST_EFFORTS.find(e => e[0] === id) || [id, id || 'High'])[1];
 let stArtKey = '';
-function stArtState(s) { return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error].join('|'); }
+function stArtState(s) {
+  return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error, s.spots_status, s.spots_error, s.notes_status]
+    .concat((s.spots || []).map(p => p.status + p.version)).join('|');
+}
+
+/* ---- 小物件：故事写完他挑几样实物，一件一件用 specimen 刻出来，放在第一次出现的那段 ---- */
+const ST_SPOT_ACTIVE = ['queued', 'picking', 'drawing'];
+const ST_SPOT_GAP = 7;            // 字离外形多远
+const ST_SPOT_BOX = [84, 100];    // 最宽、最高
+
+// 外形每行的左右边 → shape-outside 的多边形（以浮动框为准，图下的名字那一行整行让开）。
+function stSpotShape(spot, side, w, h, boxW, boxH, top) {
+  const rows = spot.rows || [], n = rows.length || 1, pts = [];
+  const edge = i => {
+    let lo = 1, hi = 0;
+    for (let k = Math.max(0, i - 1); k <= Math.min(n - 1, i + 1); k++)
+      if (rows[k]) { lo = Math.min(lo, rows[k][0]); hi = Math.max(hi, rows[k][1]); }
+    return lo > hi ? null : [lo, hi];
+  };
+  if (side === 'r') {
+    pts.push([boxW, 0]);
+    for (let i = 0; i < n; i++) {
+      const e = edge(i), x = e ? e[0] * w : boxW;      // 图从 GAP 起，字停在外形左边再往左 GAP
+      pts.push([x, top + i * h / n], [x, top + (i + 1) * h / n]);
+    }
+    pts.push([0, top + h], [0, boxH], [boxW, boxH]);
+  } else {
+    pts.push([0, 0]);
+    for (let i = 0; i < n; i++) {
+      const e = edge(i), x = e ? Math.min(boxW, e[1] * w + ST_SPOT_GAP) : 0;
+      pts.push([x, top + i * h / n], [x, top + (i + 1) * h / n]);
+    }
+    pts.push([boxW, top + h], [boxW, boxH], [0, boxH]);
+  }
+  return 'polygon(' + pts.map(([x, y]) => x.toFixed(1) + 'px ' + y.toFixed(1) + 'px').join(',') + ')';
+}
+
+// 画好的每一件：[第几段, <figure>]。
+function stSpots(s) {
+  return (s.spots || []).filter(p => p.version > 0 && p.width > 0 && p.height > 0).map((spot, i) => {
+    const side = i % 2 ? 'l' : 'r';
+    const scale = Math.min(ST_SPOT_BOX[0] / spot.width, ST_SPOT_BOX[1] / spot.height);
+    const w = Math.round(spot.width * scale), h = Math.round(spot.height * scale);
+    const fig = stEl('figure', 'st-spot ' + side);
+    const url = 'api/stories/' + encodeURIComponent(s.id) + '/spots/' + spot.index + '?v=' + spot.version + '&side=';
+    [['d', 'day'], ['n', 'night']].forEach(([cls, k]) => {
+      const img = stArtImg(url + k, spot.name);
+      img.className = cls; img.width = w; img.height = h; img.style.width = w + 'px';
+      fig.appendChild(img);
+    });
+    fig.appendChild(stEl('figcaption', '', spot.name));
+    // 浮动框 = 上边距 6 + 图 + 名字一行（2 + 17）+ 下边距 4；多边形按这个框算。
+    const boxW = w + ST_SPOT_GAP, boxH = 6 + h + 19 + 4;
+    fig.style.width = w + 'px';
+    fig.style[side === 'r' ? 'marginLeft' : 'marginRight'] = ST_SPOT_GAP + 'px';
+    fig.style.shapeOutside = stSpotShape(spot, side, w, h, boxW, boxH, 6);
+    return [spot.para, fig];
+  });
+}
+
+/* ---- 留言：故事写完他挑两三处句尾停下来说一两句 ---- */
+const ST_NOTE_ACTIVE = ['queued', 'writing'];
+const stNotesAloud = () => localStorage.getItem('stNotesAloud') !== '0';
+function stStars(s, read) {
+  (s.notes || []).forEach((n, k) => {
+    const p = read.children[n.para];
+    const text = p && p.firstChild;
+    if (!text || text.nodeType !== 3 || n.at > text.length) return;
+    const tail = n.at < text.length ? text.splitText(n.at) : null;
+    const star = stEl('span', 'st-star', '✨');
+    star.dataset.n = n.index; star.setAttribute('role', 'button'); star.setAttribute('aria-label', '留言');
+    star.style.setProperty('--d', (k * 1.7) + 's');
+    star.onclick = e => { e.stopPropagation(); stNotePop(s, n, star); };
+    p.insertBefore(star, tail);
+  });
+}
+function stNotesNote(s) {
+  if (s.notes_status === 'queued' || s.notes_status === 'writing') return '他在写留言…';
+  if (s.notes_error) return (s.notes_status === 'error' ? '留言没写成：' : '留言：') + s.notes_error;
+  return '';
+}
+async function stNoteUrl(storyId, i) {
+  const key = storyId + ':note:' + i;
+  if (!stPlayer.urls[key]) {
+    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/notes/' + i + '/audio', { cache: 'no-store' })
+      .then(async r => {
+        if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.detail || '留言没念出来'); }
+        return URL.createObjectURL(await r.blob());
+      });
+    stPlayer.urls[key].catch(() => { delete stPlayer.urls[key]; });
+  }
+  return stPlayer.urls[key];
+}
+let stPopEl = null, stNoteAudio = null;
+function stNotePopClose() {
+  const pop = stPopEl; stPopEl = null;
+  if (stNoteAudio) stNoteAudio.pause();
+  if (!pop) return;
+  pop.classList.add('out');
+  setTimeout(() => pop.remove(), 140);
+}
+function stNotePop(s, n, star) {
+  const again = stPopEl && stPopEl._n === n.index;
+  stNotePopClose();
+  if (again) return;
+  const pop = stEl('div', 'st-pop off'); pop._n = n.index;
+  const play = stEl('button', '', '▶'); play.type = 'button'; play.setAttribute('aria-label', '听');
+  pop.append(stEl('p', '', n.note), play);
+  document.body.appendChild(pop);
+  const r = star.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.max(16, Math.min(window.innerWidth - 16 - w, r.left + r.width / 2 - w / 2));
+  const below = r.bottom + 8 + h < window.innerHeight - 12;
+  pop.style.left = left + 'px';
+  pop.style.top = (below ? r.bottom + 8 : r.top - 8 - h) + 'px';
+  pop.style.transformOrigin = (r.left + r.width / 2 - left) + 'px ' + (below ? '0' : '100%');
+  requestAnimationFrame(() => pop.classList.remove('off'));
+  stPopEl = pop;
+  play.onclick = async e => {
+    e.stopPropagation();
+    if (!stNoteAudio) {
+      stNoteAudio = new Audio();
+      stNoteAudio.onended = stNoteAudio.onpause = () => { if (stPopEl) stPopEl.querySelector('button').textContent = '▶'; };
+    }
+    if (!stNoteAudio.paused) { stNoteAudio.pause(); return; }
+    if (stPlayer.playing) stPlayerPause();
+    play.textContent = '…';
+    try {
+      const url = await stNoteUrl(s.id, n.index);
+      if (stPopEl !== pop) return;
+      if (stNoteAudio.src !== url) stNoteAudio.src = url;
+      stNoteAudio.currentTime = 0;
+      await stNoteAudio.play();
+      play.textContent = '❚❚';
+    } catch (err) { play.textContent = '▶'; note0(err.message); }
+  };
+}
+document.addEventListener('pointerdown', e => { if (stPopEl && !stPopEl.contains(e.target) && !e.target.closest('.st-star')) stNotePopClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && stPopEl) stNotePopClose(); });
+document.addEventListener('scroll', () => { if (stPopEl) stNotePopClose(); }, { capture: true, passive: true });
+
+function stSpotNote(s) {
+  if (s.spots_status === 'queued') return '小物件排着队…';
+  if (s.spots_status === 'picking') return '他在挑要画的小物件…';
+  if (s.spots_status === 'drawing') {
+    const spots = s.spots || [], now = spots.find(p => p.status === 'drawing');
+    return '他在画小物件' + (now ? ' · ' + now.name + '（' + (spots.indexOf(now) + 1) + ' / ' + spots.length + '）' : '…');
+  }
+  if (s.spots_error) return (s.spots_status === 'error' ? '小物件没画成：' : '小物件：') + s.spots_error;
+  return '';
+}
 
 function stArtImg(src, alt) {
   const img = new Image();
@@ -13051,6 +13291,50 @@ async function stStoryMenu(id) {
       stBody.appendChild(row);
     }
   }
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '小物件'));
+    if (ST_SPOT_ACTIVE.includes(s.spots_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在画'));
+    } else {
+      const names = (s.spots || []).filter(p => p.version > 0).map(p => p.name);
+      if (names.length) stBody.appendChild(stEl('div', 'st-note', names.join(' · ')));
+      const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+      const again = stEl('button', '', s.spots_status ? '重画小物件' : '画小物件'); again.type = 'button';
+      again.onclick = async () => {
+        again.disabled = true;
+        try { await stSend('/' + encodeURIComponent(s.id) + '/spots', 'POST', {}); stOpenStory(s.id); }
+        catch (e) { note0(e.message || '这次没画成'); again.disabled = false; }
+      };
+      row.appendChild(again);
+      stBody.appendChild(row);
+    }
+  }
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '留言'));
+    if (ST_NOTE_ACTIVE.includes(s.notes_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在写'));
+    } else {
+      if ((s.notes || []).length) stBody.appendChild(stEl('div', 'st-note', s.notes.map(n => '✨ ' + n.note).join('\n')));
+      const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+      const again = stEl('button', '', (s.notes || []).length ? '重写留言' : '写留言'); again.type = 'button';
+      again.onclick = async () => {
+        again.disabled = true;
+        try { await stSend('/' + encodeURIComponent(s.id) + '/notes', 'POST', {}); stOpenStory(s.id); }
+        catch (e) { note0(e.message || '这次没写成'); again.disabled = false; }
+      };
+      row.appendChild(again);
+      if ((s.notes || []).length) {
+        const clear = stEl('button', '', '不要留言'); clear.type = 'button';
+        clear.onclick = async () => {
+          clear.disabled = true;
+          try { await stApi('/' + encodeURIComponent(s.id) + '/notes', { method: 'DELETE' }); stStoryMenu(s.id); }
+          catch (e) { note0(e.message); clear.disabled = false; }
+        };
+        row.appendChild(clear);
+      }
+      stBody.appendChild(row);
+    }
+  }
   stFacts(s).forEach(node => stBody.appendChild(node));
   const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
   const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
@@ -13130,7 +13414,7 @@ function stPlayerPaint() {
   // 显示读到第几个自然段（估算的）；还没拿到分段信息就先按音频段数。
   const lastChunk = stPlayer.parts[stPlayer.parts.length - 1];
   const paras = lastChunk && lastChunk.length ? lastChunk[lastChunk.length - 1][0] + 1 : 0;
-  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + (paras && stPlayer.para >= 0
+  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + (stPlayer.note >= 0 ? '留言' : paras && stPlayer.para >= 0
     ? '读到第 ' + (stPlayer.para + 1) + ' / ' + paras + ' 段' : '第 ' + (stPlayer.index + 1) + ' / ' + stPlayer.chunks + ' 部分');
   const a = stPlayer.audio, part = a && a.duration && isFinite(a.duration) && !stPlayer.loading ? a.currentTime / a.duration : 0;
   bar._fill.style.width = ((stPlayer.index + part) / stPlayer.chunks * 100).toFixed(1) + '%';
@@ -13165,9 +13449,10 @@ function stPlayerMark() {
   const mine = stPlayer.storyId && stPlayer.storyId === stStoryId && stPlayer.chunks;
   const at = mine ? stPlayer.para : -1;
   [...read.children].forEach((p, i) => p.classList.toggle('reading', i === at));
+  read.querySelectorAll('.st-star').forEach(st => st.classList.toggle('speaking', !!mine && Number(st.dataset.n) === stPlayer.note));
 }
 function stPlayerTick() {
-  if (!stPlayer.storyId) return;
+  if (!stPlayer.storyId || stPlayer.note >= 0) return;
   const para = stPlayerPara();
   if (para !== stPlayer.para) { stPlayer.para = para; stPlayerMark(); stPlayerPaint(); }
   const bar = stPlayer.bar, a = stPlayer.audio;
@@ -13183,7 +13468,7 @@ function stHoldToRead(read, s) {
   const cancel = () => { clearTimeout(timer); timer = null; if (target) target.classList.remove('pressing'); target = null; };
   read.addEventListener('pointerdown', e => {
     const p = e.target.closest('p');
-    if (!p || p.parentNode !== read || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!p || p.parentNode !== read || e.target.closest('.st-star') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancel();
     target = p; startX = e.clientX; startY = e.clientY;
     p.classList.add('pressing');
@@ -13236,6 +13521,7 @@ async function stPlayerStart(s, para) {
     const info = await stApi('/' + encodeURIComponent(s.id) + '/audio');
     stPlayer.chunks = info.chunks;
     stPlayer.parts = info.parts || [];
+    stPlayer.notes = info.notes || [];
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: stPlayer.title, artist: 'Cloudy' });
       navigator.mediaSession.setActionHandler('pause', stPlayerPause);
@@ -13248,7 +13534,9 @@ async function stPlayerStart(s, para) {
 }
 async function stPlayerLoad(i, frac) {
   const id = stPlayer.storyId;
-  stPlayer.index = i; stPlayer.loading = true; stPlayerPaint();
+  stPlayer.index = i; stPlayer.loading = true;
+  if (stPlayer.note >= 0) { stPlayer.note = -1; stPlayerMark(); }
+  stPlayerPaint();
   const url = await stChunkUrl(id, i);
   if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
   const a = stPlayer.audio;
@@ -13264,8 +13552,25 @@ async function stPlayerLoad(i, frac) {
   await a.play();
   stPlayerPaint();
   if (i + 1 < stPlayer.chunks) stChunkUrl(id, i + 1).catch(() => {});
+  if (stPlayer.notes[i] != null && stNotesAloud()) stNoteUrl(id, stPlayer.notes[i]).catch(() => {});
+}
+// 念完这段、这里有留言：停下来念留言（同一个 Audio，锁屏也接得上），念完再往下读。
+async function stPlayerNote(n) {
+  const id = stPlayer.storyId;
+  stPlayer.note = n; stPlayer.loading = true; stPlayerPaint();
+  const url = await stNoteUrl(id, n);
+  if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
+  stPlayer.audio.src = url;
+  stPlayer.loading = false;
+  stPlayerMark();
+  await stPlayer.audio.play();
+  stPlayerPaint();
 }
 async function stPlayerNext() {
+  const n = stPlayer.notes[stPlayer.index];
+  if (stPlayer.note < 0 && n != null && stNotesAloud()) {
+    try { await stPlayerNote(n); return; } catch (e) { stPlayer.loading = false; }
+  }
   if (stPlayer.index + 1 >= stPlayer.chunks) { stPlayer.playing = false; stPlayer.index = stPlayer.chunks - 1; stPlayerPaint(); return; }
   try { await stPlayerLoad(stPlayer.index + 1); }
   catch (e) { stPlayer.playing = false; stPlayer.loading = false; stPlayerPaint(); note0(e.message); }
@@ -13281,7 +13586,8 @@ function stPlayerResume() {
 function stPlayerStop() {
   if (stPlayer.audio) { stPlayer.audio.pause(); stPlayer.audio.removeAttribute('src'); }
   Object.values(stPlayer.urls).forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {}));
-  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false, parts: [], para: -1 });
+  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false, parts: [], para: -1,
+    notes: [], note: -1 });
   stPlayerMark();
 }
 
@@ -13391,42 +13697,61 @@ async function stSettings() {
 
   // 画版头可以换一个模型（要能看图：每稿他都看着上一稿的图改），effort 也可以另选。
   stBody.appendChild(stEl('div', 'hsect', '模型'));
-  const paintSel = stEl('select', 'st-select');
-  const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
-  const sameLabel = () => '跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : '');
-  paintSel.appendChild(new Option(sameLabel(), ''));
-  const models = (cfg.models || []).slice();
-  if (cfg.paint_model_id && !models.some(m => m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id))
-    models.push({ provider_id: cfg.paint_provider_id, provider_name: '已不在模型列表里', model_id: cfg.paint_model_id });
-  const groups = {};
-  models.forEach((m, i) => {
-    if (!groups[m.provider_id]) {
-      groups[m.provider_id] = document.createElement('optgroup'); groups[m.provider_id].label = m.provider_name;
-      paintSel.appendChild(groups[m.provider_id]);
-    }
-    groups[m.provider_id].appendChild(new Option(m.model_id, String(i)));
-  });
-  const picked = models.findIndex(m => cfg.paint_model_id && m.provider_id === cfg.paint_provider_id && m.model_id === cfg.paint_model_id);
-  paintSel.value = picked >= 0 ? String(picked) : '';
-  paintSel.onchange = async () => {
-    const m = paintSel.value === '' ? null : models[Number(paintSel.value)];
-    await save({ paint_provider_id: m ? m.provider_id : '', paint_model_id: m ? m.model_id : '' });
+  stBody.append(...stModelPick(cfg, 'paint', save));
+
+  const spotGroup = stEl('div', 'st-group');
+  spotGroup.appendChild(stEl('h2', '', '小物件'));
+  stBody.appendChild(spotGroup);
+  const onCard = stEl('div', 'hcard');
+  const onRow = stEl('div', 'hrow'); onRow.setAttribute('role', 'switch');
+  const onSw = stEl('span', 'sw' + (cfg.spots_on ? ' on' : ''));
+  onRow.append(stEl('span', 'tx', '写完就画'), onSw);
+  onRow.setAttribute('aria-checked', cfg.spots_on ? 'true' : 'false');
+  onRow.onclick = async () => {
+    const next = !onSw.classList.contains('on');
+    const d = await save({ spots_on: next });
+    if (d) { onSw.classList.toggle('on', next); onRow.setAttribute('aria-checked', next ? 'true' : 'false'); }
   };
-  const paintEffRow = stEl('div', 'st-chips'); paintEffRow.style.marginTop = '10px';
-  [['', '跟着写故事的']].concat(ST_EFFORTS).forEach(([id, name]) => {
-    const c = stEl('button', 'chip' + ((cfg.paint_effort || '') === id ? ' on' : ''), name); c.type = 'button';
+  onCard.appendChild(onRow);
+  stBody.appendChild(onCard);
+  stBody.appendChild(stEl('div', 'hsect', '看图改几轮'));
+  const spotRounds = stEl('div', 'st-chips');
+  for (let n = cfg.spot_rounds_range[0]; n <= cfg.spot_rounds_range[1]; n++) {
+    const c = stEl('button', 'chip' + (cfg.spot_rounds === n ? ' on' : ''), n ? n + ' 轮' : '不改'); c.type = 'button';
     c.onclick = async () => {
-      const d = await save({ paint_effort: id });
-      if (d) paintEffRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+      const d = await save({ spot_rounds: n });
+      if (d) spotRounds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
     };
-    paintEffRow.appendChild(c);
-  });
-  stBody.append(paintSel, paintEffRow);
+    spotRounds.appendChild(c);
+  }
+  stBody.appendChild(spotRounds);
+  stBody.appendChild(stEl('div', 'hsect', '模型'));
+  stBody.append(...stModelPick(cfg, 'spot', save));
+
+  const noteGroup = stEl('div', 'st-group');
+  noteGroup.appendChild(stEl('h2', '', '留言'));
+  stBody.appendChild(noteGroup);
+  const noteCard = stEl('div', 'hcard');
+  const switchRow = (label, on, flip) => {
+    const row = stEl('div', 'hrow'); row.setAttribute('role', 'switch');
+    const sw = stEl('span', 'sw' + (on ? ' on' : ''));
+    row.append(stEl('span', 'tx', label), sw);
+    row.setAttribute('aria-checked', on ? 'true' : 'false');
+    row.onclick = async () => {
+      const next = !sw.classList.contains('on');
+      if (await flip(next)) { sw.classList.toggle('on', next); row.setAttribute('aria-checked', next ? 'true' : 'false'); }
+    };
+    return row;
+  };
+  noteCard.append(
+    switchRow('写完就写留言', cfg.notes_on, async next => !!(await save({ notes_on: next }))),
+    switchRow('读到时念出来', stNotesAloud(), async next => { localStorage.setItem('stNotesAloud', next ? '1' : '0'); return true; }));
+  stBody.appendChild(noteCard);
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';
     if (st.ready) {
-      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜');
+      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜') + (st.spots ? '' : ' · 没有 specimen');
     } else {
       studioBox.appendChild(document.createTextNode('画室没装好，缺：'));
       const ul = stEl('ul');
@@ -13434,6 +13759,41 @@ async function stSettings() {
       studioBox.appendChild(ul);
     }
   } catch (e) { studioBox.textContent = e.message || '没问到'; }
+}
+
+// 画版头 / 小物件各自的模型和 effort：空着是跟写故事一样。prefix 是 paint 或 spot。
+function stModelPick(cfg, prefix, save) {
+  const sel = stEl('select', 'st-select');
+  const providerKey = prefix + '_provider_id', modelKey = prefix + '_model_id', effortKey = prefix + '_effort';
+  const storyChat = () => ((stConfig || cfg).chats || []).find(c => c.id === (stConfig || cfg).story_chat_id);
+  sel.appendChild(new Option('跟写故事一样' + (storyChat() && storyChat().model_id ? '（' + storyChat().model_id + '）' : ''), ''));
+  const models = (cfg.models || []).slice();
+  if (cfg[modelKey] && !models.some(m => m.provider_id === cfg[providerKey] && m.model_id === cfg[modelKey]))
+    models.push({ provider_id: cfg[providerKey], provider_name: '已不在模型列表里', model_id: cfg[modelKey] });
+  const groups = {};
+  models.forEach((m, i) => {
+    if (!groups[m.provider_id]) {
+      groups[m.provider_id] = document.createElement('optgroup'); groups[m.provider_id].label = m.provider_name;
+      sel.appendChild(groups[m.provider_id]);
+    }
+    groups[m.provider_id].appendChild(new Option(m.model_id, String(i)));
+  });
+  const picked = models.findIndex(m => cfg[modelKey] && m.provider_id === cfg[providerKey] && m.model_id === cfg[modelKey]);
+  sel.value = picked >= 0 ? String(picked) : '';
+  sel.onchange = async () => {
+    const m = sel.value === '' ? null : models[Number(sel.value)];
+    await save({ [providerKey]: m ? m.provider_id : '', [modelKey]: m ? m.model_id : '' });
+  };
+  const effRow = stEl('div', 'st-chips'); effRow.style.marginTop = '10px';
+  [['', '跟着写故事的']].concat(ST_EFFORTS).forEach(([id, name]) => {
+    const c = stEl('button', 'chip' + ((cfg[effortKey] || '') === id ? ' on' : ''), name); c.type = 'button';
+    c.onclick = async () => {
+      const d = await save({ [effortKey]: id });
+      if (d) effRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    };
+    effRow.appendChild(c);
+  });
+  return [sel, effRow];
 }
 
 stBackBtn.onclick = () => {

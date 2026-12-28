@@ -8,10 +8,17 @@ on:
       - "ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "哪一档 Mac（macos-15 排不上时可以试 macos-15-intel、macos-26）"
+        required: false
+        default: macos-15
 
 jobs:
   build:
-    runs-on: macos-latest
+    # macos-latest 那一档排队常常排不上（2026-12-27 一下午排了好几次都被取消），先指定 macos-15（macos-14 已经停用）。
+    # 手动跑的时候可以临时换一档（2026-12-28 macos-15 也常常排半小时以上）。
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

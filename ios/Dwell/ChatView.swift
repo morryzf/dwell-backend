@@ -1814,20 +1814,32 @@ struct TypingDots: View {
     /// 三个点轮流由浅变深再变浅，像一道波从左走到右（跟信息 app 的「正在输入」一样）。
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { index in
-                    // 一圈 1.2 秒，每个点晚 0.2 秒；亮的时候稍微大一点点。
-                    let wave = max(0, sin((t / 1.2 - Double(index) * 0.18) * 2 * .pi))
-                    Circle()
-                        .fill(color)
-                        .frame(width: 7, height: 7)
-                        .opacity(0.25 + 0.65 * wave)
-                        .scaleEffect(1 + 0.12 * wave)
-                }
-            }
-            .padding(.horizontal, 2)
+            dots(at: timeline.date.timeIntervalSinceReferenceDate)
         }
+    }
+
+    // 拆成小函数：写在一个闭包里，旧一点的 Xcode 会算不出类型、编译失败。
+    private func dots(at t: Double) -> some View {
+        HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { index in
+                dot(wave: Self.wave(t, index))
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func dot(wave: Double) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .opacity(0.25 + 0.65 * wave)
+            .scaleEffect(1 + 0.12 * wave)
+    }
+
+    /// 一圈 1.2 秒，每个点晚 0.2 秒；亮的时候稍微大一点点。
+    private static func wave(_ t: Double, _ index: Int) -> Double {
+        let phase: Double = (t / 1.2 - Double(index) * 0.18) * 2 * Double.pi
+        return max(0, sin(phase))
     }
 }
 

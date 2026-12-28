@@ -43,7 +43,21 @@ struct TTSSettings: View {
     @State private var showVoiceCatalog = false
     @State private var cacheText = ""
     @State private var message = ""
+    // 语气（两位共用）：点语音时先让一个小模型往要念的字里加 [softly] 这种标记，只有 v4 / v3 认。
+    @State private var tagModels: [TagModel] = []
+    @State private var tagKey = ""
+    @State private var tagNote = ""
+    @State private var tagsSupported = false
+    @State private var tagLast = ""
+    @State private var tagLastNote = ""
     @StateObject private var preview = PreviewPlayer()
+
+    struct TagModel: Identifiable, Hashable {
+        let providerID: String
+        let providerName: String
+        let modelID: String
+        var id: String { providerID + "\n" + modelID }
+    }
 
     private var assistantName: String {
         store.assistant?.all.first { $0.id == assistant }?.name ?? (assistant == "chatgpt" ? "ChatGPT" : "Cloudy")
@@ -116,6 +130,34 @@ struct TTSSettings: View {
                 }
                 .tint(Theme.send)
                 Button("保存 \(assistantName) 的朗读设置") { Task { await saveProfile() } }
+                    .font(.system(size: 15, weight: .semibold))
+            }
+
+            Section("语气 · 两位共用") {
+                Picker("加语气的模型", selection: $tagKey) {
+                    Text("不加").tag("")
+                    ForEach(tagModels) { model in
+                        Text(model.modelID + " · " + model.providerName).tag(model.id)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("他的声音").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    TextField("", text: $tagNote, axis: .vertical)
+                        .lineLimit(2...5)
+                }
+                if !tagsSupported {
+                    Text("现在的语音模型不认语气标记（要 v4 或 v3）")
+                        .font(.system(size: 13)).foregroundStyle(Theme.dim)
+                }
+                if !tagLast.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("上一次").font(.system(size: 12.5)).foregroundStyle(Theme.dim)
+                        Text(tagLast + (tagLastNote.isEmpty ? "" : "（\(tagLastNote)）"))
+                            .font(.system(size: 14))
+                            .textSelection(.enabled)
+                    }
+                }
+                Button("保存语气设置") { Task { await saveTags() } }
                     .font(.system(size: 15, weight: .semibold))
             }
 
@@ -213,6 +255,7 @@ struct TTSSettings: View {
         hasKey = json["has_key"] as? Bool ?? false
         name = json["name"] as? String ?? "ElevenLabs"
         baseURL = json["base_url"] as? String ?? "https://api.elevenlabs.io"
+        readTags(json)
         await loadCache()
         if hasKey && models.isEmpty { await loadCatalog() }
     }
@@ -244,6 +287,7 @@ struct TTSSettings: View {
             hasKey = json["has_key"] as? Bool ?? hasKey
             voices = (json["voices"] as? [[String: Any]] ?? []).map(Voice.init(json:))
             activeVoiceID = json["active_voice_id"] as? String ?? activeVoiceID
+            readTags(json)
             message = done
         } catch {
             message = "没存上：" + error.localizedDescription
@@ -255,6 +299,32 @@ struct TTSSettings: View {
             "active_voice_id": activeVoiceID, "model_id": modelID, "model_name": modelName,
             "read_mode": readMode, "auto_play": autoPlay,
         ], done: "\(assistantName) 的朗读设置存好了")
+    }
+
+    private func readTags(_ json: [String: Any]) {
+        var list = (json["tag_models"] as? [[String: Any]] ?? []).map {
+            TagModel(providerID: $0["provider_id"] as? String ?? "", providerName: $0["provider_name"] as? String ?? "",
+                     modelID: $0["model_id"] as? String ?? "")
+        }
+        let provider = json["tag_provider_id"] as? String ?? ""
+        let model = json["tag_model_id"] as? String ?? ""
+        if !model.isEmpty && !list.contains(where: { $0.providerID == provider && $0.modelID == model }) {
+            list.append(TagModel(providerID: provider, providerName: "已不在模型列表里", modelID: model))
+        }
+        tagModels = list
+        tagKey = model.isEmpty ? "" : provider + "\n" + model
+        tagNote = json["tag_note"] as? String ?? ""
+        tagsSupported = json["tags_supported"] as? Bool ?? false
+        tagLast = json["tag_last"] as? String ?? ""
+        tagLastNote = json["tag_last_note"] as? String ?? ""
+    }
+
+    private func saveTags() async {
+        let picked = tagModels.first { $0.id == tagKey }
+        await post([
+            "tag_provider_id": picked?.providerID ?? "", "tag_model_id": picked?.modelID ?? "",
+            "tag_note": tagNote.trimmingCharacters(in: .whitespacesAndNewlines),
+        ], done: picked.map { "语气用 \($0.modelID)" } ?? "不加语气")
     }
 
     private func saveVoices() async {

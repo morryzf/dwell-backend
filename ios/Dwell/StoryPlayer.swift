@@ -17,11 +17,25 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var loading = false
     /// 正在读的自然段（从 0 数）；没在读是 -1。
     @Published private(set) var para = -1
+    /// 这一段读到几分之几（翻页用：读过这一页的最后一个字就翻过去）。
+    @Published private(set) var paraFraction: Double = 0
     /// 整篇放到几分之几。
     @Published private(set) var progress: Double = 0
     @Published var error: String?
+    /// 朗读停下来正在念的那条留言；没在念是 -1。
+    @Published private(set) var note = -1
+    /// 点开星星单独听的那条留言（不是朗读里的）。
+    @Published private(set) var lone: (story: String, index: Int)?
+    @Published private(set) var loneLoading = false
+
+    /// 读到留言时停下来念（阅读设置里能关）。
+    static let notesAloudKey = "storyNotesAloud"
+    private var notesAloud: Bool { UserDefaults.standard.object(forKey: Self.notesAloudKey) as? Bool ?? true }
 
     private var parts: [[[Int]]] = []
+    private var stops: [Int?] = []
+    private var noteCache: [Int: Data] = [:]
+    private var lonePlayer: AVAudioPlayer?
     private var cache: [Int: Data] = [:]
     private var fetching: [Int: Task<Data, Error>] = [:]
     private var player: AVAudioPlayer?
@@ -32,6 +46,15 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var paragraphCount: Int { parts.flatMap { $0 }.map { $0.first ?? 0 }.max().map { $0 + 1 } ?? 0 }
 
     func isCurrent(_ id: String) -> Bool { !storyID.isEmpty && storyID == id }
+
+    /// 现在的音量，0…1（悬浮球里的竖条跟着它跳）。没在放就是 0。
+    func level() -> Double {
+        guard let player, playing, player.isPlaying else { return 0 }
+        player.updateMeters()
+        let db = Double(player.averagePower(forChannel: 0))
+        // 说话一般在 -35…-8 dB 之间，压到 0…1。
+        return min(1, max(0, (db + 38) / 30))
+    }
 
     // MARK: - 播放
 
@@ -58,6 +81,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard storyID == story.id else { return }
                 chunks = info.chunks
                 parts = info.parts
+                stops = info.notes
             } catch {
                 guard storyID == story.id else { return }
                 self.error = error.localizedDescription
@@ -80,6 +104,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func resume() {
         guard let player else { return }
+        stopLone()
         try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
         playing = true
@@ -94,7 +119,10 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         fetching.values.forEach { $0.cancel() }
         fetching = [:]
         cache = [:]
+        noteCache = [:]
         parts = []
+        stops = []
+        note = -1
         storyID = ""
         title = ""
         chunks = 0
@@ -102,6 +130,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         playing = false
         loading = false
         para = -1
+        paraFraction = 0
         progress = 0
         artwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -117,6 +146,8 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func load(_ chunk: Int, frac: Double) async {
         let id = storyID
         index = chunk
+        note = -1
+        stopLone()
         loading = true
         player?.stop()
         stopTicker()
@@ -128,6 +159,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try session.setActive(true)
             let next = try AVAudioPlayer(data: data)
             next.delegate = self
+            next.isMeteringEnabled = true
             next.prepareToPlay()
             if frac > 0 {
                 // 从一段中间开始：往前让 0.3 秒，免得从半个字开始。
@@ -140,6 +172,9 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             startTicker()
             tick()
             if chunk + 1 < chunks { Task { _ = try? await fetch(chunk + 1) } }
+            if let stop = stops.indices.contains(chunk) ? stops[chunk] : nil, notesAloud {
+                Task { _ = try? await fetchNote(stop) }
+            }
         } catch {
             guard storyID == id else { return }
             loading = false
@@ -161,9 +196,86 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return data
     }
 
+    private func fetchNote(_ number: Int) async throws -> Data {
+        if let hit = noteCache[number] { return hit }
+        let id = storyID
+        let data = try await StoryAPI.noteAudio(id, index: number)
+        if storyID == id { noteCache[number] = data }
+        return data
+    }
+
+    /// 念完这段、这里有留言：停下来念留言，念完再接着读。念不出来就跳过。
+    private func playNote(_ number: Int) async -> Bool {
+        let id = storyID
+        note = number
+        loading = true
+        stopTicker()
+        do {
+            let data = try await fetchNote(number)
+            guard storyID == id, playing, note == number else { loading = false; return true }
+            let next = try AVAudioPlayer(data: data)
+            next.delegate = self
+            next.isMeteringEnabled = true
+            next.prepareToPlay()
+            player = next
+            loading = false
+            next.play()
+            updateNowPlaying()
+            return true
+        } catch {
+            loading = false
+            note = -1
+            return false
+        }
+    }
+
+    // MARK: - 点开星星单独听
+
+    func toggleLone(_ story: Story, index number: Int) {
+        if let lone, lone.story == story.id, lone.index == number {
+            stopLone()
+            return
+        }
+        stopLone()
+        if playing { pause() }
+        lone = (story.id, number)
+        loneLoading = true
+        Task {
+            do {
+                let data = try await StoryAPI.noteAudio(story.id, index: number)
+                guard let lone, lone.story == story.id, lone.index == number else { return }
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio)
+                try session.setActive(true)
+                let next = try AVAudioPlayer(data: data)
+                next.delegate = self
+                lonePlayer = next
+                loneLoading = false
+                next.play()
+            } catch {
+                self.error = error.localizedDescription
+                stopLone()
+            }
+        }
+    }
+
+    func stopLone() {
+        lonePlayer?.stop()
+        lonePlayer = nil
+        lone = nil
+        loneLoading = false
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ finished: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
+            if finished === self.lonePlayer {
+                self.stopLone()
+                return
+            }
             guard finished === self.player else { return }
+            if self.note < 0, self.notesAloud, self.stops.indices.contains(self.index), let stop = self.stops[self.index] {
+                if await self.playNote(stop) { return }
+            }
             if self.index + 1 < self.chunks {
                 self.cache[self.index] = nil
                 await self.load(self.index + 1, frac: 0)
@@ -185,18 +297,22 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return (0, 0)
     }
 
-    private func currentParagraph() -> Int {
-        guard let player, index < parts.count, let last = parts[index].last, last.count >= 3, player.duration > 0 else { return -1 }
+    /// 读到第几段、这段的几分之几。
+    private func currentSpot() -> (Int, Double) {
+        guard let player, index < parts.count, let last = parts[index].last, last.count >= 3, player.duration > 0 else { return (-1, 0) }
         let pos = player.currentTime / player.duration * Double(last[1] + last[2])
-        var found = parts[index].first?.first ?? -1
-        for part in parts[index] where part.count >= 2 && pos >= Double(part[1]) { found = part[0] }
-        return found
+        var found = parts[index].first ?? []
+        for part in parts[index] where part.count >= 3 && pos >= Double(part[1]) { found = part }
+        guard found.count >= 3 else { return (-1, 0) }
+        let fraction = found[2] > 0 ? min(1, max(0, (pos - Double(found[1])) / Double(found[2]))) : 0
+        return (found[0], fraction)
     }
 
     private func tick() {
-        guard let player, chunks > 0 else { return }
-        let now = currentParagraph()
+        guard let player, chunks > 0, note < 0 else { return }
+        let (now, fraction) = currentSpot()
         if now != para { para = now }
+        if abs(fraction - paraFraction) > 0.001 { paraFraction = fraction }
         let within = player.duration > 0 ? player.currentTime / player.duration : 0
         progress = (Double(index) + within) / Double(chunks)
         updateNowPlaying()

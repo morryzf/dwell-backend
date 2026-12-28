@@ -5,16 +5,139 @@ import SwiftUI
 /// 一篇故事：版头、标题、纸条、朗读条、正文。写着的时候每秒来看一次（字一段段出来），
 /// 版头画着的时候几秒看一次。正在读的那段淡淡染一层粉；长按一段从那里读。
 struct BedtimeStoryView: View {
+    @AppStorage(ReadingSettingsSheet.appearanceKey) private var bookAppearance = "system"
+    @Environment(\.colorScheme) private var scheme
+    private var bookScheme: ColorScheme? {
+        switch bookAppearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
     let storyID: String
     @Binding var path: [BedtimeRoute]
     @ObservedObject private var player = StoryPlayer.shared
+    @ObservedObject private var capitals = CapitalStyles.shared
     @Environment(\.dismiss) private var dismiss
     @State private var story: Story?
     @State private var failed: String?
     @State private var retrying = false
     @State private var pressing = -1
 
+    @State private var bookImage: UIImage?
+    /// 小物件的图：第几件 → 昼、夜两张。
+    @State private var spotImages: [Int: BookSpotImages] = [:]
+
     var body: some View {
+        Group {
+            if let story, story.status == "done" {
+                book(story)
+            } else {
+                scroll
+            }
+        }
+        .alert("没放出来", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(player.error ?? "")
+        }
+        .task(id: storyID) {
+            while !Task.isCancelled {
+                await load()
+                guard let story, story.isBusy || story.isPainting || story.isDrawingSpots || story.isWritingNotes else { break }
+                try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
+            }
+        }
+        .task(id: story.map { "\($0.artVersion)|\($0.isPainting)|\($0.status)" } ?? "") {
+            guard let story, story.status == "done" else { return }
+            if let image = await BedtimeHeadpiece.fetch(story) { bookImage = image }
+        }
+        .task(id: story.map { $0.spots.map { "\($0.index):\($0.version)" }.joined(separator: ",") } ?? "") {
+            guard let story, story.status == "done" else { return }
+            await loadSpots(story)
+        }
+    }
+
+    // MARK: 写完了：一本书
+
+    /// 整屏都是书：点中间叫出 ✕ 和菜单，朗读是书上的悬浮球。
+    private func book(_ story: Story) -> some View {
+        GeometryReader { geo in
+            StoryBookView(
+                story: story,
+                header: header(story),
+                spots: bookSpots(story),
+                capital: capitals.style(story.id),
+                insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: 0, bottom: geo.safeAreaInsets.bottom, right: 0),
+                readingPara: player.isCurrent(story.id) ? player.para : -1,
+                readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
+                readingNote: player.isCurrent(story.id) ? player.note : -1,
+                onLongPress: { para in Task { await player.start(story, from: para) } },
+                onClose: { dismiss() },
+                onSettings: { path.append(.storySettings(storyID)) }
+            )
+            .ignoresSafeArea()
+            // 书的日 / 夜（菜单里那个按钮）：放在 SwiftUI 这层才压得过 app 整体的明暗设置。
+            .environment(\.colorScheme, bookScheme ?? scheme)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func header(_ story: Story) -> StoryBookHeader {
+        let showImage = story.artVersion > 0 && (story.isPainting || story.artStatus == "done")
+        var caption = story.isPainting ? story.artProgressText : (story.artStatus == "done" ? story.artNote : "")
+        if !story.artError.isEmpty {
+            caption += (caption.isEmpty ? "" : "\n") + (story.artStatus == "error" ? "版头没画成：" : "") + story.artError
+        }
+        if story.isDrawingSpots {
+            caption += (caption.isEmpty ? "" : "\n") + story.spotsProgressText
+        }
+        return StoryBookHeader(
+            image: showImage ? bookImage : nil,
+            imageDimmed: story.isPainting,
+            caption: caption,
+            title: story.title.isEmpty ? "没有标题" : story.title,
+            subtitle: subtitle(story),
+            slip: story.slipText.isEmpty ? "箱子空了，这篇是他自己挑的" : "纸条：" + story.slipText)
+    }
+
+    /// 画好、图也拿到了的那几件，交给书去排。
+    private func bookSpots(_ story: Story) -> [BookSpot] {
+        story.spots.compactMap { spot in
+            guard spot.drawn, let images = spotImages[spot.index], images.version == spot.version else { return nil }
+            return BookSpot(index: spot.index, version: spot.version, name: spot.name, para: spot.para, at: spot.at,
+                            quote: spot.quote, size: CGSize(width: spot.width, height: spot.height), rows: spot.rows,
+                            day: images.day, night: images.night)
+        }
+    }
+
+    private func loadSpots(_ story: Story) async {
+        for spot in story.spots where spot.drawn && spotImages[spot.index]?.version != spot.version {
+            guard let dayData = try? await StoryAPI.spot(story.id, index: spot.index, version: spot.version, night: false),
+                  let nightData = try? await StoryAPI.spot(story.id, index: spot.index, version: spot.version, night: true),
+                  let day = UIImage(data: dayData), let night = UIImage(data: nightData) else { continue }
+            spotImages[spot.index] = BookSpotImages(version: spot.version, day: day, night: night)
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel("返回")
+            Spacer()
+            BedtimeCornerButton { path.append(.storySettings(storyID)) }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: 还在写：往下长
+
+    private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let story {
@@ -30,7 +153,6 @@ struct BedtimeStoryView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 12)
-                    if story.status == "done" { playerBar(story).padding(.top, 16) }
                     if story.status == "error" { errorBlock(story) }
                     bodyText(story).padding(.top, 22)
                 } else {
@@ -44,32 +166,7 @@ struct BedtimeStoryView: View {
             .padding(.bottom, 60)
         }
         .background(PaperBackground())
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .frame(width: 40, height: 40)
-                }
-                .accessibilityLabel("返回")
-                Spacer()
-                BedtimeCornerButton { path.append(.storySettings(storyID)) }
-            }
-            .padding(.horizontal, 12)
-        }
-        .alert("没放出来", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(player.error ?? "")
-        }
-        .task(id: storyID) {
-            while !Task.isCancelled {
-                await load()
-                guard let story, story.isBusy || story.isPainting else { break }
-                try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
-            }
-        }
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
     }
 
     private func subtitle(_ story: Story) -> String {
@@ -88,45 +185,6 @@ struct BedtimeStoryView: View {
     }
 
     // MARK: 朗读条
-
-    private func playerBar(_ story: Story) -> some View {
-        let current = player.isCurrent(story.id)
-        let icon = current && player.loading ? "ellipsis" : (current && player.playing ? "pause.fill" : "play.fill")
-        return HStack(spacing: 12) {
-            Button { player.toggle(story) } label: {
-                Image(systemName: icon)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Theme.background)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().fill(Theme.text))
-            }
-            .buttonStyle(BedtimePressStyle())
-            .accessibilityLabel(current && player.playing ? "暂停" : "朗读")
-            VStack(alignment: .leading, spacing: 7) {
-                Text(lineText(story, current: current))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Theme.dim)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.dim.opacity(0.18))
-                        Capsule().fill(Theme.accent)
-                            .frame(width: geo.size.width * (current ? player.progress : 0))
-                    }
-                }
-                .frame(height: 3)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.bubble))
-    }
-
-    private func lineText(_ story: Story, current: Bool) -> String {
-        guard current else { return "朗读" }
-        if player.loading && player.chunks == 0 { return "在念…" }
-        let count = story.paragraphs.count
-        if player.para >= 0 && count > 0 { return "读到第 \(player.para + 1) / \(count) 段" }
-        return player.chunks > 1 ? "第 \(player.index + 1) / \(player.chunks) 部分" : "朗读"
-    }
 
     private func errorBlock(_ story: Story) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -248,18 +306,18 @@ struct BedtimeHeadpiece: View {
             .multilineTextAlignment(.center)
     }
 
-    private var progressText: String {
-        if story.artStatus == "queued" { return "版头排着队…" }
-        if story.artStage == "reload" { return "他在看现在这张…" }
-        if story.artRounds == 1 { return "他在改版头…" }
-        if let stage = StoryText.artStage[story.artStage], story.artRound > 0 {
-            return "他在画版头 · 第 \(story.artRound) / \(max(story.artRounds, 3)) 稿：\(stage)"
-        }
-        return "他在画版头…"
-    }
+    private var progressText: String { story.artProgressText }
 
     private func load() async {
         guard story.artVersion > 0, loadedKey != key else { return }
+        guard let fresh = await Self.fetch(story) else { return }
+        withAnimation(.easeOut(duration: 0.3)) { image = fresh }
+        loadedKey = key
+    }
+
+    /// 画着的时候取草稿（还没有草稿就取现在这张），画好了取成稿；成稿顺手给锁屏当封面。
+    static func fetch(_ story: Story) async -> UIImage? {
+        guard story.artVersion > 0 else { return nil }
         var data: Data?
         if story.isPainting {
             data = try? await StoryAPI.art(story.id, version: story.artVersion, draft: true)
@@ -267,16 +325,28 @@ struct BedtimeHeadpiece: View {
         if data == nil {
             data = try? await StoryAPI.art(story.id, version: story.artVersion, draft: false)
         }
-        guard let data, let fresh = UIImage(data: data) else { return }
-        withAnimation(.easeOut(duration: 0.3)) { image = fresh }
-        loadedKey = key
-        if !story.isPainting { StoryPlayer.shared.setArtwork(fresh, for: story.id) }
+        guard let data, let image = UIImage(data: data) else { return nil }
+        if !story.isPainting { StoryPlayer.shared.setArtwork(image, for: story.id) }
+        return image
+    }
+}
+
+extension Story {
+    /// 版头画着的时候，图下面那一行。
+    var artProgressText: String {
+        if artStatus == "queued" { return "版头排着队…" }
+        if artStage == "reload" { return "他在看现在这张…" }
+        if artRounds == 1 { return "他在改版头…" }
+        if let stage = StoryText.artStage[artStage], artRound > 0 {
+            return "他在画版头 · 第 \(artRound) / \(max(artRounds, 3)) 稿：\(stage)"
+        }
+        return "他在画版头…"
     }
 }
 
 // MARK: - 这一篇的设置
 
-/// 右上角进来：版头（继续修改 / 重画）、这篇写的时候带了什么、删掉。
+/// 右上角进来：版头（继续修改 / 重画）、小物件（重画）、这篇写的时候带了什么、删掉。
 struct BedtimeStorySettings: View {
     let storyID: String
     @Binding var path: [BedtimeRoute]
@@ -290,7 +360,16 @@ struct BedtimeStorySettings: View {
     var body: some View {
         PageScaffold(title: story?.title.isEmpty == false ? story!.title : "这一篇", subtitle: "") {
             if let story {
-                if story.status == "done" { headpiece(story) }
+                if story.status == "done" {
+                    headpiece(story)
+                    spots(story)
+                    notes(story)
+                }
+                // 首字只给英文故事选（中文照旧是粉底方框）。
+                if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
+                    PageSection(text: "首字")
+                    CapitalPicker(storyID: storyID, letter: String(first))
+                }
                 facts(story)
                 if let note {
                     Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 12)
@@ -331,6 +410,71 @@ struct BedtimeStorySettings: View {
                     Task { await paint(revise: false) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func spots(_ story: Story) -> some View {
+        PageSection(text: "小物件")
+        if story.isDrawingSpots {
+            Text("在画").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+        } else {
+            let names = story.spots.filter(\.drawn).map(\.name)
+            if !names.isEmpty {
+                Text(names.joined(separator: " · "))
+                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            }
+            BedtimeButton(title: story.spotsStatus.isEmpty ? "画小物件" : "重画小物件", busy: busy) {
+                Task { await redrawSpots() }
+            }
+        }
+    }
+
+    @ViewBuilder private func notes(_ story: Story) -> some View {
+        PageSection(text: "留言")
+        if story.isWritingNotes {
+            Text("在写").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+        } else {
+            if !story.notes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(story.notes, id: \.index) { item in Text("✨ " + item.note) }
+                }
+                .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            } else if !story.notesError.isEmpty {
+                Text(story.notesError)
+                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            }
+            BedtimeButton(title: story.notes.isEmpty ? "写留言" : "重写留言", busy: busy) {
+                Task { await notesAction { try await StoryAPI.rewriteNotes(storyID) } }
+            }
+            if !story.notes.isEmpty {
+                BedtimeButton(title: "不要留言", busy: busy) {
+                    Task { await notesAction { try await StoryAPI.clearNotes(storyID) } }
+                }
+            }
+        }
+    }
+
+    private func notesAction(_ work: () async throws -> Void) async {
+        busy = true
+        note = nil
+        defer { busy = false }
+        do {
+            try await work()
+            dismiss()
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    private func redrawSpots() async {
+        busy = true
+        note = nil
+        defer { busy = false }
+        do {
+            try await StoryAPI.redrawSpots(storyID)
+            dismiss()
+        } catch {
+            note = error.localizedDescription
         }
     }
 

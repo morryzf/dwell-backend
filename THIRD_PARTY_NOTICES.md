@@ -38,6 +38,14 @@ The iOS app (`ios/Dwell/Fonts/Ephesis-Regular.ttf`) bundles the Ephesis typeface
 
 Copyright 2004-2021 The Ephesis Project Authors (https://github.com/googlefonts/ephesis). Licensed under the SIL Open Font License, Version 1.1; the full license text is in `ios/Dwell/Fonts/Ephesis-OFL.txt`.
 
+
+## IM FELL English and EB Garamond (iOS app)
+
+The bedtime-story book pages in the iOS app bundle IM FELL English and IM FELL English SC (`ios/Dwell/Fonts/IMFellEnglish-Regular.ttf`, `IMFellEnglishSC-Regular.ttf`) for titles and EB Garamond (`EBGaramond.ttf`, `EBGaramond-Italic.ttf`) for the text, all from the Google Fonts repository.
+
+IM FELL: Copyright (c) 2010, Igino Marini. EB Garamond: Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12). Both are licensed under the SIL Open Font License, Version 1.1; the full texts are in `ios/Dwell/Fonts/IMFell-OFL.txt` and `ios/Dwell/Fonts/EBGaramond-OFL.txt`.
+
+The book's optional blackletter initial uses UnifrakturMaguntia (`ios/Dwell/Fonts/UnifrakturMaguntia-Book.ttf`, from the Google Fonts repository). Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturMaguntia; Copyright (c) 2009, Peter Wiegel. Licensed under the SIL Open Font License, Version 1.1; the full text is in `ios/Dwell/Fonts/UnifrakturMaguntia-OFL.txt`.
 ## Emil Kowalski's skills (Claude Code)
 
 `.claude/skills/` holds eight design and engineering skills (apple-design, animate, break-ui, emil-design-eng, find-animation-opportunities, mobile-native, review-animations, write-swift) copied unchanged from https://github.com/emilkowalski/skills at commit e8a175d.
@@ -60,3 +68,9 @@ Dwell's changes, each marked "Dwell 改" in the file:
 - `oleum/solvo.py` loads a prebuilt `kuw.so` on Linux (built by `deploy.sh`) instead of compiling with clang on macOS only.
 - `pen/render-canvas.mjs` adds extra Chrome flags from `IMPASTO_CHROME_ARGS`, because Dwell runs the whole engine inside its own bubblewrap sandbox, where Chrome's sandbox can't start.
 - `oleum/cum_textu.py`, `oleum/prova.sh` and `oleum/condere.sh` (the page preview and proof tools) are left out; Dwell shows the picture on the story page itself.
+
+## specimen, from Akira's atelier
+
+The small engraved objects in bedtime stories are drawn with the `specimen` skill from [akira-atelier](https://github.com/marikagura/akira-atelier) (commit `9dad29c`, 2026-12-25), copied unchanged into `studio/specimen/`: the `lib/` library, the `examples/` pieces, `references/` and `SKILL.md`. Its sample images (`assets/`) and demo films (`docs/`) are not included (they are under CC BY-NC 4.0, not the code license), and neither is its `scripts/` folder: Dwell renders pieces with its own `studio/spot.mjs`.
+
+Copyright (c) 2026 Akira (github.com/marikagura). Licensed under the MIT License; the full text is in `studio/specimen/LICENSE`.
