@@ -4350,6 +4350,14 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .syslog-state.error { color:#b84b4b; background:rgba(184,75,75,.12); }
   .syslog-meta,.syslog-detail { color:var(--dim); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
   .syslog-detail { margin-top:6px; color:#b84b4b; }
+  .srv-card { padding:12px 14px; border-radius:14px; background:var(--card, rgba(255,255,255,.6)); margin-bottom:12px; }
+  .srv-label { color:var(--dim); font-size:12px; margin-bottom:4px; }
+  .srv-commit { font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+  .srv-commit code { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--dim); margin-right:6px; }
+  .srv-pending { margin:6px 0 0; padding:0; list-style:none; max-height:240px; overflow:auto; }
+  .srv-pending li { padding:5px 0; font-size:13px; line-height:1.45; border-top:1px solid rgba(0,0,0,.05); overflow-wrap:anywhere; }
+  .srv-state { font-size:13px; }
+  .srv-state.bad { color:#b84b4b; }
   .syslog-report { margin:8px 0 0; padding:10px; max-height:360px; overflow:auto; white-space:pre-wrap;
     overflow-wrap:anywhere; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--text);
     background:rgba(0,0,0,.04); border-radius:10px; }
@@ -5303,6 +5311,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
         <button class="grow" id="rewriteRulesRow"><span class="ic" data-i="refresh"></span>重写规则<span class="chev">›</span></button>
         <button class="grow" id="skillsRow"><span class="ic" data-i="bookOpen"></span>Skills<span class="chev">›</span></button>
         <button class="grow" id="systemLogRow"><span class="ic" data-i="fileText"></span>系统日志<span class="chev">›</span></button>
+        <button class="grow" id="serverRow"><span class="ic" data-i="refresh"></span>服务器<span class="val" id="serverVal"></span><span class="chev">›</span></button>
         <button class="grow" id="kelivoImportRow"><span class="ic" data-i="plus"></span>导入 Kelivo 聊天记录<span class="chev">›</span></button>
       </div>
     </div>
@@ -5330,6 +5339,18 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
       <button class="hbtn" id="systemLogClear" title="清空日志"><span class="ic" data-i="trash"></span></button>
     </div>
     <div class="body" id="systemLogBody"><div class="gnote">正在读取…</div></div>
+  </div>
+</div>
+
+<div class="sheetWrap sub" id="serverSheet">
+  <div class="shade" data-close="server"></div>
+  <div class="sheet">
+    <div class="grabber"></div>
+    <div class="head">
+      <button class="hbtn" data-close="server"><span class="ic" data-i="chevL"></span></button>
+      <div class="ht">服务器</div><div class="hspace"></div>
+    </div>
+    <div class="body" id="serverBody"><div class="gnote">正在读取…</div></div>
   </div>
 </div>
 
@@ -9870,6 +9891,7 @@ const sheets = {
   settings: document.getElementById('settingsSheet'),
   tts: document.getElementById('ttsSheet'),
   systemLog: document.getElementById('systemLogSheet'),
+  server: document.getElementById('serverSheet'),
   usage: document.getElementById('usageSheet'),
   model: document.getElementById('modelSheet'),
   add: document.getElementById('addSheet'),
@@ -14379,6 +14401,94 @@ document.getElementById('systemLogClear').onclick = async () => {
   if (response.ok) loadSystemLogs();
   else alert('日志没有清空');
 };
+// ---- 服务器：现在跑的版本、还没部署的提交、一键部署（/api/server）。
+// 部署时 Dwell 会重启一下：轮询会断十几秒，接着等到部署单元跑完，再显示结果和日志。
+let serverPoll = 0, serverStarted = 0;
+function serverTime(t) {
+  if (!t) return '';
+  const d = new Date(t * 1000);
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function serverCommit(c) {
+  return c ? '<div class="srv-commit"><code>' + instructionEsc(c.sha) + '</code>' + instructionEsc(c.subject) + '</div>' : '';
+}
+// prev：点部署之前那一次的开始时间；单元的开始时间还没变就当它还没跑起来（不比两边的钟）。
+function paintServer(d, prev) {
+  const body = document.getElementById('serverBody');
+  const dep = d.deploy || {};
+  const running = dep.running || (prev != null && dep.started === prev);
+  serverStarted = dep.started || 0;
+  document.getElementById('serverVal').textContent = d.pending_count ? d.pending_count + ' 个没部署' : '';
+  let last = '';
+  if (running) last = '<div class="srv-state">正在部署…</div>';
+  else if (dep.finished) {
+    const ok = dep.result === 'success' && !dep.exit;
+    last = '<div class="srv-state' + (ok ? '' : ' bad') + '">' + serverTime(dep.finished) + (ok ? ' · 成功' : ' · 没成功') + '</div>';
+  }
+  body.innerHTML =
+    '<div class="srv-card"><div class="srv-label">现在' + (d.branch ? ' · ' + instructionEsc(d.branch) : '') +
+      (d.commit ? ' · ' + serverTime(d.commit.time) : '') + '</div>' + serverCommit(d.commit) + '</div>' +
+    '<div class="srv-card"><div class="srv-label">没部署</div>' +
+      (d.fetch_error ? '<div class="srv-state bad">' + instructionEsc(d.fetch_error) + '</div>' :
+        d.pending_count ? '<div class="srv-state">' + d.pending_count + ' 个提交</div><ul class="srv-pending">' +
+          d.pending.map(c => '<li>' + serverCommit(c) + '</li>').join('') + '</ul>' : '<div class="srv-state">没有</div>') +
+    '</div>' +
+    (dep.installed ? '' : '<div class="srv-card"><div class="srv-state bad">部署按钮还没装</div>' +
+      '<pre class="syslog-report">sudo deploy/install-deploy-button.sh</pre></div>') +
+    '<div class="ap-btns single"><button class="ap-b go" id="serverDeploy"' + (running || !dep.installed ? ' disabled' : '') + '>' +
+      (running ? '正在部署…' : '部署') + '</button></div>' +
+    '<div class="ap-msg" id="serverMsg"></div>' +
+    ((last || d.log) ? '<div class="srv-card" style="margin-top:12px"><div class="srv-label">上一次</div>' + last +
+      (d.log ? '<pre class="syslog-report">' + instructionEsc(d.log) + '</pre>' : '') + '</div>' : '');
+  const pre = body.querySelector('.srv-card:last-child .syslog-report');
+  if (pre) pre.scrollTop = pre.scrollHeight;
+  document.getElementById('serverDeploy').onclick = deployServer;
+  return running;
+}
+async function loadServer(fetchUpstream, prev) {
+  const body = document.getElementById('serverBody');
+  try {
+    const res = await fetch('api/server' + (fetchUpstream ? '?fetch=1' : ''), {cache: 'no-store'});
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.detail || '没读到');
+    return paintServer(d, prev);
+  } catch (error) {
+    if (prev != null) return true;   // 部署中 Dwell 在重启，读不到是正常的
+    body.innerHTML = '<div class="ap-msg on bad">' + instructionEsc(error.message) + '</div>';
+    return false;
+  }
+}
+function watchServer(prev) {
+  clearTimeout(serverPoll);
+  const begun = Date.now();
+  const tick = async () => {
+    if (!sheets.server.classList.contains('open')) return;
+    const going = await loadServer(false, prev);
+    if (going && Date.now() - begun < 1200e3) serverPoll = setTimeout(tick, 2500);
+    else if (!going) loadServer(true);
+  };
+  serverPoll = setTimeout(tick, 1500);
+}
+async function deployServer() {
+  const button = document.getElementById('serverDeploy');
+  const msg = document.getElementById('serverMsg');
+  button.disabled = true; button.textContent = '正在部署…';
+  const prev = serverStarted;
+  try {
+    const res = await fetch('api/server/deploy', {method: 'POST'});
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.detail || '没启动起来');
+    watchServer(prev);
+  } catch (error) {
+    msg.className = 'ap-msg on bad'; msg.textContent = error.message;
+    button.disabled = false; button.textContent = '部署';
+  }
+}
+document.getElementById('serverRow').onclick = async () => {
+  sheets.server.classList.add('open');
+  if (await loadServer(true)) watchServer(null);
+};
+
 document.getElementById('apiRow').onclick = () => note('（这是备用通道的占位——真到要用的那天，把 API key 给我，我把自己接回来）');
 function setArmed(on) {
   armedFresh = on;

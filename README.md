@@ -4,7 +4,7 @@
 
 - 前端：`static/index.html`（来自 dwell-on-something，PolyForm Noncommercial）
 - 数据：SQLite，落在 `DWELL_DB` 指定的路径
-- 部署：腾讯云服务器，systemd 跑 `dwell` 和 `dwell-bridge` 两个服务；更新时在服务器的仓库目录里跑 `./deploy.sh`（push 不会自动部署）
+- 部署：腾讯云服务器，systemd 跑 `dwell` 和 `dwell-bridge` 两个服务；更新时在服务器的仓库目录里跑 `./deploy.sh`（push 不会自动部署）；也可以在设置 → 服务器里点「部署」（先在服务器上跑一次 `sudo deploy/install-deploy-button.sh`）
 
 ## 环境变量
 

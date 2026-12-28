@@ -5159,6 +5159,98 @@ async def _tts_render(cfg: dict, spoken: str, path: Path) -> None:
         raise HTTPException(502, "语音服务网络错误") from exc
 
 
+# ---------------------------------------------------------------- 服务器：一键部署
+
+# 设置里「服务器」那页：现在跑的是哪个提交、GitHub 上还有几个没拉；点「部署」让 systemd 跑 dwell-deploy
+# 这个单元（deploy/install-deploy-button.sh 装一次），它就是 ./deploy.sh。部署会重启 Dwell，所以不能在
+# Dwell 自己的进程里跑：单元在自己的 cgroup 里，重启 Dwell 不会把它一起停掉。日志写在 data/deploy.log。
+REPO_DIR = Path(__file__).resolve().parent.parent
+DEPLOY_UNIT = "dwell-deploy"
+DEPLOY_LOG = REPO_DIR / "data" / "deploy.log"
+DEPLOY_LOG_CHARS = 8000
+DEPLOY_PENDING_MAX = 30
+authed_person = [Depends(auth.require_person)]
+
+
+async def _server_run(*args: str, timeout: float = 20) -> tuple[int, str]:
+    try:
+        proc = await asyncio.create_subprocess_exec(*args, cwd=str(REPO_DIR), stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    except FileNotFoundError:
+        return 127, f"没有 {args[0]}"
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        return 124, "超时"
+    return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
+
+
+def _server_commits(text: str) -> list[dict]:
+    items = []
+    for line in text.splitlines():
+        parts = line.split("\x00")
+        if len(parts) == 3:
+            items.append({"sha": parts[0], "subject": parts[1], "time": int(parts[2] or 0)})
+    return items
+
+
+async def _deploy_state() -> dict:
+    rc, out = await _server_run("systemctl", "show", DEPLOY_UNIT, "--timestamp=unix", "-p",
+                                "LoadState,ActiveState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp")
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line) if rc == 0 else {}
+    stamp = lambda value: int(value[1:]) if value.startswith("@") and value[1:].isdigit() else 0
+    return {
+        "installed": fields.get("LoadState") == "loaded",
+        "running": fields.get("ActiveState") in ("activating", "reloading"),
+        "result": fields.get("Result", ""),
+        "exit": int(fields.get("ExecMainStatus") or 0) if (fields.get("ExecMainStatus") or "0").isdigit() else 0,
+        "started": stamp(fields.get("ExecMainStartTimestamp", "")),
+        "finished": stamp(fields.get("ExecMainExitTimestamp", "")),
+    }
+
+
+@app.get("/api/server", dependencies=authed_person)
+async def server_status(fetch: int = 0):
+    """现在跑的提交、上游还有哪些没拉（fetch=1 先去 GitHub 看一眼）、部署单元的状态和上一次的日志。"""
+    fetch_error = ""
+    if fetch:
+        rc, out = await _server_run("git", "fetch", "-q", timeout=30)
+        if rc != 0:
+            fetch_error = out[-300:] or "没连上 GitHub"
+    _, head = await _server_run("git", "log", "-1", "--format=%h%x00%s%x00%ct")
+    _, branch = await _server_run("git", "rev-parse", "--abbrev-ref", "HEAD")
+    rc, upstream = await _server_run("git", "rev-parse", "--abbrev-ref", "@{u}")
+    pending: list[dict] = []
+    count = 0
+    if rc == 0 and upstream:
+        _, raw = await _server_run("git", "log", f"-{DEPLOY_PENDING_MAX}", "--format=%h%x00%s%x00%ct", "HEAD..@{u}")
+        pending = _server_commits(raw)
+        _, number = await _server_run("git", "rev-list", "--count", "HEAD..@{u}")
+        count = int(number) if number.isdigit() else len(pending)
+    try:
+        log = DEPLOY_LOG.read_text("utf-8", errors="replace")[-DEPLOY_LOG_CHARS:] if DEPLOY_LOG.exists() else ""
+    except OSError:
+        log = ""
+    commits = _server_commits(head)
+    return {"ok": True, "commit": commits[0] if commits else None, "branch": branch, "upstream": upstream if rc == 0 else "",
+            "pending": pending, "pending_count": count, "fetch_error": fetch_error,
+            "deploy": await _deploy_state(), "log": log}
+
+
+@app.post("/api/server/deploy", dependencies=authed_person)
+async def server_deploy():
+    state = await _deploy_state()
+    if not state["installed"]:
+        raise HTTPException(409, "服务器上还没装部署按钮：sudo deploy/install-deploy-button.sh")
+    if state["running"]:
+        raise HTTPException(409, "正在部署")
+    rc, out = await _server_run("sudo", "-n", "systemctl", "start", "--no-block", DEPLOY_UNIT)
+    if rc != 0:
+        raise HTTPException(500, "没启动起来：" + (out[-300:] or f"退出码 {rc}"))
+    return {"ok": True, "deploy": await _deploy_state()}
+
+
 # ---------------------------------------------------------------- 语气标记
 
 # ElevenLabs v4 / v3 认中括号里的语气（[softly] [laughs] …）。聊天里的模型不用学：
