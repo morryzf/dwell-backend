@@ -260,7 +260,7 @@ struct SystemFont {
     }
 }
 
-private extension UIColor {
+extension UIColor {
     convenience init(hex6: UInt32) {
         self.init(red: CGFloat((hex6 >> 16) & 0xFF) / 255, green: CGFloat((hex6 >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex6 & 0xFF) / 255, alpha: 1)
