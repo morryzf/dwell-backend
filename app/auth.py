@@ -65,6 +65,17 @@ def is_authed(request: Request) -> bool:
     return bool(raw) and verify_cookie(raw)
 
 
+def is_person(request: Request) -> bool:
+    """只认网页 / app 登录的 cookie，不认 AI 侧的令牌（部署这种事只给人点）。"""
+    raw = request.cookies.get(COOKIE_NAME, "")
+    return bool(raw) and verify_cookie(raw)
+
+
+async def require_person(request: Request):
+    if not is_person(request):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="要先登录")
+
+
 async def require_auth(request: Request):
     """挂在需要登录的路由上。没登录就 401，前端自己弹登录框。"""
     if not is_authed(request):

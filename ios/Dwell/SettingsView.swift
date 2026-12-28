@@ -75,6 +75,11 @@ struct SettingsView: View {
                         row("doc.text", "系统日志")
                     }
                     NavigationLink {
+                        ServerPage()
+                    } label: {
+                        row("arrow.triangle.2.circlepath", "服务器")
+                    }
+                    NavigationLink {
                         KelivoImportPage()
                     } label: {
                         row("plus", "导入 Kelivo 聊天记录")
