@@ -5,6 +5,7 @@ import SwiftUI
 /// 新纸条和箱子空了的时候都照这一套。每改一样就存。
 struct BedtimeSettings: View {
     @EnvironmentObject private var store: BedtimeStore
+    @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
     @State private var ready = false
     @State private var note: String?
     @State private var budgetText = ""
@@ -160,6 +161,28 @@ struct BedtimeSettings: View {
                      selected: cfg.spotRounds) { n in Task { await save(["spot_rounds": n]) } }
         PageSection(text: "模型")
         modelPicker("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
+        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
+        Text("留言")
+            .font(.system(size: 20, weight: .regular, design: .serif))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 4)
+            .padding(.top, 18)
+        PageGroup {
+            PageRow {
+                Toggle("写完就写留言", isOn: Binding(get: { cfg.notesOn }, set: { on in
+                    store.config.notesOn = on
+                    Task { await save(["notes_on": on]) }
+                }))
+                .tint(Theme.send)
+                .foregroundStyle(Theme.text)
+            }
+            PageRow {
+                Toggle("读到时念出来", isOn: $notesAloud)
+                    .tint(Theme.send)
+                    .foregroundStyle(Theme.text)
+            }
+        }
+        .padding(.top, 12)
     }
 
     /// 画版头 / 小物件各自的模型和 effort；空着是跟写故事一样。prefix 是 paint 或 spot。

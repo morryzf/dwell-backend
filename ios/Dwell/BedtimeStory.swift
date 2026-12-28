@@ -44,7 +44,7 @@ struct BedtimeStoryView: View {
         .task(id: storyID) {
             while !Task.isCancelled {
                 await load()
-                guard let story, story.isBusy || story.isPainting || story.isDrawingSpots else { break }
+                guard let story, story.isBusy || story.isPainting || story.isDrawingSpots || story.isWritingNotes else { break }
                 try? await Task.sleep(nanoseconds: story.isBusy ? 1_000_000_000 : 3_000_000_000)
             }
         }
@@ -71,6 +71,7 @@ struct BedtimeStoryView: View {
                 insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: 0, bottom: geo.safeAreaInsets.bottom, right: 0),
                 readingPara: player.isCurrent(story.id) ? player.para : -1,
                 readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
+                readingNote: player.isCurrent(story.id) ? player.note : -1,
                 onLongPress: { para in Task { await player.start(story, from: para) } },
                 onClose: { dismiss() },
                 onSettings: { path.append(.storySettings(storyID)) }
@@ -362,6 +363,7 @@ struct BedtimeStorySettings: View {
                 if story.status == "done" {
                     headpiece(story)
                     spots(story)
+                    notes(story)
                 }
                 // 首字只给英文故事选（中文照旧是粉底方框）。
                 if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
@@ -424,6 +426,43 @@ struct BedtimeStorySettings: View {
             BedtimeButton(title: story.spotsStatus.isEmpty ? "画小物件" : "重画小物件", busy: busy) {
                 Task { await redrawSpots() }
             }
+        }
+    }
+
+    @ViewBuilder private func notes(_ story: Story) -> some View {
+        PageSection(text: "留言")
+        if story.isWritingNotes {
+            Text("在写").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+        } else {
+            if !story.notes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(story.notes, id: \.index) { item in Text("✨ " + item.note) }
+                }
+                .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            } else if !story.notesError.isEmpty {
+                Text(story.notesError)
+                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+            }
+            BedtimeButton(title: story.notes.isEmpty ? "写留言" : "重写留言", busy: busy) {
+                Task { await notesAction { try await StoryAPI.rewriteNotes(storyID) } }
+            }
+            if !story.notes.isEmpty {
+                BedtimeButton(title: "不要留言", busy: busy) {
+                    Task { await notesAction { try await StoryAPI.clearNotes(storyID) } }
+                }
+            }
+        }
+    }
+
+    private func notesAction(_ work: () async throws -> Void) async {
+        busy = true
+        note = nil
+        defer { busy = false }
+        do {
+            try await work()
+            dismiss()
+        } catch {
+            note = error.localizedDescription
         }
     }
 

@@ -2156,13 +2156,47 @@ html[data-theme="dark"] .composer {
   }
   .st-spot figcaption { font-size: 11.5px; line-height: 1.5; color: var(--dim); text-align: center; font-style: italic;
     letter-spacing: .02em; white-space: nowrap; margin-top: 2px; }
-  .st-spot-tx { font-size: 12.5px; color: var(--dim); letter-spacing: .03em; margin: 0 4px 12px; }
+  /* 留言：句尾一颗星星，隔几秒原地跳一下转一圈；点开从星星长出一张半透明卡片 */
+  .st-star { display: inline-block; text-indent: 0; font-size: .8em; line-height: 1; padding: .2em .14em; margin: -.2em 0 -.2em .06em;
+    vertical-align: .1em; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    transform-origin: 50% 58%; animation: st-star-hop 5.6s var(--ease-out) infinite; animation-delay: var(--d, 0s);
+    transition: filter 200ms ease; }
+  .st-star:active { filter: brightness(1.15); }
+  .st-star.speaking { animation: st-star-glow 1.6s ease-in-out infinite; }
+  @keyframes st-star-hop {
+    0%, 84% { transform: translateY(0) rotate(0deg); }
+    89% { transform: translateY(-5px) rotate(200deg); }
+    94% { transform: translateY(0) rotate(360deg); }
+    97% { transform: translateY(-1.5px) rotate(360deg); }
+    100% { transform: translateY(0) rotate(360deg); }
+  }
+  @keyframes st-star-glow {
+    0%, 100% { opacity: .7; filter: drop-shadow(0 0 0 transparent); }
+    50% { opacity: 1; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .st-star { animation: st-star-glow 5.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
+  }
+  .st-pop { position: fixed; z-index: 90; display: flex; align-items: flex-start; gap: 10px; max-width: min(300px, calc(100vw - 32px));
+    padding: 11px 12px 11px 14px; border-radius: 16px; color: var(--text); font-size: 14.5px; line-height: 1.55;
+    background: color-mix(in srgb, var(--card) 72%, transparent); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: 0 10px 30px rgba(60, 40, 50, .14); opacity: 1; transform: scale(1);
+    transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out); }
+  .st-pop.off { opacity: 0; transform: scale(.94); }
+  .st-pop.out { opacity: 0; transform: scale(.97); transition-duration: 120ms; }
+  .st-pop p { margin: 0; flex: 1; white-space: pre-wrap; }
+  .st-pop button { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
+    color: var(--text); background: color-mix(in srgb, var(--accent) 30%, transparent); transition: transform 140ms ease-out; }
+  .st-pop button:active { transform: scale(.94); }
+  @media (prefers-reduced-transparency: reduce) { .st-pop { background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; } }
+  .st-spot-tx { white-space: pre-line; font-size: 12.5px; color: var(--dim); letter-spacing: .03em; margin: 0 4px 12px; }
   .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
     text-decoration: underline; cursor: pointer; }
   .st-select { margin: 0; appearance: none; -webkit-appearance: none; padding: 12px 38px 12px 15px; border-radius: 15px;
     font-size: 15px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 16px center;
     text-overflow: ellipsis; }
-  .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; }
+  .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; white-space: pre-line; }
   .st-group { margin: 38px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
   .st-group h2 { margin: 0 4px 4px; font-family: var(--serif); font-size: 20px; font-weight: 400; color: var(--text); }
   .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
@@ -12653,7 +12687,7 @@ function stTakeLists(d) {
   if (d.chat_instruction_ids) stChatInstr = d.chat_instruction_ids;
 }
 const stPlayer = { storyId: '', title: '', chunks: 0, index: 0, audio: null, urls: {}, playing: false, loading: false,
-  parts: [], para: -1 };
+  parts: [], para: -1, notes: [], note: -1 };
 
 async function stApi(path, opts) {
   const r = await fetch('api/stories' + path, Object.assign({ cache: 'no-store' }, opts || {}));
@@ -12998,6 +13032,7 @@ async function stRenderStory(first) {
   if (s.body || s.status === 'writing') {
     const read = stEl('div', 'st-read ' + (s.language === 'zh' ? 'zh' : 'en'));
     String(s.body || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).forEach(p => read.appendChild(stEl('p', '', p)));
+    if (s.status === 'done') stStars(s, read);
     stSpots(s).forEach(([para, fig]) => { const p = read.children[para]; if (p) p.insertBefore(fig, p.firstChild); });
     if (s.status === 'done') stHoldToRead(read, s);
     if (busy) {
@@ -13009,12 +13044,12 @@ async function stRenderStory(first) {
   } else if (busy) {
     stBody.appendChild(stEl('div', 'st-wait', s.status === 'queued' ? '他来了…' : '他在想这个故事讲什么、怎么收尾…'));
   }
-  const spotNote = stSpotNote(s);
+  const spotNote = [stSpotNote(s), stNotesNote(s)].filter(Boolean).join('\n');
   if (spotNote) stBody.appendChild(stEl('div', 'st-spot-tx', spotNote));
   stBody.scrollTop = keep;
   stPlayerMark();
   if (busy) stPoll = setTimeout(() => stRenderStory(), 1000);
-  else if (painting || ST_SPOT_ACTIVE.includes(s.spots_status)) stPoll = setTimeout(stArtCheck, 3000);
+  else if (painting || ST_SPOT_ACTIVE.includes(s.spots_status) || ST_NOTE_ACTIVE.includes(s.notes_status)) stPoll = setTimeout(stArtCheck, 3000);
 }
 
 /* ---- 版头：故事写完他自己画（外形 → 试看稿 → 成稿），画不成就空着，她按「重画」 ---- */
@@ -13024,7 +13059,7 @@ const ST_EFFORTS = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xh
 const stEffortName = id => (ST_EFFORTS.find(e => e[0] === id) || [id, id || 'High'])[1];
 let stArtKey = '';
 function stArtState(s) {
-  return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error, s.spots_status, s.spots_error]
+  return [s.art_status, s.art_stage, s.art_round, s.art_version, s.art_error, s.spots_status, s.spots_error, s.notes_status]
     .concat((s.spots || []).map(p => p.status + p.version)).join('|');
 }
 
@@ -13082,6 +13117,86 @@ function stSpots(s) {
     return [spot.para, fig];
   });
 }
+
+/* ---- 留言：故事写完他挑两三处句尾停下来说一两句 ---- */
+const ST_NOTE_ACTIVE = ['queued', 'writing'];
+const stNotesAloud = () => localStorage.getItem('stNotesAloud') !== '0';
+function stStars(s, read) {
+  (s.notes || []).forEach((n, k) => {
+    const p = read.children[n.para];
+    const text = p && p.firstChild;
+    if (!text || text.nodeType !== 3 || n.at > text.length) return;
+    const tail = n.at < text.length ? text.splitText(n.at) : null;
+    const star = stEl('span', 'st-star', '✨');
+    star.dataset.n = n.index; star.setAttribute('role', 'button'); star.setAttribute('aria-label', '留言');
+    star.style.setProperty('--d', (k * 1.7) + 's');
+    star.onclick = e => { e.stopPropagation(); stNotePop(s, n, star); };
+    p.insertBefore(star, tail);
+  });
+}
+function stNotesNote(s) {
+  if (s.notes_status === 'queued' || s.notes_status === 'writing') return '他在写留言…';
+  if (s.notes_error) return (s.notes_status === 'error' ? '留言没写成：' : '留言：') + s.notes_error;
+  return '';
+}
+async function stNoteUrl(storyId, i) {
+  const key = storyId + ':note:' + i;
+  if (!stPlayer.urls[key]) {
+    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/notes/' + i + '/audio', { cache: 'no-store' })
+      .then(async r => {
+        if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.detail || '留言没念出来'); }
+        return URL.createObjectURL(await r.blob());
+      });
+    stPlayer.urls[key].catch(() => { delete stPlayer.urls[key]; });
+  }
+  return stPlayer.urls[key];
+}
+let stPopEl = null, stNoteAudio = null;
+function stNotePopClose() {
+  const pop = stPopEl; stPopEl = null;
+  if (stNoteAudio) stNoteAudio.pause();
+  if (!pop) return;
+  pop.classList.add('out');
+  setTimeout(() => pop.remove(), 140);
+}
+function stNotePop(s, n, star) {
+  const again = stPopEl && stPopEl._n === n.index;
+  stNotePopClose();
+  if (again) return;
+  const pop = stEl('div', 'st-pop off'); pop._n = n.index;
+  const play = stEl('button', '', '▶'); play.type = 'button'; play.setAttribute('aria-label', '听');
+  pop.append(stEl('p', '', n.note), play);
+  document.body.appendChild(pop);
+  const r = star.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.max(16, Math.min(window.innerWidth - 16 - w, r.left + r.width / 2 - w / 2));
+  const below = r.bottom + 8 + h < window.innerHeight - 12;
+  pop.style.left = left + 'px';
+  pop.style.top = (below ? r.bottom + 8 : r.top - 8 - h) + 'px';
+  pop.style.transformOrigin = (r.left + r.width / 2 - left) + 'px ' + (below ? '0' : '100%');
+  requestAnimationFrame(() => pop.classList.remove('off'));
+  stPopEl = pop;
+  play.onclick = async e => {
+    e.stopPropagation();
+    if (!stNoteAudio) {
+      stNoteAudio = new Audio();
+      stNoteAudio.onended = stNoteAudio.onpause = () => { if (stPopEl) stPopEl.querySelector('button').textContent = '▶'; };
+    }
+    if (!stNoteAudio.paused) { stNoteAudio.pause(); return; }
+    if (stPlayer.playing) stPlayerPause();
+    play.textContent = '…';
+    try {
+      const url = await stNoteUrl(s.id, n.index);
+      if (stPopEl !== pop) return;
+      if (stNoteAudio.src !== url) stNoteAudio.src = url;
+      stNoteAudio.currentTime = 0;
+      await stNoteAudio.play();
+      play.textContent = '❚❚';
+    } catch (err) { play.textContent = '▶'; note0(err.message); }
+  };
+}
+document.addEventListener('pointerdown', e => { if (stPopEl && !stPopEl.contains(e.target) && !e.target.closest('.st-star')) stNotePopClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && stPopEl) stNotePopClose(); });
+document.addEventListener('scroll', () => { if (stPopEl) stNotePopClose(); }, { capture: true, passive: true });
 
 function stSpotNote(s) {
   if (s.spots_status === 'queued') return '小物件排着队…';
@@ -13194,6 +13309,32 @@ async function stStoryMenu(id) {
       stBody.appendChild(row);
     }
   }
+  if (s.status === 'done') {
+    stBody.appendChild(stEl('div', 'hsect', '留言'));
+    if (ST_NOTE_ACTIVE.includes(s.notes_status)) {
+      stBody.appendChild(stEl('div', 'st-note', '在写'));
+    } else {
+      if ((s.notes || []).length) stBody.appendChild(stEl('div', 'st-note', s.notes.map(n => '✨ ' + n.note).join('\n')));
+      const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+      const again = stEl('button', '', (s.notes || []).length ? '重写留言' : '写留言'); again.type = 'button';
+      again.onclick = async () => {
+        again.disabled = true;
+        try { await stSend('/' + encodeURIComponent(s.id) + '/notes', 'POST', {}); stOpenStory(s.id); }
+        catch (e) { note0(e.message || '这次没写成'); again.disabled = false; }
+      };
+      row.appendChild(again);
+      if ((s.notes || []).length) {
+        const clear = stEl('button', '', '不要留言'); clear.type = 'button';
+        clear.onclick = async () => {
+          clear.disabled = true;
+          try { await stApi('/' + encodeURIComponent(s.id) + '/notes', { method: 'DELETE' }); stStoryMenu(s.id); }
+          catch (e) { note0(e.message); clear.disabled = false; }
+        };
+        row.appendChild(clear);
+      }
+      stBody.appendChild(row);
+    }
+  }
   stFacts(s).forEach(node => stBody.appendChild(node));
   const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
   const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
@@ -13273,7 +13414,7 @@ function stPlayerPaint() {
   // 显示读到第几个自然段（估算的）；还没拿到分段信息就先按音频段数。
   const lastChunk = stPlayer.parts[stPlayer.parts.length - 1];
   const paras = lastChunk && lastChunk.length ? lastChunk[lastChunk.length - 1][0] + 1 : 0;
-  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + (paras && stPlayer.para >= 0
+  bar._line.textContent = (stPlayer.loading ? '正在准备 · ' : '') + (stPlayer.note >= 0 ? '留言' : paras && stPlayer.para >= 0
     ? '读到第 ' + (stPlayer.para + 1) + ' / ' + paras + ' 段' : '第 ' + (stPlayer.index + 1) + ' / ' + stPlayer.chunks + ' 部分');
   const a = stPlayer.audio, part = a && a.duration && isFinite(a.duration) && !stPlayer.loading ? a.currentTime / a.duration : 0;
   bar._fill.style.width = ((stPlayer.index + part) / stPlayer.chunks * 100).toFixed(1) + '%';
@@ -13308,9 +13449,10 @@ function stPlayerMark() {
   const mine = stPlayer.storyId && stPlayer.storyId === stStoryId && stPlayer.chunks;
   const at = mine ? stPlayer.para : -1;
   [...read.children].forEach((p, i) => p.classList.toggle('reading', i === at));
+  read.querySelectorAll('.st-star').forEach(st => st.classList.toggle('speaking', !!mine && Number(st.dataset.n) === stPlayer.note));
 }
 function stPlayerTick() {
-  if (!stPlayer.storyId) return;
+  if (!stPlayer.storyId || stPlayer.note >= 0) return;
   const para = stPlayerPara();
   if (para !== stPlayer.para) { stPlayer.para = para; stPlayerMark(); stPlayerPaint(); }
   const bar = stPlayer.bar, a = stPlayer.audio;
@@ -13326,7 +13468,7 @@ function stHoldToRead(read, s) {
   const cancel = () => { clearTimeout(timer); timer = null; if (target) target.classList.remove('pressing'); target = null; };
   read.addEventListener('pointerdown', e => {
     const p = e.target.closest('p');
-    if (!p || p.parentNode !== read || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!p || p.parentNode !== read || e.target.closest('.st-star') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancel();
     target = p; startX = e.clientX; startY = e.clientY;
     p.classList.add('pressing');
@@ -13379,6 +13521,7 @@ async function stPlayerStart(s, para) {
     const info = await stApi('/' + encodeURIComponent(s.id) + '/audio');
     stPlayer.chunks = info.chunks;
     stPlayer.parts = info.parts || [];
+    stPlayer.notes = info.notes || [];
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: stPlayer.title, artist: 'Cloudy' });
       navigator.mediaSession.setActionHandler('pause', stPlayerPause);
@@ -13391,7 +13534,9 @@ async function stPlayerStart(s, para) {
 }
 async function stPlayerLoad(i, frac) {
   const id = stPlayer.storyId;
-  stPlayer.index = i; stPlayer.loading = true; stPlayerPaint();
+  stPlayer.index = i; stPlayer.loading = true;
+  if (stPlayer.note >= 0) { stPlayer.note = -1; stPlayerMark(); }
+  stPlayerPaint();
   const url = await stChunkUrl(id, i);
   if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
   const a = stPlayer.audio;
@@ -13407,8 +13552,25 @@ async function stPlayerLoad(i, frac) {
   await a.play();
   stPlayerPaint();
   if (i + 1 < stPlayer.chunks) stChunkUrl(id, i + 1).catch(() => {});
+  if (stPlayer.notes[i] != null && stNotesAloud()) stNoteUrl(id, stPlayer.notes[i]).catch(() => {});
+}
+// 念完这段、这里有留言：停下来念留言（同一个 Audio，锁屏也接得上），念完再往下读。
+async function stPlayerNote(n) {
+  const id = stPlayer.storyId;
+  stPlayer.note = n; stPlayer.loading = true; stPlayerPaint();
+  const url = await stNoteUrl(id, n);
+  if (stPlayer.storyId !== id || !stPlayer.playing) { stPlayer.loading = false; stPlayerPaint(); return; }
+  stPlayer.audio.src = url;
+  stPlayer.loading = false;
+  stPlayerMark();
+  await stPlayer.audio.play();
+  stPlayerPaint();
 }
 async function stPlayerNext() {
+  const n = stPlayer.notes[stPlayer.index];
+  if (stPlayer.note < 0 && n != null && stNotesAloud()) {
+    try { await stPlayerNote(n); return; } catch (e) { stPlayer.loading = false; }
+  }
   if (stPlayer.index + 1 >= stPlayer.chunks) { stPlayer.playing = false; stPlayer.index = stPlayer.chunks - 1; stPlayerPaint(); return; }
   try { await stPlayerLoad(stPlayer.index + 1); }
   catch (e) { stPlayer.playing = false; stPlayer.loading = false; stPlayerPaint(); note0(e.message); }
@@ -13424,7 +13586,8 @@ function stPlayerResume() {
 function stPlayerStop() {
   if (stPlayer.audio) { stPlayer.audio.pause(); stPlayer.audio.removeAttribute('src'); }
   Object.values(stPlayer.urls).forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {}));
-  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false, parts: [], para: -1 });
+  Object.assign(stPlayer, { storyId: '', chunks: 0, index: 0, urls: {}, playing: false, loading: false, parts: [], para: -1,
+    notes: [], note: -1 });
   stPlayerMark();
 }
 
@@ -13564,6 +13727,26 @@ async function stSettings() {
   stBody.appendChild(spotRounds);
   stBody.appendChild(stEl('div', 'hsect', '模型'));
   stBody.append(...stModelPick(cfg, 'spot', save));
+
+  const noteGroup = stEl('div', 'st-group');
+  noteGroup.appendChild(stEl('h2', '', '留言'));
+  stBody.appendChild(noteGroup);
+  const noteCard = stEl('div', 'hcard');
+  const switchRow = (label, on, flip) => {
+    const row = stEl('div', 'hrow'); row.setAttribute('role', 'switch');
+    const sw = stEl('span', 'sw' + (on ? ' on' : ''));
+    row.append(stEl('span', 'tx', label), sw);
+    row.setAttribute('aria-checked', on ? 'true' : 'false');
+    row.onclick = async () => {
+      const next = !sw.classList.contains('on');
+      if (await flip(next)) { sw.classList.toggle('on', next); row.setAttribute('aria-checked', next ? 'true' : 'false'); }
+    };
+    return row;
+  };
+  noteCard.append(
+    switchRow('写完就写留言', cfg.notes_on, async next => !!(await save({ notes_on: next }))),
+    switchRow('读到时念出来', stNotesAloud(), async next => { localStorage.setItem('stNotesAloud', next ? '1' : '0'); return true; }));
+  stBody.appendChild(noteCard);
   try {
     const st = await stApi('/studio?force=1');
     studioBox.innerHTML = '';

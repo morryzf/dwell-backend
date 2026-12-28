@@ -128,6 +128,8 @@ struct StoryBookView: UIViewControllerRepresentable {
     /// 正在读的段和这段读到几分之几；没在读是 -1。
     let readingPara: Int
     let readingFraction: Double
+    /// 朗读停下来正在念的那条留言；没在念是 -1。
+    var readingNote = -1
     let onLongPress: (Int) -> Void
     let onClose: () -> Void
     let onSettings: () -> Void
@@ -141,6 +143,7 @@ struct StoryBookView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: StoryBookController, context: Context) {
         update(controller)
         controller.setReading(para: readingPara, fraction: readingFraction)
+        controller.setSpeaking(readingNote)
     }
 
     private func update(_ controller: StoryBookController) {
@@ -288,6 +291,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var language = "zh"
     private var header = StoryBookHeader()
     private var spots: [BookSpot] = []
+    private var notes: [StoryNote] = []
+    private var speakingNote = -1
+    private var noteBubble: UIHostingController<NoteBubble>?
     private var capitalStyle = CapitalStyle()
     private var insets = UIEdgeInsets.zero
     private var laidOutSize = CGSize.zero
@@ -388,6 +394,11 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         }
         if spots != self.spots {
             self.spots = spots
+            needsLayout = true
+        }
+        if story.notes != notes {
+            notes = story.notes
+            closeNote(animated: false)
             needsLayout = true
         }
         if capital != capitalStyle {
@@ -499,6 +510,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
                 runningHead: index > 0 ? header.title : nil)
             page.firstCharacter = range.length > 0 ? layout.characterIndexForGlyph(at: range.location) : 0
             page.onLongPress = { [weak self] index in self?.pressed(at: index) }
+            page.onNote = { [weak self] number, rect in self?.showNote(number, at: rect) }
+            page.speaking = speakingNote
             made.append(page)
         } while glyphEnd < total && made.count < 400
         made.forEach { $0.count = made.count }
@@ -538,7 +551,22 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         paraRanges = []
         for (i, paragraph) in texts.enumerated() {
             let start = text.length
-            text.append(NSAttributedString(string: paragraph, attributes: attributes))
+            let marks = notes.filter { $0.para == i }.sorted { $0.at < $1.at }
+            if marks.isEmpty {
+                text.append(NSAttributedString(string: paragraph, attributes: attributes))
+            } else {
+                // 留言：服务器给的位置按 Unicode 字符数（Python 的算法），在那里放一个占位，星星盖在它上面。
+                let scalars = Array(paragraph.unicodeScalars)
+                let shift = i == 0 && capital != nil ? 1 : 0
+                var from = 0
+                for note in marks {
+                    let at = min(max(note.at - shift, from), scalars.count)
+                    text.append(NSAttributedString(string: Self.string(scalars[from..<at]), attributes: attributes))
+                    text.append(BookStar.mark(note.index, zh: zh, attributes: attributes))
+                    from = at
+                }
+                text.append(NSAttributedString(string: Self.string(scalars[from...]), attributes: attributes))
+            }
             paraRanges.append(NSRange(location: start, length: text.length - start))
             if i < texts.count - 1 { text.append(NSAttributedString(string: "\n", attributes: attributes)) }
         }
@@ -566,6 +594,12 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         return capital
     }
 
+    private static func string(_ scalars: ArraySlice<Unicode.Scalar>) -> String {
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: scalars)
+        return String(view)
+    }
+
     /// 每件小物件落在 storage 里哪个字：先在它那段里找引的那几个字，找不到就按服务器给的位置。按先后排。
     private func spotAnchors() -> [(BookSpot, Int)] {
         let text = storage.string as NSString
@@ -589,6 +623,65 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         return pages.firstIndex { $0.container === container } ?? 0
     }
 
+    // MARK: 留言
+
+    func setSpeaking(_ note: Int) {
+        guard note != speakingNote else { return }
+        speakingNote = note
+        pages.forEach { $0.speaking = note }
+        if note >= 0 { closeNote() }
+    }
+
+    /// 点星星：从星星那里长出一张半透明卡片，写着留言，能听。
+    private func showNote(_ number: Int, at windowRect: CGRect) {
+        closeNote(animated: false)
+        guard let story, let note = notes.first(where: { $0.index == number }) else { return }
+        setChrome(false)
+        ballModel.expanded = false
+        let rect = view.convert(windowRect, from: nil)
+        let host = UIHostingController(rootView: NoteBubble(story: story, note: note, zh: language == "zh", dark: dark))
+        host.view.backgroundColor = .clear
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        let width = min(300, view.bounds.width - 32)
+        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let x = min(max(16, rect.midX - size.width / 2), view.bounds.width - 16 - size.width)
+        let below = rect.maxY + 8 + size.height < view.bounds.height - max(insets.bottom, 14) - 12
+        let y = below ? rect.maxY + 8 : rect.minY - 8 - size.height
+        host.view.layer.anchorPoint = CGPoint(x: min(max((rect.midX - x) / max(size.width, 1), 0), 1), y: below ? 0 : 1)
+        host.view.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        noteBubble = host
+        if UIAccessibility.isReduceMotionEnabled {
+            host.view.alpha = 0
+            UIView.animate(withDuration: 0.18) { host.view.alpha = 1 }
+        } else {
+            host.view.alpha = 0
+            host.view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+            UIView.animate(springDuration: 0.34, bounce: 0.12) {
+                host.view.alpha = 1
+                host.view.transform = .identity
+            }
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    private func closeNote(animated: Bool = true) {
+        guard let host = noteBubble else { return }
+        noteBubble = nil
+        if StoryPlayer.shared.lone?.story == storyID { StoryPlayer.shared.stopLone() }
+        let remove = {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        guard animated else { remove(); return }
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut]) {
+            host.view.alpha = 0
+            host.view.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+        } completion: { _ in remove() }
+    }
+
     // MARK: 读到哪
 
     func setReading(para: Int, fraction: Double) {
@@ -610,6 +703,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if turning || flipping { readingPage = -1; return }
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
+        closeNote()
         current = page
         anchorCharacter = pages[page].firstCharacter
         pager.setViewControllers([pages[page]], direction: direction, animated: animate)
@@ -652,6 +746,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     func pageViewController(_ controller: UIPageViewController,
                             willTransitionTo pendingViewControllers: [UIViewController]) {
+        closeNote()
         turning = true
         pendingPage = (pendingViewControllers.first as? StoryPageController)?.index
     }
@@ -677,7 +772,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if gestureRecognizer === centerTap {
             // 点在按钮、菜单、球上的，交给它们自己。
             guard let touched = touch.view else { return true }
-            return ![topBar.view, menuButton.view, menuRows.view, ball.view, panel.view]
+            // 点星星归星星（开卡片），点卡片归卡片（播放）。
+            if touched is BookStar || touched.superview is BookStar { return false }
+            return ![topBar.view, menuButton.view, menuRows.view, ball.view, panel.view, noteBubble?.view]
                 .contains { $0 != nil && touched.isDescendant(of: $0!) }
         }
         // 卷页自己的点按不用：它在第一页往前、最后一页往后（或上一页还没卷完就又点）会去要一页不存在的纸，
@@ -724,6 +821,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        if noteBubble != nil {
+            closeNote()
+            return
+        }
         let point = gesture.location(in: view)
         if !isMiddle(point) {
             // 按钮出来的时候照样能翻，翻完按钮收起。
@@ -740,6 +841,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     /// 点左右两边翻一页。第一页往前、最后一页往后、正在卷的时候都不动。
     private func flip(forward: Bool) {
         guard !turning, !flipping else { return }
+        closeNote()
         let target = current + (forward ? 1 : -1)
         guard pages.indices.contains(target) else { return }
         current = target
@@ -1046,6 +1148,13 @@ final class StoryPageController: UIViewController {
     var count = 1
     var firstCharacter = 0
     var onLongPress: ((Int) -> Void)?
+    /// 点了第几条留言的星星（星星在窗口里的位置）。
+    var onNote: ((Int, CGRect) -> Void)?
+    /// 朗读停下来正在念的那条留言：它的星星亮着。
+    var speaking = -1 {
+        didSet { stars.forEach { $0.value.speaking = $0.key == speaking } }
+    }
+    private var stars: [Int: BookStar] = [:]
 
     private let layout: NSLayoutManager
     private let geometry: PageGeometry
@@ -1123,6 +1232,8 @@ final class StoryPageController: UIViewController {
             text.addSubview(caption)
         }
 
+        addStars(to: text)
+
         let press = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
         press.minimumPressDuration = 0.52
         press.allowableMovement = 10
@@ -1143,6 +1254,30 @@ final class StoryPageController: UIViewController {
         view.addSubview(number)
 
         if let runningHead, !runningHead.isEmpty { addRunningHead(runningHead) }
+    }
+
+    /// 这页上的留言：占位那个字在哪，星星就放在哪。
+    private func addStars(to text: UITextView) {
+        guard let storage = layout.textStorage else { return }
+        let glyphs = layout.glyphRange(for: container)
+        guard glyphs.length > 0 else { return }
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        var order = 0
+        storage.enumerateAttribute(.bookNote, in: characters) { value, range, _ in
+            guard let number = value as? Int else { return }
+            let rect = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil),
+                                           in: container)
+            let star = BookStar(zh: zh, delay: Double(order) * 1.7)
+            order += 1
+            star.center = CGPoint(x: rect.midX, y: rect.midY)
+            star.speaking = number == speaking
+            star.onTap = { [weak self, weak star] in
+                guard let star else { return }
+                self?.onNote?(number, star.convert(star.bounds, to: nil))
+            }
+            text.addSubview(star)
+            stars[number] = star
+        }
     }
 
     /// 页眉：第二页起顶上一行小字写书名，两边各一道短金线（避开四角的卷草）。
@@ -1486,6 +1621,7 @@ struct ReadingSettingsSheet: View {
     @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
     @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
     @AppStorage(BookGlassLevel.key) private var glass = BookGlassLevel.standard
+    @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
     /// 这篇是中文还是英文：字号滑杆管的是这篇正在用的那种字体。
     let zh: Bool
     let onChange: () -> Void
@@ -1538,6 +1674,8 @@ struct ReadingSettingsSheet: View {
                 Toggle("书脊阴影", isOn: $gutter).padding(.top, 18).padding(.bottom, 10)
                 Divider()
                 Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
+                Divider()
+                Toggle("读到留言时念出来", isOn: $notesAloud).padding(.vertical, 10)
             }
             .font(.system(size: 16))
             .foregroundStyle(Theme.text)
@@ -1708,5 +1846,162 @@ private struct Bars: View {
         }
         if waiting { return Self.rest[i] + CGFloat(0.15 * sin(t * 2.4 + Double(i) * 0.9)) }
         return Self.rest[i]
+    }
+}
+
+
+// MARK: - 留言的星星和卡片
+
+extension NSAttributedString.Key {
+    /// 正文里留言的占位字，值是第几条留言。
+    static let bookNote = NSAttributedString.Key("DwellBookNote")
+}
+
+/// 句尾的一颗星星：隔几秒原地跳一下、转一圈（减弱动态效果时只是慢慢亮一下）；朗读念到这条留言时一直亮着。
+final class BookStar: UIView {
+    var onTap: (() -> Void)?
+    var speaking = false { didSet { if speaking != oldValue { applySpeaking() } } }
+
+    private let label = UILabel()
+    private let delay: Double
+    static func size(_ zh: Bool) -> CGFloat { zh ? 15 : 14.5 }
+
+    /// 正文里给星星留的位置：一个透明的小方块（星星本身是盖在上面的 view，才能动）。
+    static func mark(_ index: Int, zh: Bool, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let side = size(zh)
+        let blank = UIGraphicsImageRenderer(size: CGSize(width: side + 4, height: side)).image { _ in }
+        let attachment = NSTextAttachment()
+        attachment.image = blank
+        attachment.bounds = CGRect(x: 0, y: -2, width: side + 4, height: side)
+        let mark = NSMutableAttributedString(attachment: attachment)
+        var keep = attributes
+        keep[.bookNote] = index
+        mark.addAttributes(keep, range: NSRange(location: 0, length: mark.length))
+        return mark
+    }
+
+    init(zh: Bool, delay: Double) {
+        self.delay = delay
+        super.init(frame: CGRect(x: 0, y: 0, width: 34, height: 34))
+        label.text = "✨"
+        label.font = .systemFont(ofSize: Self.size(zh) - 1)
+        label.textAlignment = .center
+        label.frame = bounds
+        label.isUserInteractionEnabled = false
+        addSubview(label)
+        isAccessibilityElement = true
+        accessibilityLabel = "留言"
+        accessibilityTraits = .button
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tap() {
+        UIView.animate(withDuration: 0.1, animations: { self.label.transform = CGAffineTransform(scaleX: 0.86, y: 0.86) }) { _ in
+            UIView.animate(springDuration: 0.3, bounce: 0.3) { self.label.transform = .identity }
+        }
+        onTap?()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        if label.layer.animation(forKey: "idle") == nil { addIdle() }
+        applySpeaking()
+    }
+
+    private func addIdle() {
+        let cycle = 5.6
+        let group = CAAnimationGroup()
+        group.duration = cycle
+        group.repeatCount = .infinity
+        group.beginTime = CACurrentMediaTime() + delay
+        group.isRemovedOnCompletion = false
+        if UIAccessibility.isReduceMotionEnabled {
+            let glow = CAKeyframeAnimation(keyPath: "opacity")
+            glow.values = [0.7, 1, 0.7]
+            glow.keyTimes = [0, 0.5, 1]
+            glow.duration = cycle
+            group.animations = [glow]
+        } else {
+            let times: [NSNumber] = [0, 0.84, 0.89, 0.94, 0.97, 1]
+            let ease = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            let line = CAMediaTimingFunction(name: .linear)
+            let spin = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+            spin.values = [0, 0, 200.0 * .pi / 180, 2 * Double.pi, 2 * Double.pi, 2 * Double.pi]
+            spin.keyTimes = times
+            spin.timingFunctions = [line, ease, ease, line, line]
+            spin.duration = cycle
+            let hop = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            hop.values = [0, 0, -5, 0, -1.5, 0]
+            hop.keyTimes = times
+            hop.timingFunctions = [line, ease, ease, ease, ease]
+            hop.duration = cycle
+            group.animations = [spin, hop]
+        }
+        label.layer.add(group, forKey: "idle")
+    }
+
+    private func applySpeaking() {
+        label.layer.removeAnimation(forKey: "speak")
+        layer.shadowOpacity = 0
+        guard speaking else { return }
+        layer.shadowColor = UIColor(Theme.accent).cgColor
+        layer.shadowRadius = 7
+        layer.shadowOffset = .zero
+        let pulse = CABasicAnimation(keyPath: "shadowOpacity")
+        pulse.fromValue = 0.2
+        pulse.toValue = 0.9
+        pulse.duration = 0.8
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        layer.shadowOpacity = 0.55
+        layer.add(pulse, forKey: "speak")
+    }
+}
+
+/// 点开星星出来的卡片：他的留言，右边能听。
+struct NoteBubble: View {
+    let story: Story
+    let note: StoryNote
+    let zh: Bool
+    let dark: Bool
+    @ObservedObject private var player = StoryPlayer.shared
+
+    private var mine: Bool { player.lone?.story == story.id && player.lone?.index == note.index }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        HStack(alignment: .top, spacing: 10) {
+            Text(note.note)
+                .font(Font(BookStyle.body(zh).withSize(zh ? 15.5 : 16.5) as CTFont))
+                .lineSpacing(3)
+                .foregroundStyle(Color(BookStyle.ink(dark)))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                player.toggleLone(story, index: note.index)
+            } label: {
+                Group {
+                    if mine && player.loneLoading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: mine ? "pause.fill" : "play.fill").font(.system(size: 12, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(Color(BookStyle.ink(dark)))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Theme.accent.opacity(dark ? 0.35 : 0.3)))
+            }
+            .buttonStyle(SoftPressStyle())
+            .accessibilityLabel(mine ? "停" : "听")
+        }
+        .padding(.vertical, 11)
+        .padding(.leading, 14)
+        .padding(.trailing, 11)
+        .frame(maxWidth: 300, alignment: .leading)
+        .background(shape.fill(Color(BookStyle.paper(dark)).opacity(0.45)))
+        .background(BookGlass(shape: shape))
     }
 }

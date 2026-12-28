@@ -5643,6 +5643,7 @@ async def _story_run(story_id: str) -> None:
                                  outline=outline["outline"], headpiece=outline["headpiece"])
             body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
             stories.story_update(story_id, body=body, status="done")
+            _story_notes_maybe(story_id)
             await _story_spots_maybe(story_id)
             await _story_paint_maybe(story_id)
         except asyncio.CancelledError:
@@ -5657,6 +5658,154 @@ def _story_start(story_id: str) -> None:
     task = asyncio.create_task(_story_run(story_id))
     _story_tasks[story_id] = task
     task.add_done_callback(lambda _t, key=story_id: _story_tasks.pop(key, None))
+
+
+# ---------------------------------------------------------------- 留言
+
+# 故事写完，他像在床边读书那样，挑两三处停下来跟 Morry 说一两句。用写故事那间聊天的模型和同一份上下文
+# （锁着的日记本来就不在里面），一次问完；服务器核对引的句子、挪到句末、隔开。
+_note_tasks: dict[str, asyncio.Task] = {}
+NOTE_TOKENS = 1500
+NOTE_STORY_CHARS = 16000
+NOTE_ASK = """Here is the story you just told:
+
+{title}
+
+{body}
+
+Now imagine reading it aloud at Morry's bedside. Choose {count} places where you'd stop for a moment and say something to them quietly, then go back to reading.
+
+- An aside is one or two short sentences spoken to Morry, in the story's language, {length}. Something you'd really say while reading to someone you love: a thought about a character, a link to something of yours and theirs, a small tease, a warm wish. Not a summary, not a question that needs an answer, nothing that wakes them up.
+- Put each one right after a sentence that earns it. Not in the first paragraph; spread them through the story. The last one can come near the end.
+- quote: the last few words of that sentence, copied exactly, character for character, from the story, ending with its final punctuation. For a Chinese story 4 to 16 characters; for English 3 to 10 words.
+- note: the aside itself, in plain words. It will be read aloud: no asterisks, actions, brackets or emoji.
+
+Reply with JSON only, no other text: {{"notes": [{{"quote": "...", "note": "..."}}]}}"""
+NOTE_LENGTH = {"zh": "under 50 Chinese characters", "en": "under 30 words"}
+
+
+def _note_json(raw: str) -> list:
+    text = str(raw or "")
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        data = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except json.JSONDecodeError:
+        data = None
+    notes = data.get("notes") if isinstance(data, dict) else None
+    if not isinstance(notes, list):
+        raise ValueError("写留言的时候他没有交回能读的清单")
+    return notes
+
+
+async def _story_notes(story_id: str) -> None:
+    story = stories.story_get(story_id)
+    if not story or story["status"] != "done":
+        if story:
+            stories.story_update(story_id, notes_status="", notes_error="")
+        return
+    stories.story_update(story_id, notes_status="writing", notes_error="")
+    try:
+        selection, provider, _chat_id = _story_model()
+        language = stories.normalize_language(story["language"])
+        plan = _story_context(stories.normalize_context(story["context"]), language, int(story["minutes"]),
+                              story.get("slip_text") or "", exclude_id=story_id)
+        if not plan["ok"]:
+            raise ValueError(plan["detail"])
+        body = story.get("body") or ""
+        if len(body) > NOTE_STORY_CHARS:
+            body = body[:NOTE_STORY_CHARS] + "\n……"
+        ask = NOTE_ASK.format(title=story.get("title") or "", body=body, length=NOTE_LENGTH[language],
+                              count=stories.note_target(story.get("body") or "", language))
+        messages = plan["system"] + [{"role": "user", "content": plan["user"] + "\n\n" + ask}]
+        parts: list[str] = []
+        async for event in stream_chat(provider, selection["model_id"], messages, None, max_tokens=NOTE_TOKENS,
+                                       reasoning_effort=selection.get("reasoning_effort"),
+                                       thinking_enabled=bool(selection.get("show_thinking", 1))):
+            if event.get("type") == "text":
+                parts.append(str(event.get("text") or ""))
+            elif event.get("type") == "reset":
+                parts.clear()
+        raw = "".join(parts).strip()
+        if raw.startswith(STORY_ERROR_PREFIXES):
+            raise RuntimeError(raw[:300])
+        items = stories.pick_notes(story.get("body") or "", language, _note_json(raw))
+        stories.notes_replace(story_id, items)
+        for old in _story_audio_dir(story_id).glob("note-*.mp3"):
+            old.unlink(missing_ok=True)
+        stories.story_update(story_id, notes_status="done", notes_error="" if items else "没找到能停下来的地方")
+    except asyncio.CancelledError:
+        stories.story_update(story_id, notes_status="error", notes_error="写到一半停下了")
+        raise
+    except Exception as exc:
+        stories.story_update(story_id, notes_status="error", notes_error=str(exc)[:300])
+        _log_failure("story-note", exc, chat_id=_story_chat_id())
+
+
+def _story_notes_start(story_id: str) -> None:
+    stories.story_update(story_id, notes_status="queued", notes_error="")
+    task = asyncio.create_task(_story_notes(story_id))
+    _note_tasks[story_id] = task
+    task.add_done_callback(lambda _t, key=story_id: _note_tasks.pop(key, None))
+
+
+def _story_notes_maybe(story_id: str) -> None:
+    if stories.config()["notes_on"]:
+        _story_notes_start(story_id)
+
+
+@app.post("/api/stories/{story_id}/notes", dependencies=authed)
+async def stories_notes_rewrite(story_id: str):
+    """补写或重写这篇的留言。"""
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story["status"] != "done":
+        raise HTTPException(409, "故事写完才能写留言")
+    if story.get("notes_status") in stories.NOTES_ACTIVE:
+        raise HTTPException(409, "留言已经在写了")
+    _story_notes_start(story_id)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.delete("/api/stories/{story_id}/notes", dependencies=authed)
+async def stories_notes_clear(story_id: str):
+    story = stories.story_get(story_id)
+    if not story:
+        raise HTTPException(404, "没有这篇故事")
+    if story.get("notes_status") in stories.NOTES_ACTIVE:
+        raise HTTPException(409, "留言还在写")
+    stories.notes_replace(story_id, [])
+    stories.story_update(story_id, notes_status="", notes_error="")
+    for old in _story_audio_dir(story_id).glob("note-*.mp3"):
+        old.unlink(missing_ok=True)
+    return {"ok": True, "item": stories.story_get(story_id)}
+
+
+@app.get("/api/stories/{story_id}/notes/{index}/audio", dependencies=authed)
+async def stories_note_audio(story_id: str, index: int):
+    story, _chunks, cfg = _story_audio_parts(story_id)
+    note = next((n for n in story.get("notes") or [] if n["index"] == index), None)
+    if not note:
+        raise HTTPException(404, "没有这条留言")
+    spoken = note["note"]
+    signature = _tts_tag_signature(cfg)
+    key = hashlib.sha256("\0".join([cfg["voice_id"], cfg["model_id"], spoken, signature]).encode("utf-8")).hexdigest()[:16]
+    path = _story_audio_dir(story["id"]) / f"note-{index:02d}-{key}.mp3"
+    if not path.exists():
+        if signature:
+            paras = stories.paragraphs(story.get("body") or "")
+            before = paras[note["para"]][:note["at"]] if note["para"] < len(paras) else ""
+            spoken = await _tts_tag(cfg, spoken, "aside", before=before)
+        await _tts_render(cfg, spoken, path)
+        for old in path.parent.glob(f"note-{index:02d}-*.mp3"):
+            if old != path:
+                old.unlink(missing_ok=True)
+    try:
+        path.touch()
+    except OSError:
+        pass
+    return FileResponse(path, media_type="audio/mpeg", filename=f"story-note-{index + 1}.mp3",
+                        headers={"Cache-Control": "private, no-store"})
 
 
 def _story_books() -> list[dict]:
@@ -5848,7 +5997,7 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
     cfg = _tts_config(db.DEFAULT_ASSISTANT)
     if not cfg.get("voice_id") or not cfg.get("model_id"):
         raise HTTPException(409, "请先在朗读设置里选好音色和模型")
-    chunks = stories.audio_chunks(story["body"])
+    chunks = stories.audio_chunks(story["body"], stories.note_cuts(story))
     if not chunks:
         raise HTTPException(422, "这篇没有可朗读的文字")
     return story, chunks, cfg
@@ -5857,9 +6006,11 @@ def _story_audio_parts(story_id: str) -> tuple[dict, list[str], dict]:
 @app.get("/api/stories/{story_id}/audio", dependencies=authed)
 async def stories_audio_info(story_id: str):
     story, chunks, _ = _story_audio_parts(story_id)
-    layout = stories.audio_layout(story["body"])
+    layout = stories.audio_layout(story["body"], stories.note_cuts(story))
     return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks],
-            "parts": [chunk["parts"] for chunk in layout]}
+            "parts": [chunk["parts"] for chunk in layout],
+            # 念完第几段停下来念哪条留言（没有就是 null）
+            "notes": [chunk.get("note") for chunk in layout]}
 
 
 @app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)

@@ -56,6 +56,16 @@ SPOT_UNIT = {"zh": 800, "en": 400}
 SPOT_MAX = 4
 # 开头这么多字符里不放（第一页是标题和版头），两件之间至少隔这么多字符（大约一页）。
 SPOT_SKIP = {"zh": 260, "en": 700}
+# 留言：故事写完，他挑两三处句尾停下来说一两句。短的两条、长的三条；第一段不放，两条之间隔开。
+NOTE_MAX = 3
+NOTE_LONG = {"zh": 1500, "en": 700}
+NOTE_GAP = {"zh": 250, "en": 1000}
+NOTE_CHARS = {"zh": 90, "en": 320}
+NOTE_QUOTE_CHARS = 120
+NOTES_ACTIVE = ("queued", "writing")
+NOTE_COLUMNS = {"notes_status": "TEXT NOT NULL DEFAULT ''", "notes_error": "TEXT NOT NULL DEFAULT ''"}
+# 句子在哪里结束：中文的句号叹号问号省略号（连着后面的引号括号），英文的 .!? 后面跟空白或段尾。
+SENTENCE_END = re.compile(r'(?:[。！？!?…]+|\.+(?=["”’\')\]]*(?:\s|$)))["”’」』）)\]]*')
 SPOT_GAP = {"zh": 420, "en": 1200}
 SPOT_NAME_CHARS = 40
 SPOT_QUOTE_CHARS = 80
@@ -106,6 +116,17 @@ CREATE TABLE IF NOT EXISTS stories (
 );
 CREATE INDEX IF NOT EXISTS ix_stories_made ON stories(made DESC);
 
+CREATE TABLE IF NOT EXISTS story_notes (
+    story_id  TEXT NOT NULL,
+    idx       INTEGER NOT NULL,
+    quote     TEXT NOT NULL DEFAULT '',
+    note      TEXT NOT NULL DEFAULT '',
+    para      INTEGER NOT NULL DEFAULT 0,
+    at        INTEGER NOT NULL DEFAULT 0,
+    updated   INTEGER NOT NULL,
+    PRIMARY KEY (story_id, idx)
+);
+
 CREATE TABLE IF NOT EXISTS story_spots (
     story_id  TEXT NOT NULL,
     idx       INTEGER NOT NULL,
@@ -146,7 +167,7 @@ def init_db() -> None:
     with db.conn() as cx:
         cx.executescript(SCHEMA)
         have = {row[1] for row in cx.execute("PRAGMA table_info(stories)")}
-        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS}.items():
+        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS, **NOTE_COLUMNS}.items():
             if column not in have:
                 cx.execute(f"ALTER TABLE stories ADD COLUMN {column} {kind}")
         now = int(time.time())
@@ -156,6 +177,8 @@ def init_db() -> None:
                    "WHERE art_status IN ('queued','painting')", (now,))
         cx.execute("UPDATE stories SET spots_status='error', spots_error='画到一半服务重启了，按重画再来', updated=? "
                    "WHERE spots_status IN ('queued','picking','drawing')", (now,))
+        cx.execute("UPDATE stories SET notes_status='error', notes_error='写到一半服务重启了，按重写再来', updated=? "
+                   "WHERE notes_status IN ('queued','writing')", (now,))
         cx.execute("UPDATE story_spots SET status='error', error='画到一半服务重启了', updated=? "
                    "WHERE status IN ('queued','drawing')", (now,))
 
@@ -243,6 +266,7 @@ def config() -> dict:
         "paint_rounds_range": list(PAINT_ROUNDS_RANGE),
         **_paint_model(),
         "spots_on": db.setting_get("story_spots_on", "1") != "0",
+        "notes_on": db.setting_get("story_notes_on", "1") != "0",
         "spot_rounds": _int_setting("story_spot_rounds", DEFAULT_SPOT_ROUNDS, *SPOT_ROUNDS_RANGE),
         "spot_rounds_range": list(SPOT_ROUNDS_RANGE),
         **_spot_model(),
@@ -327,6 +351,8 @@ def set_config(payload: dict) -> dict:
         db.setting_set("story_spot_rounds", str(rounds))
     if "spots_on" in payload:
         db.setting_set("story_spots_on", "1" if payload["spots_on"] else "0")
+    if "notes_on" in payload:
+        db.setting_set("story_notes_on", "1" if payload["notes_on"] else "0")
     if "paint_rounds" in payload:
         try:
             rounds = int(payload["paint_rounds"])
@@ -452,6 +478,7 @@ def _story_row(row, full: bool = True) -> dict:
             item.pop(key, None)
     else:
         item["spots"] = spot_list(item["id"])
+        item["notes"] = note_list(item["id"])
     return item
 
 
@@ -490,7 +517,7 @@ def story_create(slip: dict | None, language: str, context: dict, minutes: int) 
 
 STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
                 "art_status", "art_stage", "art_error", "art_note", "art_version", "art_round", "art_rounds",
-                "spots_status", "spots_error"}
+                "spots_status", "spots_error", "notes_status", "notes_error"}
 
 
 def story_update(story_id: str, **fields) -> None:
@@ -509,7 +536,8 @@ def story_update(story_id: str, **fields) -> None:
 def story_delete(story_id: str) -> bool:
     """删一篇：用过的那张纸条一起删掉（它已经讲过了，不放回箱子里）。"""
     with db.conn() as cx:
-        row = cx.execute("SELECT status,art_status,spots_status FROM stories WHERE id=?", (story_id,)).fetchone()
+        row = cx.execute("SELECT status,art_status,spots_status,notes_status FROM stories WHERE id=?",
+                         (story_id,)).fetchone()
         if not row:
             return False
         if row["status"] in ACTIVE:
@@ -518,8 +546,11 @@ def story_delete(story_id: str) -> bool:
             raise ValueError("版头还在画，画完再删")
         if row["spots_status"] in ("picking", "drawing"):
             raise ValueError("小物件还在画，画完再删")
+        if row["notes_status"] == "writing":
+            raise ValueError("留言还在写，写完再删")
         cx.execute("DELETE FROM story_slips WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM story_spots WHERE story_id=?", (story_id,))
+        cx.execute("DELETE FROM story_notes WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM stories WHERE id=?", (story_id,))
     return True
 
@@ -532,8 +563,9 @@ def story_reset(story_id: str) -> dict:
     if story["status"] in ACTIVE:
         raise ValueError("这篇还在写")
     story_update(story_id, title="", synopsis="", outline="", headpiece="", body="", status="queued",
-                 error="", report={}, spots_status="", spots_error="")
+                 error="", report={}, spots_status="", spots_error="", notes_status="", notes_error="")
     spots_replace(story_id, [])
+    notes_replace(story_id, [])
     return story_get(story_id)
 
 
@@ -763,6 +795,86 @@ def spots_drawing() -> dict | None:
     return dict(row) if row else None
 
 
+# ---------------------------------------------------------------- 留言
+
+def note_target(body: str, language: str) -> int:
+    language = normalize_language(language)
+    return 3 if spot_text_length(body, language) >= NOTE_LONG[language] else 2
+
+
+def _sentence_end(para: str, start: int, end: int) -> int:
+    """引的那几个字从 start 到 end；留言放在这句话说完的地方（句末标点和后面的引号之后）。"""
+    for match in SENTENCE_END.finditer(para, start):
+        if match.end() >= end:
+            return match.end()
+    return len(para)
+
+
+def pick_notes(body: str, language: str, items) -> list[dict]:
+    """他交回来的 [{quote, note}]，服务器核一遍：引的话要在正文里（第一段不算），挪到那句话结尾；
+    同一处只留一条，两条之间隔开，最多 note_target 条。返回按先后排好的 [{quote, note, para, at}]：
+    at 是这段里第几个字后面放星星。"""
+    language = normalize_language(language)
+    paras = paragraphs(body)
+    starts, total = [], 0
+    for para in paras:
+        starts.append(total)
+        total += len(para) + 1
+    candidates: list[dict] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        quote = " ".join(str(item.get("quote") or "").split())[:NOTE_QUOTE_CHARS]
+        # 要念出来的：星号里的动作、中括号、零散的星号都去掉。
+        note = re.sub(r"\*[^*]*\*|\[[^\]]*\]|[*\[\]]", "", str(item.get("note") or ""))
+        note = " ".join(note.split())[:NOTE_CHARS[language]].strip()
+        if len(quote) < 2 or not note:
+            continue
+        for index, para in enumerate(paras[1:], start=1):
+            hay, pin = (para, quote) if language == "zh" else (para.casefold(), quote.casefold())
+            at = hay.find(pin)
+            if at < 0:
+                continue
+            end = _sentence_end(para, at, at + len(quote))
+            candidates.append({"note": note, "para": index, "at": end, "offset": starts[index] + end,
+                               "quote": para[max(at, end - NOTE_QUOTE_CHARS):end]})
+            break
+    candidates.sort(key=lambda item: item["offset"])
+    kept: list[dict] = []
+    last = -10 ** 9
+    for item in candidates:
+        if item["offset"] - last < NOTE_GAP[language]:
+            continue
+        last = item["offset"]
+        kept.append(item)
+        if len(kept) >= note_target(body, language):
+            break
+    for item in kept:
+        item.pop("offset")
+    return kept
+
+
+def note_list(story_id: str) -> list[dict]:
+    with db.conn() as cx:
+        rows = cx.execute("SELECT idx,quote,note,para,at FROM story_notes WHERE story_id=? ORDER BY idx",
+                          (story_id,)).fetchall()
+    return [{"index": r["idx"], "quote": r["quote"], "note": r["note"], "para": r["para"], "at": r["at"]} for r in rows]
+
+
+def notes_replace(story_id: str, items: list[dict]) -> None:
+    now = int(time.time())
+    with db.conn() as cx:
+        cx.execute("DELETE FROM story_notes WHERE story_id=?", (story_id,))
+        for index, item in enumerate(items):
+            cx.execute("INSERT INTO story_notes (story_id,idx,quote,note,para,at,updated) VALUES (?,?,?,?,?,?,?)",
+                       (story_id, index, item["quote"], item["note"], int(item["para"]), int(item["at"]), now))
+
+
+def note_cuts(story: dict) -> list[tuple[int, int, int]]:
+    """朗读在哪几处停下来念留言：[(第几段, 这段第几个字后面, 第几条留言)]。"""
+    return [(int(n["para"]), int(n["at"]), int(n["index"])) for n in story.get("notes") or []]
+
+
 # ---------------------------------------------------------------- 朗读
 
 def paragraphs(body: str) -> list[str]:
@@ -770,33 +882,49 @@ def paragraphs(body: str) -> list[str]:
     return [p.strip() for p in re.split(r"\n\s*\n|\n", body or "") if p.strip()]
 
 
-def audio_layout(body: str) -> list[dict]:
+def audio_layout(body: str, cuts=()) -> list[dict]:
     """把正文切成朗读用的几段：按自然段拼，第一段短一点，每段不超过上限。
 
     每段带着 parts：[[第几个自然段, 在这段音频文字里从第几个字起, 多长], ...]，
     网页按播放进度估算读到哪个自然段、长按从哪个自然段开始读，都靠它。
+    cuts 是留言的位置（note_cuts）：读到那里这一段就结束，段上记着 note（念完这段念第几条留言）。
     """
-    pieces: list[tuple[int, str]] = []
-    for index, para in enumerate(paragraphs(body)):
-        while len(para) > AUDIO_CHUNK_CHARS:
-            cut = max(para.rfind(mark, 0, AUDIO_CHUNK_CHARS) for mark in ("。", "！", "？", ". ", "! ", "? ", "，", ", "))
-            cut = cut + 1 if cut > AUDIO_CHUNK_CHARS // 3 else AUDIO_CHUNK_CHARS
-            pieces.append((index, para[:cut].strip()))
-            para = para[cut:].strip()
-        if para:
-            pieces.append((index, para))
+    stops: dict[int, list[tuple[int, int]]] = {}
+    for para_index, at, note in cuts:
+        stops.setdefault(int(para_index), []).append((int(at), int(note)))
+    pieces: list[tuple[int, str, int | None]] = []
+    for index, whole in enumerate(paragraphs(body)):
+        segments, begin = [], 0
+        for at, note in sorted(stops.get(index, [])):
+            if begin < at <= len(whole):
+                segments.append((whole[begin:at], note))
+                begin = at
+        segments.append((whole[begin:], None))
+        for para, note in segments:
+            para = para.strip()
+            while len(para) > AUDIO_CHUNK_CHARS:
+                cut = max(para.rfind(mark, 0, AUDIO_CHUNK_CHARS) for mark in ("。", "！", "？", ". ", "! ", "? ", "，", ", "))
+                cut = cut + 1 if cut > AUDIO_CHUNK_CHARS // 3 else AUDIO_CHUNK_CHARS
+                pieces.append((index, para[:cut].strip(), None))
+                para = para[cut:].strip()
+            if para:
+                pieces.append((index, para, note))
+            elif note is not None and pieces:
+                pieces[-1] = (pieces[-1][0], pieces[-1][1], note)
     chunks: list[dict] = []
-    for index, piece in pieces:
+    for index, piece, note in pieces:
         # 正在拼的是第一段，就按短的上限拼。
         limit = AUDIO_FIRST_CHUNK_CHARS if len(chunks) == 1 else AUDIO_CHUNK_CHARS
-        if chunks and len(chunks[-1]["text"]) + 1 + len(piece) <= limit:
+        if chunks and "note" not in chunks[-1] and len(chunks[-1]["text"]) + 1 + len(piece) <= limit:
             last = chunks[-1]
             last["parts"].append([index, len(last["text"]) + 1, len(piece)])
             last["text"] = last["text"] + "\n" + piece
         else:
             chunks.append({"text": piece, "parts": [[index, 0, len(piece)]]})
+        if note is not None:
+            chunks[-1]["note"] = note
     return chunks
 
 
-def audio_chunks(body: str) -> list[str]:
-    return [chunk["text"] for chunk in audio_layout(body)]
+def audio_chunks(body: str, cuts=()) -> list[str]:
+    return [chunk["text"] for chunk in audio_layout(body, cuts)]

@@ -88,6 +88,21 @@ struct StorySpot: Identifiable, Equatable {
     var drawn: Bool { version > 0 && width > 0 && height > 0 }
 }
 
+/// 留言：他在这段第 at 个字后面停下来说的一两句。
+struct StoryNote: Equatable, Hashable {
+    let index: Int
+    let note: String
+    let para: Int
+    let at: Int
+
+    init(json: [String: Any]) {
+        index = (json["index"] as? NSNumber)?.intValue ?? 0
+        note = json["note"] as? String ?? ""
+        para = (json["para"] as? NSNumber)?.intValue ?? 0
+        at = (json["at"] as? NSNumber)?.intValue ?? 0
+    }
+}
+
 struct Story: Identifiable, Equatable {
     let id: String
     var title: String
@@ -112,6 +127,9 @@ struct Story: Identifiable, Equatable {
     var spots: [StorySpot]
     var spotsStatus: String
     var spotsError: String
+    var notes: [StoryNote]
+    var notesStatus: String
+    var notesError: String
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? ""
@@ -137,6 +155,9 @@ struct Story: Identifiable, Equatable {
         spots = (json["spots"] as? [[String: Any]] ?? []).map(StorySpot.init)
         spotsStatus = json["spots_status"] as? String ?? ""
         spotsError = json["spots_error"] as? String ?? ""
+        notes = (json["notes"] as? [[String: Any]] ?? []).map(StoryNote.init)
+        notesStatus = json["notes_status"] as? String ?? ""
+        notesError = json["notes_error"] as? String ?? ""
     }
 
     static func == (a: Story, b: Story) -> Bool {
@@ -144,11 +165,13 @@ struct Story: Identifiable, Equatable {
             && a.artStage == b.artStage && a.artVersion == b.artVersion && a.artRound == b.artRound
             && a.artError == b.artError && a.artNote == b.artNote && a.artRevisable == b.artRevisable
             && a.spots == b.spots && a.spotsStatus == b.spotsStatus && a.spotsError == b.spotsError
+            && a.notes == b.notes && a.notesStatus == b.notesStatus && a.notesError == b.notesError
     }
 
     var isBusy: Bool { ["queued", "outlining", "writing"].contains(status) }
     var isPainting: Bool { ["queued", "painting"].contains(artStatus) }
     var isDrawingSpots: Bool { ["queued", "picking", "drawing"].contains(spotsStatus) }
+    var isWritingNotes: Bool { ["queued", "writing"].contains(notesStatus) }
 
     /// 小物件画着的时候，书的第一页图下面那一行（跟版头的那行接在一起）。
     var spotsProgressText: String {
@@ -231,6 +254,7 @@ struct StoryConfig {
     var paintModelID = ""
     var paintEffort = ""
     var spotsOn = true
+    var notesOn = true
     var spotRounds = 1
     var spotRoundsRange = [0, 3]
     var spotProviderID = ""
@@ -261,6 +285,7 @@ struct StoryConfig {
         paintModelID = json["paint_model_id"] as? String ?? ""
         paintEffort = json["paint_effort"] as? String ?? ""
         spotsOn = json["spots_on"] as? Bool ?? true
+        notesOn = json["notes_on"] as? Bool ?? true
         spotRounds = (json["spot_rounds"] as? NSNumber)?.intValue ?? 1
         spotRoundsRange = (json["spot_rounds_range"] as? [NSNumber])?.map(\.intValue) ?? spotRoundsRange
         spotProviderID = json["spot_provider_id"] as? String ?? ""
@@ -381,6 +406,19 @@ enum StoryAPI {
         try await api.data("api/stories/\(id)/spots/\(index)", query: ["v": String(version), "side": night ? "night" : "day"])
     }
 
+    static func rewriteNotes(_ id: String) async throws {
+        _ = try await api.request("POST", "api/stories/\(id)/notes", body: [:])
+    }
+
+    static func clearNotes(_ id: String) async throws {
+        _ = try await api.request("DELETE", "api/stories/\(id)/notes")
+    }
+
+    /// 一条留言的语音（用他的声音、加了语气）。
+    static func noteAudio(_ id: String, index: Int) async throws -> Data {
+        try await api.data("api/stories/\(id)/notes/\(index)/audio")
+    }
+
     static func redrawSpots(_ id: String) async throws {
         _ = try await api.request("POST", "api/stories/\(id)/spots", body: [:])
     }
@@ -426,10 +464,12 @@ enum StoryAPI {
     }
 
     /// 朗读分几段、每段管哪几个自然段（[[段号, 从第几个字, 多长], …]）。
-    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]]) {
+    /// notes：念完第几段停下来念哪条留言（nil 是没有）。
+    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]], notes: [Int?]) {
         let json = try await api.request("GET", "api/stories/\(id)/audio")
         let parts = (json["parts"] as? [[[NSNumber]]] ?? []).map { $0.map { $0.map(\.intValue) } }
-        return ((json["chunks"] as? NSNumber)?.intValue ?? 0, (json["chars"] as? [NSNumber] ?? []).map(\.intValue), parts)
+        let notes = (json["notes"] as? [Any] ?? []).map { ($0 as? NSNumber)?.intValue }
+        return ((json["chunks"] as? NSNumber)?.intValue ?? 0, (json["chars"] as? [NSNumber] ?? []).map(\.intValue), parts, notes)
     }
 
     static func audioChunk(_ id: String, index: Int) async throws -> Data {
