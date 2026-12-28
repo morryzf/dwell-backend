@@ -96,7 +96,7 @@ struct ServerPage: View {
         .modifier(SheetListStyle())
         .navigationTitle("服务器")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load(fetch: true) }
+        .refreshable { _ = await load(fetch: true) }
         .task {
             await load(fetch: true)
             if running { await watch() }
@@ -117,7 +117,7 @@ struct ServerPage: View {
             let json = try await API.shared.request("GET", "api/server", query: fetch ? ["fetch": "1"] : [:], timeout: 40)
             commit = Commit(json["commit"])
             branch = json["branch"] as? String ?? ""
-            pending = (json["pending"] as? [Any] ?? []).compactMap(Commit.init)
+            pending = (json["pending"] as? [Any] ?? []).compactMap { Commit($0) }
             pendingCount = json["pending_count"] as? Int ?? pending.count
             fetchError = json["fetch_error"] as? String ?? ""
             log = json["log"] as? String ?? ""
