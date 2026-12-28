@@ -195,6 +195,8 @@ enum BookStyle {
     static func theEnd(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(23) : font("EBGaramond-Italic", 25, italic: true) }
     static let fleuron = font("EBGaramond-Regular", 16)
     static let pageNumber = font("IM_FELL_English_Roman", 13)
+    /// 页眉的书名。
+    static func runningHead(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(11.5) : font("IM_FELL_English_SC", 12) }
 
     private static func font(_ name: String, _ size: CGFloat, italic: Bool = false) -> UIFont {
         if let font = UIFont(name: name, size: size) { return font }
@@ -483,7 +485,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             let page = StoryPageController(
                 index: index, container: container, layout: layout, geometry: geometry, dark: dark,
                 header: index == 0 ? headerView : nil, headerSpace: index == 0 ? (firstHeight > 0 ? headerSpace : geometry.text.height) : 0,
-                capital: index == capPage ? capital : nil, capSize: capSize, zh: zh, spot: placed)
+                capital: index == capPage ? capital : nil, capSize: capSize, zh: zh, spot: placed,
+                runningHead: index > 0 ? header.title : nil)
             page.firstCharacter = range.length > 0 ? layout.characterIndexForGlyph(at: range.location) : 0
             page.onLongPress = { [weak self] index in self?.pressed(at: index) }
             made.append(page)
@@ -1019,7 +1022,8 @@ struct PageGeometry {
         let top = max(insets.top, 20) + 2
         let bottom = max(insets.bottom, 14) + 2
         frame = CGRect(x: 12, y: top, width: size.width - 24, height: size.height - top - bottom)
-        text = frame.inset(by: UIEdgeInsets(top: 24, left: 24, bottom: 44, right: 24))
+        // 上面留出页眉那一行。
+        text = frame.inset(by: UIEdgeInsets(top: 34, left: 24, bottom: 44, right: 24))
     }
 }
 
@@ -1042,10 +1046,12 @@ final class StoryPageController: UIViewController {
     private let capSize: CGFloat
     private let zh: Bool
     private let spot: PlacedSpot?
+    private let runningHead: String?
     private var textView: UITextView?
 
     init(index: Int, container: NSTextContainer, layout: NSLayoutManager, geometry: PageGeometry, dark: Bool,
-         header: UIView?, headerSpace: CGFloat, capital: String?, capSize: CGFloat, zh: Bool, spot: PlacedSpot? = nil) {
+         header: UIView?, headerSpace: CGFloat, capital: String?, capSize: CGFloat, zh: Bool, spot: PlacedSpot? = nil,
+         runningHead: String? = nil) {
         self.index = index
         self.container = container
         self.layout = layout
@@ -1057,6 +1063,7 @@ final class StoryPageController: UIViewController {
         self.capSize = capSize
         self.zh = zh
         self.spot = spot
+        self.runningHead = runningHead
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1108,13 +1115,45 @@ final class StoryPageController: UIViewController {
         press.allowableMovement = 10
         text.addGestureRecognizer(press)
 
+        // 页码两边一对花：❧ 3 ☙
         let number = UILabel()
-        number.text = "\(index + 1)"
-        number.font = BookStyle.pageNumber
-        number.textColor = BookStyle.meta(dark)
+        let ornament: [NSAttributedString.Key: Any] = [.font: BookStyle.fleuron.withSize(13), .foregroundColor: BookStyle.gold(dark)]
+        let digits = NSMutableAttributedString(string: "❧", attributes: ornament)
+        digits.append(NSAttributedString(string: "  \(index + 1)  ", attributes: [
+            .font: BookStyle.pageNumber, .foregroundColor: BookStyle.meta(dark) as UIColor,
+        ]))
+        digits.append(NSAttributedString(string: "☙", attributes: ornament))
+        number.attributedText = digits
         number.textAlignment = .center
+        number.isAccessibilityElement = false
         number.frame = CGRect(x: geometry.frame.minX, y: geometry.frame.maxY - 30, width: geometry.frame.width, height: 16)
         view.addSubview(number)
+
+        if let runningHead, !runningHead.isEmpty { addRunningHead(runningHead) }
+    }
+
+    /// 页眉：第二页起顶上一行小字写书名，两边各一道短金线（避开四角的卷草）。
+    private func addRunningHead(_ title: String) {
+        let frame = geometry.frame
+        let label = UILabel()
+        label.attributedText = NSAttributedString(string: zh ? title : title.uppercased(), attributes: [
+            .font: BookStyle.runningHead(zh), .foregroundColor: BookStyle.meta(dark) as UIColor, .kern: zh ? 3 : 1.6,
+        ])
+        label.lineBreakMode = .byTruncatingTail
+        label.isAccessibilityElement = false
+        let rule: CGFloat = 18, gap: CGFloat = 8, corner: CGFloat = 46
+        let room = frame.width - corner * 2 - (rule + gap) * 2
+        let size = label.sizeThatFits(CGSize(width: room, height: 20))
+        let width = min(ceil(size.width), room)
+        let y = frame.minY + 11
+        label.frame = CGRect(x: frame.midX - width / 2, y: y, width: width, height: ceil(size.height))
+        view.addSubview(label)
+        let gold = BookStyle.gold(dark).withAlphaComponent(0.7)
+        for x in [label.frame.minX - gap - rule, label.frame.maxX + gap] {
+            let line = UIView(frame: CGRect(x: x, y: label.frame.midY, width: rule, height: 0.6))
+            line.backgroundColor = gold
+            view.addSubview(line)
+        }
     }
 
     private func drawPaper() {
