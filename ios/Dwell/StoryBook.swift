@@ -327,6 +327,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var pagerDelegates: [ObjectIdentifier: UIGestureRecognizerDelegate] = [:]
     /// 手指正翻着的时候不自动翻（两边同时翻卷页会出错）。
     private var turning = false
+    /// 点左右两边自己翻的那一下还在卷（卷完之前不再接着翻，也不让手指拖）。
+    private var flipping = false
+    /// 手指拖着正要翻到的那页（翻完或放手之前）。
+    private var pendingPage: Int?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -493,6 +497,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let shown = highlighted
         highlighted = -1
         paint(shown)
+        flipping = false
+        pendingPage = nil
         pager.setViewControllers([pages[current]], direction: .forward, animated: false)
         updateChrome()
     }
@@ -588,7 +594,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private func turn(to page: Int) {
         guard pages.indices.contains(page), page != current else { return }
         // 正翻着：先不动，下一次读到哪的时候再试。
-        if turning { readingPage = -1; return }
+        if turning || flipping { readingPage = -1; return }
         let direction: UIPageViewController.NavigationDirection = page > current ? .forward : .reverse
         let animate = abs(page - current) == 1 && !UIAccessibility.isReduceMotionEnabled
         current = page
@@ -634,11 +640,15 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     func pageViewController(_ controller: UIPageViewController,
                             willTransitionTo pendingViewControllers: [UIViewController]) {
         turning = true
+        pendingPage = (pendingViewControllers.first as? StoryPageController)?.index
     }
 
     func pageViewController(_ controller: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
-        if finished { turning = false }
+        if finished {
+            turning = false
+            pendingPage = nil
+        }
         if completed, let page = controller.viewControllers?.first as? StoryPageController {
             current = page.index
             anchorCharacter = page.firstCharacter
@@ -657,15 +667,17 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             return ![topBar.view, menuButton.view, menuRows.view, ball.view, panel.view]
                 .contains { $0 != nil && touched.isDescendant(of: $0!) }
         }
-        // 卷页自己的手势：点中间那一条不翻（按钮出来的时候照样能翻，翻完按钮收起）。
-        if gestureRecognizer is UITapGestureRecognizer && isMiddle(touch.location(in: view)) { return false }
+        // 卷页自己的点按不用：它在第一页往前、最后一页往后（或上一页还没卷完就又点）会去要一页不存在的纸，
+        // app 直接退出。点左右两边由 centerTap 自己翻（flip），先看清前后有没有页。
+        if gestureRecognizer is UITapGestureRecognizer { return false }
         return pagerDelegates[ObjectIdentifier(gestureRecognizer)]?
             .gestureRecognizer?(gestureRecognizer, shouldReceive: touch) ?? true
     }
 
-    /// 翻之前看前后还有没有页：最后一页往后、第一页往前都不翻（不拦的话卷页会去要一页不存在的纸，app 直接退出）。
+    /// 拖着翻之前看前后还有没有页：最后一页往后、第一页往前都不翻。上一页还在卷的时候，按卷之前和要卷到的两页里更靠边的那页算。
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === centerTap { return true }
+        if flipping { return false }
         if pagerDelegates[ObjectIdentifier(gestureRecognizer)]?.gestureRecognizerShouldBegin?(gestureRecognizer) == false {
             return false
         }
@@ -679,7 +691,8 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         } else {
             forward = gestureRecognizer.location(in: view).x > view.bounds.midX
         }
-        return forward ? current + 1 < pages.count : current > 0
+        let pending = pendingPage ?? current
+        return forward ? max(current, pending) + 1 < pages.count : min(current, pending) > 0
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -698,12 +711,32 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        if chromeShown {
+        let point = gesture.location(in: view)
+        if !isMiddle(point) {
+            // 按钮出来的时候照样能翻，翻完按钮收起。
+            flip(forward: point.x > view.bounds.midX)
+            if chromeShown { setChrome(false) }
+        } else if chromeShown {
             setChrome(false)
-        } else if isMiddle(gesture.location(in: view)) {
+        } else {
             setChrome(true)
         }
         ballModel.expanded = false
+    }
+
+    /// 点左右两边翻一页。第一页往前、最后一页往后、正在卷的时候都不动。
+    private func flip(forward: Bool) {
+        guard !turning, !flipping else { return }
+        let target = current + (forward ? 1 : -1)
+        guard pages.indices.contains(target) else { return }
+        current = target
+        anchorCharacter = pages[target].firstCharacter
+        let animate = !UIAccessibility.isReduceMotionEnabled
+        flipping = animate
+        pager.setViewControllers([pages[target]], direction: forward ? .forward : .reverse, animated: animate) { [weak self] _ in
+            self?.flipping = false
+        }
+        updateChrome()
     }
 
     private func setUpChrome() {
