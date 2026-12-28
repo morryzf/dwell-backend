@@ -122,6 +122,7 @@ struct StoryBookView: UIViewControllerRepresentable {
     let story: Story
     let header: StoryBookHeader
     var spots: [BookSpot] = []
+    var capital = CapitalStyle()
     /// 屏幕的安全区（刘海、底下的横条），书页的边框和字躲开它。
     let insets: UIEdgeInsets
     /// 正在读的段和这段读到几分之几；没在读是 -1。
@@ -146,7 +147,7 @@ struct StoryBookView: UIViewControllerRepresentable {
         controller.onLongPress = onLongPress
         controller.onClose = onClose
         controller.onSettings = onSettings
-        controller.configure(story: story, header: header, spots: spots, insets: insets)
+        controller.configure(story: story, header: header, spots: spots, capital: capital, insets: insets)
     }
 }
 
@@ -181,9 +182,6 @@ enum BookStyle {
         zh ? ReadingFont.zh.font(13.5) : font(ReadingFont.en.italic, 14.5, italic: true)
     }
     static func meta(_ zh: Bool) -> UIFont { zh ? ReadingFont.zh.font(12.5) : font("IM_FELL_English_SC", 13.5) }
-    static func capital(_ zh: Bool) -> UIFont {
-        zh ? ReadingFont.zh.font(34 + ReadingFont.sizeStep(true)) : font("IM_FELL_English_Roman", 46 + ReadingFont.sizeStep(false))
-    }
     /// 行和行之间多空多少。
     static func lineSpacing(_ zh: Bool) -> CGFloat {
         let steps: [CGFloat] = zh ? [5, 9, 14] : [3, 6, 10]
@@ -290,6 +288,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     private var language = "zh"
     private var header = StoryBookHeader()
     private var spots: [BookSpot] = []
+    private var capitalStyle = CapitalStyle()
     private var insets = UIEdgeInsets.zero
     private var laidOutSize = CGSize.zero
     private var laidOutDark = false
@@ -373,7 +372,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if needsLayout { paginate() }
     }
 
-    func configure(story: Story, header: StoryBookHeader, spots: [BookSpot], insets: UIEdgeInsets) {
+    func configure(story: Story, header: StoryBookHeader, spots: [BookSpot], capital: CapitalStyle, insets: UIEdgeInsets) {
         self.story = story
         ballModel.story = story
         let paragraphs = story.paragraphs
@@ -389,6 +388,10 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         }
         if spots != self.spots {
             self.spots = spots
+            needsLayout = true
+        }
+        if capital != capitalStyle {
+            capitalStyle = capital
             needsLayout = true
         }
         if header != self.header || insets != self.insets {
@@ -432,8 +435,15 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         let lineHeight = BookStyle.body(zh).lineHeight + BookStyle.lineSpacing(zh)
         var firstHeight = geometry.text.height - headerSpace
         if firstHeight < lineHeight * 3 { firstHeight = 0 }
+        // 首字（连藤）放得下才在第一页开始正文，放不下整页留给标题和版头。
+        var capArt: CapitalArt?
+        if let capital {
+            let box = IlluminatedCapital.make(capital, style: capitalStyle, zh: zh, dark: dark, lineHeight: lineHeight).boxHeight
+            if firstHeight > 0 && firstHeight < box + lineHeight { firstHeight = 0 }
+            capArt = IlluminatedCapital.make(capital, style: capitalStyle, zh: zh, dark: dark, lineHeight: lineHeight,
+                                             maxHeight: firstHeight > 0 ? firstHeight : geometry.text.height)
+        }
 
-        let capSize: CGFloat = zh ? 52 : 56
         var made: [StoryPageController] = []
         var glyphEnd = 0
         var capPage = -1
@@ -446,9 +456,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             let container = NSTextContainer(size: CGSize(width: width, height: max(height, 1)))
             container.lineFragmentPadding = 0
             // 方框放在第一个有字的那页左上角，字绕着它排。
-            if capital != nil && capPage < 0 && height > 0 {
+            if let capArt, capPage < 0, height > 0 {
                 capPage = index
-                container.exclusionPaths = [UIBezierPath(rect: CGRect(x: 0, y: 0, width: capSize + 9, height: capSize + 3))]
+                container.exclusionPaths = capArt.exclusion
             }
             layout.addTextContainer(container)
             var range = layout.glyphRange(for: container)
@@ -485,7 +495,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             let page = StoryPageController(
                 index: index, container: container, layout: layout, geometry: geometry, dark: dark,
                 header: index == 0 ? headerView : nil, headerSpace: index == 0 ? (firstHeight > 0 ? headerSpace : geometry.text.height) : 0,
-                capital: index == capPage ? capital : nil, capSize: capSize, zh: zh, spot: placed,
+                capital: index == capPage ? capArt : nil, zh: zh, spot: placed,
                 runningHead: index > 0 ? header.title : nil)
             page.firstCharacter = range.length > 0 ? layout.characterIndexForGlyph(at: range.location) : 0
             page.onLongPress = { [weak self] index in self?.pressed(at: index) }
@@ -1042,15 +1052,14 @@ final class StoryPageController: UIViewController {
     private let dark: Bool
     private let header: UIView?
     private let headerSpace: CGFloat
-    private let capital: String?
-    private let capSize: CGFloat
+    private let capital: CapitalArt?
     private let zh: Bool
     private let spot: PlacedSpot?
     private let runningHead: String?
     private var textView: UITextView?
 
     init(index: Int, container: NSTextContainer, layout: NSLayoutManager, geometry: PageGeometry, dark: Bool,
-         header: UIView?, headerSpace: CGFloat, capital: String?, capSize: CGFloat, zh: Bool, spot: PlacedSpot? = nil,
+         header: UIView?, headerSpace: CGFloat, capital: CapitalArt?, zh: Bool, spot: PlacedSpot? = nil,
          runningHead: String? = nil) {
         self.index = index
         self.container = container
@@ -1060,7 +1069,6 @@ final class StoryPageController: UIViewController {
         self.header = header
         self.headerSpace = headerSpace
         self.capital = capital
-        self.capSize = capSize
         self.zh = zh
         self.spot = spot
         self.runningHead = runningHead
@@ -1091,7 +1099,12 @@ final class StoryPageController: UIViewController {
         view.addSubview(text)
         textView = text
 
-        if let capital { text.addSubview(makeCapital(capital)) }
+        if let capital {
+            let image = UIImageView(image: capital.image)
+            image.frame = CGRect(origin: CGPoint(x: 0, y: CapitalArt.top), size: capital.size)
+            image.isAccessibilityElement = false
+            text.addSubview(image)
+        }
         if let spot {
             let image = UIImageView(image: dark ? spot.spot.night : spot.spot.day)
             image.frame = spot.image
@@ -1177,32 +1190,6 @@ final class StoryPageController: UIViewController {
     }()
 
     static let flourishDots: CGPath = UIBezierPath(ovalIn: CGRect(x: 12.2, y: 12.2, width: 3.6, height: 3.6)).cgPath
-
-    /// 第一个字的方框：粉底、一圈纸色、一道金线，字是金的。
-    private func makeCapital(_ letter: String) -> UIView {
-        let box = UIView(frame: CGRect(x: 0, y: 3, width: capSize, height: capSize))
-        box.backgroundColor = BookStyle.capFill(dark)
-        box.layer.borderColor = BookStyle.gold(dark).cgColor
-        box.layer.borderWidth = 1
-        let ring = CALayer()
-        ring.frame = box.bounds.insetBy(dx: 1, dy: 1)
-        ring.borderColor = BookStyle.capRing(dark).cgColor
-        ring.borderWidth = 3
-        box.layer.addSublayer(ring)
-        let line = CALayer()
-        line.frame = box.bounds.insetBy(dx: 4, dy: 4)
-        line.borderColor = BookStyle.gold(dark).withAlphaComponent(0.6).cgColor
-        line.borderWidth = 1
-        box.layer.addSublayer(line)
-        let label = UILabel(frame: box.bounds.offsetBy(dx: 0, dy: zh ? 0 : 3))
-        label.text = letter
-        label.font = BookStyle.capital(zh)
-        label.textColor = BookStyle.capLetter(dark)
-        label.textAlignment = .center
-        box.addSubview(label)
-        box.isAccessibilityElement = false
-        return box
-    }
 
     @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, let text = textView else { return }
@@ -1390,8 +1377,7 @@ struct BookTopBar: View {
                 .foregroundStyle(Theme.dim)
                 .padding(.horizontal, 14)
                 .frame(height: 32)
-                .background(Capsule().fill(.regularMaterial))
-                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+                .background(BookGlass(shape: Capsule()))
             HStack {
                 Spacer()
                 Button(action: onClose) {
@@ -1399,8 +1385,7 @@ struct BookTopBar: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(width: 44, height: 44)
-                        .background(Circle().fill(.regularMaterial))
-                        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                        .background(BookGlass(shape: Circle()))
                 }
                 .buttonStyle(SoftPressStyle())
                 .accessibilityLabel("关闭")
@@ -1431,8 +1416,7 @@ struct BookMenuButton: View {
                 .foregroundStyle(Theme.text)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 48, height: 48)
-                .background(Circle().fill(.regularMaterial))
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .background(BookGlass(shape: Circle()))
         }
         .buttonStyle(SoftPressStyle())
         .accessibilityLabel(open ? "收起菜单" : "菜单")
@@ -1467,8 +1451,7 @@ struct BookMenuRows: View {
                 .foregroundStyle(on ? Theme.accent : Theme.text)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 106, height: 50)
-                .background(Capsule().fill(.regularMaterial))
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .background(BookGlass(shape: Capsule()))
         }
         .buttonStyle(SoftPressStyle())
         .accessibilityLabel(label)
@@ -1484,8 +1467,7 @@ struct BookMenuRows: View {
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 18)
             .frame(width: 220, height: 50)
-            .background(Capsule().fill(.regularMaterial))
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            .background(BookGlass(shape: Capsule()))
         }
         .buttonStyle(SoftPressStyle())
     }
@@ -1503,6 +1485,7 @@ struct ReadingSettingsSheet: View {
     @AppStorage(ReadingFont.spacingKey) private var spacing = 1
     @AppStorage(ReadingSettingsSheet.gutterKey) private var gutter = true
     @AppStorage(ReadingSettingsSheet.vignetteKey) private var vignette = true
+    @AppStorage(BookGlassLevel.key) private var glass = BookGlassLevel.standard
     /// 这篇是中文还是英文：字号滑杆管的是这篇正在用的那种字体。
     let zh: Bool
     let onChange: () -> Void
@@ -1545,6 +1528,11 @@ struct ReadingSettingsSheet: View {
                     Text("紧凑").tag(0)
                     Text("适中").tag(1)
                     Text("宽松").tag(2)
+                }
+                .pickerStyle(.segmented)
+                label("按钮")
+                Picker("按钮", selection: $glass) {
+                    ForEach(BookGlassLevel.options, id: \.0) { option in Text(option.1).tag(option.0) }
                 }
                 .pickerStyle(.segmented)
                 Toggle("书脊阴影", isOn: $gutter).padding(.top, 18).padding(.bottom, 10)
@@ -1607,7 +1595,7 @@ struct ReadingBallOrb: View {
             Bars(active: current && player.playing && !player.loading, waiting: current && player.loading,
                  still: reduceMotion)
                 .frame(width: 52, height: 52)
-                .background(Circle().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3))
+                .background(BookGlass(shape: Circle()))
                 .overlay(alignment: .topLeading) { hat }
                 .contentShape(Circle())
         }
@@ -1670,7 +1658,7 @@ struct ReadingBallPanel: View {
         .padding(.leading, 6)
         .padding(.trailing, 16)
         .padding(.vertical, 6)
-        .background(Capsule().fill(.regularMaterial).shadow(color: .black.opacity(0.12), radius: 10, y: 3))
+        .background(BookGlass(shape: Capsule()))
         .task(id: "\(model.expanded)-\(touched)") {
             guard model.expanded else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)

@@ -17,6 +17,7 @@ struct BedtimeStoryView: View {
     let storyID: String
     @Binding var path: [BedtimeRoute]
     @ObservedObject private var player = StoryPlayer.shared
+    @ObservedObject private var capitals = CapitalStyles.shared
     @Environment(\.dismiss) private var dismiss
     @State private var story: Story?
     @State private var failed: String?
@@ -66,6 +67,7 @@ struct BedtimeStoryView: View {
                 story: story,
                 header: header(story),
                 spots: bookSpots(story),
+                capital: capitals.style(story.id),
                 insets: UIEdgeInsets(top: geo.safeAreaInsets.top, left: 0, bottom: geo.safeAreaInsets.bottom, right: 0),
                 readingPara: player.isCurrent(story.id) ? player.para : -1,
                 readingFraction: player.isCurrent(story.id) ? player.paraFraction : 0,
@@ -360,6 +362,11 @@ struct BedtimeStorySettings: View {
                 if story.status == "done" {
                     headpiece(story)
                     spots(story)
+                }
+                // 首字只给英文故事选（中文照旧是粉底方框）。
+                if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
+                    PageSection(text: "首字")
+                    CapitalPicker(storyID: storyID, letter: String(first))
                 }
                 facts(story)
                 if let note {
