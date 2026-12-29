@@ -29,9 +29,6 @@ class ReplyPhasesTest(unittest.TestCase):
         self.assertEqual(main._reply_phases({}, 0.0, 1.0), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ToolLogDetailTest(unittest.TestCase):
     def test_a_failed_search_writes_what_went_wrong(self):
@@ -45,3 +42,20 @@ class ToolLogDetailTest(unittest.TestCase):
 
     def test_other_tools_write_nothing_when_they_work(self):
         self.assertEqual(main._tool_log_detail("builtin:fetch", '{"content": "正文"}', False), "")
+
+
+class BuiltinSearchCountTest(unittest.TestCase):
+    def test_counts_the_links_claude_code_found(self):
+        text = ('Web search results for query: "天气"\n\nLinks: [{"title":"a","url":"https://a.example/"},'
+                '{"title":"b","url":"https://b.example/"}]')
+        self.assertEqual(main._builtin_search_count(text), 2)
+
+    def test_empty_links_are_zero(self):
+        self.assertEqual(main._builtin_search_count('Links: []'), 0)
+
+    def test_unknown_shape_writes_no_count(self):
+        self.assertIsNone(main._builtin_search_count("something else"))
+
+
+if __name__ == "__main__":
+    unittest.main()

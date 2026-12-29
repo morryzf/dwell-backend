@@ -120,6 +120,17 @@ async function liveMcpServers(servers) {
   return [live, skipped];
 }
 
+// Dwell 每轮可以要几件 Claude Code 自带的工具，只限这张单子里的：别的（终端、改文件）
+// 不能让一个请求打开。WebSearch 是 Anthropic 那边搜的，算在订阅里；Dwell 自己抓
+// DuckDuckGo 的那个，服务器的 IP 会被当成机器人挡掉。
+const REQUESTABLE_BUILTINS = new Set(["WebSearch"]);
+
+function requestBuiltins(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .map((name) => String(name || ""))
+    .filter((name) => REQUESTABLE_BUILTINS.has(name));
+}
+
 // Dwell 每轮可以带上自己的 MCP（家里的待办、日记、日历），由 Claude Code 回调
 // Dwell。只收远程的 http / sse：stdio 会在这台机器上起进程，不能让一个请求决定。
 const REMOTE_MCP_TYPES = new Set(["http", "sse"]);
@@ -459,7 +470,10 @@ async function runChat(res, request) {
   if (Object.keys(mcpServers).length) {
     options.mcpServers = mcpServers;
   }
-  options.tools = BUILTIN_TOOLS;
+  const extraBuiltins = requestBuiltins(request.builtin_tools);
+  options.tools = Array.isArray(BUILTIN_TOOLS)
+    ? [...new Set([...BUILTIN_TOOLS, ...extraBuiltins])]
+    : BUILTIN_TOOLS;
 
   const includeThinking = request.include_thinking !== false;
   // Dwell 的「显示思考」开关本来就是改请求，不是只藏起来，所以这里真的关掉它。
@@ -559,7 +573,35 @@ async function streamTurn(res, prompt, options, includeThinking, skipped = []) {
   };
 
   const started = Date.now();
+  // Claude Code 自带的工具（搜索）不经过 Dwell，Dwell 看不到它调了什么。
+  // 这里把每次调用和结果报回去，Dwell 照样画工具卡片、记工具调用日志。
+  // mcp__ 开头的是 Dwell 自己那些，Dwell 那边已经记了。
+  const builtinCalls = new Map();
   for await (const message of query({ prompt, options })) {
+    if (message.type === "assistant" && Array.isArray(message.message?.content)) {
+      for (const block of message.message.content) {
+        if (block?.type !== "tool_use" || !block.id || String(block.name || "").startsWith("mcp__")) continue;
+        if (block.name === "ToolSearch" || builtinCalls.has(block.id)) continue;
+        builtinCalls.set(block.id, Date.now());
+        writeEvent(res, { type: "builtin_tool_start", id: block.id, name: String(block.name), input: block.input || {} });
+      }
+    }
+    if (message.type === "user" && Array.isArray(message.message?.content)) {
+      for (const block of message.message.content) {
+        if (block?.type !== "tool_result" || !builtinCalls.has(block.tool_use_id)) continue;
+        const content = Array.isArray(block.content)
+          ? block.content.map((part) => (part?.type === "text" ? String(part.text || "") : "")).join("\n")
+          : String(block.content || "");
+        writeEvent(res, {
+          type: "builtin_tool_end",
+          id: block.tool_use_id,
+          is_error: block.is_error === true,
+          ms: Date.now() - builtinCalls.get(block.tool_use_id),
+          content: content.slice(0, 16000),
+        });
+        builtinCalls.delete(block.tool_use_id);
+      }
+    }
     // Claude Code 连完 MCP 才报 init：起进程到这里花了多久、每个 MCP 连没连上，
     // 先于会话 id 送出去，Dwell 写进系统日志（某个 MCP 卡到超时，「启动」就会是 30 秒）。
     if (message.type === "system" && message.subtype === "init") {

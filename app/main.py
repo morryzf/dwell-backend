@@ -2748,6 +2748,7 @@ async def _heartbeat_decide(chat_id: str, now: datetime, interval: int) -> str:
             thinking_enabled=bool(selection.get("show_thinking", 1)),
             session_id=f"dwell-chat:{chat_id}" if cache_friendly else None,
             agent_mcp_servers=_agent_tools_mcp(provider, chat_id, read_only=True),
+            agent_builtin_tools=AGENT_BUILTIN_TOOLS,
             rewrite_guard=True,
         ):
             if event.get("type") == "text":
@@ -3540,6 +3541,12 @@ def _public_url() -> str:
         return ""
 
 
+# 走 Claude Code 的聊天和心跳用它自带的搜索（Anthropic 那边搜，算在订阅里）。
+# Dwell 自己的搜索是抓 DuckDuckGo 的结果页，服务器的 IP 会被当成机器人挡掉，
+# 所以这两处就不再把 Dwell 那把交给它（见 _agent_tool_surface）。
+AGENT_BUILTIN_TOOLS = ["WebSearch"]
+
+
 def _agent_tools_mcp(provider: dict | None, chat_id: str, message_id: str = "",
                      read_only: bool = False, scope: str = "") -> dict | None:
     """走 Claude Agent SDK 时，把这间聊天的整套工具作为一个 MCP 交给桥接。
@@ -3604,6 +3611,9 @@ async def _agent_tool_surface(chat_id: str, read_only: bool, scope: str = "") ->
         name = str((tool.get("function") or {}).get("name") or "")
         server = tool_map.get(name)
         if not name or (read_only and not _heartbeat_tool_allowed(tool, server)):
+            continue
+        if not scope and server == "builtin:search":
+            # 这两处 Claude Code 用的是它自带的 WebSearch（AGENT_BUILTIN_TOOLS）。
             continue
         exposed = _agent_tool_name(name)
         if exposed in routes:
@@ -10060,6 +10070,38 @@ def _memory_picks_for_reply(chat_id: str, msg_id: str) -> list[str]:
     return list(dict.fromkeys(picks))[:db.MEMORY_PICKS_MAX]
 
 
+def _builtin_search_count(text: str) -> int | None:
+    """Claude Code 的搜索结果里有几条链接；认不出格式就不写。"""
+    found = re.findall(r'"url"\s*:\s*"https?://', text or "")
+    return len(found) if found or "Links:" in (text or "") else None
+
+
+def _builtin_tool_started(chat_id: str, message_id: str, event: dict, calls: dict[str, dict]) -> None:
+    """Claude Code 自带的工具（搜索）开始了：跟 Dwell 自己的工具一样画卡片、记日志。"""
+    call_id, name = event.get("id") or "", event.get("name") or ""
+    if not call_id or not name or call_id in calls:
+        return
+    tool_input = event.get("input") or {}
+    record = db.tool_call_add(chat_id, message_id, name, json.dumps(tool_input, ensure_ascii=False))
+    _emit(chat_id, {"type": "tool_call", "tool": {"id": record["id"], "name": name, "input": tool_input}})
+    calls[call_id] = {
+        "record": record["id"], "name": name, "started": time.perf_counter(),
+        "log": _start_system_log("tool_call", name, chat_id=chat_id, message_id=message_id),
+    }
+
+
+def _builtin_tool_finished(chat_id: str, event: dict, calls: dict[str, dict]) -> None:
+    call = calls.pop(event.get("id") or "", None)
+    if not call:
+        return
+    content, is_error = str(event.get("content") or ""), bool(event.get("is_error"))
+    db.tool_call_finish(call["record"], content, is_error)
+    _emit(chat_id, {"type": "tool_result", "tool_call_id": call["record"], "is_error": is_error, "content": content})
+    count = None if is_error or call["name"] != "WebSearch" else _builtin_search_count(content)
+    detail = content[:300] if is_error else (f"{count} 条结果 · Claude Code 自带" if count is not None else "Claude Code 自带")
+    _finish_system_log(call["log"], "error" if is_error else "success", call["started"], detail=detail)
+
+
 def _reply_phases(marks: dict[str, float], started: float, ended: float) -> str:
     """一次回复的时间花在哪：准备上下文、桥接排队、Claude Code 启动、等第一个字、思考、出字。
 
@@ -10348,6 +10390,7 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
     phase_marks: dict[str, float] = {}
     rewrites = 0
     mcp_status: list[tuple[str, str]] = []
+    builtin_calls: dict[str, dict] = {}
     token_usage_keys = (
         "input_tokens", "context_input_tokens", "output_tokens", "total_tokens", "cached_tokens",
         "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens",
@@ -10526,6 +10569,7 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                 session_id=f"dwell-chat:{chat_id}" if cache_friendly else None,
                 agent_session_key=f"dwell-chat:{chat_id}",
                 agent_mcp_servers=_agent_tools_mcp(provider, chat_id, current_message_id),
+                agent_builtin_tools=AGENT_BUILTIN_TOOLS,
                 agent_require_english=voice_reply,
                 agent_require_language=reply_language if agent_sdk else "",
                 rewrite_guard=True,
@@ -10536,6 +10580,10 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                     phase_marks.setdefault("agent", time.perf_counter())
                 elif event["type"] == "agent_startup" and not mcp_status:
                     mcp_status = list(event.get("mcp") or [])
+                elif event["type"] == "builtin_tool_start":
+                    _builtin_tool_started(chat_id, current_message_id, event, builtin_calls)
+                elif event["type"] == "builtin_tool_end":
+                    _builtin_tool_finished(chat_id, event, builtin_calls)
                 if event["type"] == "thinking":
                     append_stream_thinking(str(event.get("thinking") or ""))
                 elif event["type"] == "text":

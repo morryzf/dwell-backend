@@ -121,7 +121,7 @@ class HomeMcpTest(unittest.TestCase):
         db.chat_home_todos_set(self.chat_id, False)
         names = self._names(grant)
         self.assertNotIn("DwellCalendarAdd", names)
-        self.assertIn("WebSearch", names)
+        self.assertIn("WebFetch", names)
         result = self._call(grant, "DwellCalendarAdd", {"date": "2026-10-05", "text": "x"})
         self.assertTrue(result["isError"])
         self.assertEqual(db.cal_events_on("2026-10-05"), [])
@@ -130,13 +130,19 @@ class HomeMcpTest(unittest.TestCase):
         grant = home_mcp.make_grant(self.chat_id)
         self.assertIn("WebFetch", self._names(grant))
 
-        async def fake_search(query):
-            return json.dumps({"results": [query]}, ensure_ascii=False)
+        async def fake_fetch(url):
+            return json.dumps({"url": url, "content": "正文"}, ensure_ascii=False)
 
-        with mock.patch.object(main, "web_search", fake_search):
-            result = self._call(grant, "WebSearch", {"query": "明天天气"})
+        with mock.patch.object(main, "web_fetch", fake_fetch):
+            result = self._call(grant, "WebFetch", {"url": "https://example.com/"})
         self.assertFalse(result["isError"])
-        self.assertIn("明天天气", result["content"][0]["text"])
+        self.assertIn("正文", result["content"][0]["text"])
+
+    def test_search_is_left_to_claude_code(self):
+        # Dwell 抓 DuckDuckGo 的那把会被挡；聊天和心跳用 Claude Code 自带的 WebSearch。
+        self.assertNotIn("WebSearch", self._names(home_mcp.make_grant(self.chat_id)))
+        self.assertNotIn("WebSearch", self._names(home_mcp.make_grant(self.chat_id, read_only=True)))
+        self.assertEqual(main.AGENT_BUILTIN_TOOLS, ["WebSearch"])
 
     def test_sigillo_follows_the_chat_switch(self):
         grant = home_mcp.make_grant(self.chat_id)

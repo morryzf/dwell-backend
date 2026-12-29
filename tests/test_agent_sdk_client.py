@@ -226,6 +226,26 @@ class BridgeEventsTest(unittest.TestCase):
             {"type": "agent_session", "session_id": "abc-123"},
         ])
 
+    def test_claude_code_tool_calls_come_through(self):
+        rows = [
+            'data: {"type":"builtin_tool_start","id":"t1","name":"WebSearch","input":{"query":"天气"}}',
+            'data: {"type":"builtin_tool_end","id":"t1","is_error":false,"ms":900,"content":"Links: []"}',
+        ]
+
+        events = _run(_collect(bridge_events(_lines(rows))))
+
+        self.assertEqual(events, [
+            {"type": "builtin_tool_start", "id": "t1", "name": "WebSearch", "input": {"query": "天气"}},
+            {"type": "builtin_tool_end", "id": "t1", "is_error": False, "content": "Links: []"},
+        ])
+
+    def test_builtin_tools_are_asked_for_and_widen_the_turn(self):
+        payload = build_bridge_payload("opus", [{"role": "user", "content": "搜一下"}],
+                                       builtin_tools=["WebSearch"])
+        self.assertEqual(payload["builtin_tools"], ["WebSearch"])
+        self.assertGreater(payload["max_turns"], 1)
+        self.assertNotIn("builtin_tools", build_bridge_payload("opus", [{"role": "user", "content": "嗨"}]))
+
     def test_startup_reports_each_mcp_server(self):
         rows = ['data: {"type":"startup","ms":30600,"mcp":[{"name":"dwell","status":"connected"},'
                 '{"name":"ombre","status":"failed"},{"status":"pending"}]}']

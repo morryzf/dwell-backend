@@ -430,7 +430,8 @@ def build_bridge_payload(model_id: str, messages: list, tools: list | None = Non
                          rewrite_rules: list[dict] | None = None,
                          mcp_servers: dict | None = None,
                          require_english: bool = False,
-                         require_language: str = "") -> dict:
+                         require_language: str = "",
+                         builtin_tools: list[str] | None = None) -> dict:
     """组装一次桥接请求。
 
     tools 只用来判断这轮要不要多跑几圈：Dwell 的 function tools 无法直接交给
@@ -500,6 +501,9 @@ def build_bridge_payload(model_id: str, messages: list, tools: list | None = Non
         payload["rewrite_rules"] = rules
     if mcp_servers:
         payload["mcp_servers"] = mcp_servers
+    if builtin_tools:
+        payload["builtin_tools"] = list(builtin_tools)
+        payload["max_turns"] = TOOL_MAX_TURNS
     if require_english:
         payload["require_english"] = True
     if require_language in {"zh", "en"}:
@@ -556,6 +560,18 @@ async def bridge_events(lines):
                 yield {"type": "agent_session", "session_id": sid}
         elif kind == "compacted":
             yield {"type": "agent_compacted"}
+        elif kind == "builtin_tool_start":
+            yield {
+                "type": "builtin_tool_start", "id": str(event.get("id") or ""),
+                "name": str(event.get("name") or ""),
+                "input": event.get("input") if isinstance(event.get("input"), dict) else {},
+            }
+        elif kind == "builtin_tool_end":
+            yield {
+                "type": "builtin_tool_end", "id": str(event.get("id") or ""),
+                "is_error": event.get("is_error") is True,
+                "content": str(event.get("content") or ""),
+            }
         elif kind == "startup":
             servers = event.get("mcp") if isinstance(event.get("mcp"), list) else []
             yield {
@@ -597,7 +613,8 @@ async def stream_bridge_chat(provider: dict, model_id: str, messages: list,
                              session_key: str = "", rewrite_guard: bool = False,
                              mcp_servers: dict | None = None,
                              require_english: bool = False,
-                             require_language: str = ""):
+                             require_language: str = "",
+                             builtin_tools: list[str] | None = None):
     """通过桥接服务跑一轮对话。密钥是可选的：它是桥接服务的门禁，不是模型凭据。
 
     session_key 为空就每轮从头讲：心跳这类不属于这段对话的入口不该续会话，
@@ -610,6 +627,7 @@ async def stream_bridge_chat(provider: dict, model_id: str, messages: list,
         reasoning_effort=reasoning_effort, thinking_enabled=thinking_enabled,
         state=load_state(chat_key), rewrite_rules=rules, mcp_servers=mcp_servers,
         require_english=require_english, require_language=require_language,
+        builtin_tools=builtin_tools,
     )
     if not payload["prompt"] and not payload.get("images"):
         yield {"type": "text", "text": "[配置错误] 这次没有可以发给 Claude Code 的内容"}
@@ -664,7 +682,7 @@ async def stream_bridge_chat(provider: dict, model_id: str, messages: list,
                         reasoning_effort=reasoning_effort,
                         thinking_enabled=thinking_enabled, rewrite_rules=rules,
                         mcp_servers=mcp_servers, require_english=require_english,
-                        require_language=require_language,
+                        require_language=require_language, builtin_tools=builtin_tools,
                     )
                     continue
 

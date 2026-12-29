@@ -109,6 +109,11 @@ curl -s localhost:8787/health
 }
 ```
 
+`builtin_tools` 是这一轮要打开的 Claude Code 自带工具，只认白名单里的（目前只有 `WebSearch`），
+和 `BUILTIN_TOOLS` 合在一起。Dwell 的聊天和心跳用它：Claude Code 的搜索在 Anthropic 那边搜，算在订阅里；
+Dwell 自己抓 DuckDuckGo 的那把会被当成机器人挡掉。这些自带工具的每次调用，桥接都用
+`builtin_tool_start` / `builtin_tool_end` 事件报回去，Dwell 照样画工具卡片、记工具调用日志。
+
 `require_english` 用于语音回复：收尾前回复里出现汉字、假名或谚文就打回重说一次（和重写规则共用同一个 Stop 钩子，也只打回一次）。
 
 `mcp_servers` 是这一轮额外交给 Claude Code 的 MCP，和环境变量里配的合在一起（同名以请求为准）。
