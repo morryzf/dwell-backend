@@ -5479,13 +5479,13 @@ def _story_book_text(book_id: str) -> tuple[str, str]:
 
 
 def _story_context(context: dict, language: str, minutes: int, slip_text: str,
-                   exclude_id: str = "") -> dict:
+                   exclude_id: str = "", budget: int | None = None, chat_id: str | None = None) -> dict:
     """按纸条上开的板块拼出这一篇的上下文，并照预算算好。
 
     返回 plan_budget 的结果，另加 system（系统消息）、sections（给他看的几段）、chat_id。
     """
     cfg = stories.config()
-    chat_id = _story_chat_id()
+    chat_id = _story_chat_id(chat_id)
     tokens = study.estimate_tokens
     now = db.cn_now()
     rules = STORY_PROMPT + "\n\n" + _story_language_rule(language, minutes)
@@ -5526,7 +5526,7 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
             "and different from the ones you've already told.")
     fixed["slip"] = tokens(slip) + tokens(head) + 20
     recent_rows = _story_recent_rows(chat_id) if context.get("recent") else None
-    plan = stories.plan_budget(cfg["budget"], fixed, recent_rows, bool(context.get("memory")))
+    plan = stories.plan_budget(cfg["budget"] if budget is None else budget, fixed, recent_rows, bool(context.get("memory")))
     if plan["ok"] and recent_rows is not None:
         name = db.assistant_name(db.DEFAULT_ASSISTANT)
         lines = []
@@ -5564,10 +5564,11 @@ def _story_json(raw: str) -> dict:
 STORY_ERROR_PREFIXES = ("[配置错误]", "[供应商错误", "[网络错误]", "[桥接错误]")
 
 
-def _story_chat_id() -> str:
+def _story_chat_id(chosen: str | None = None) -> str:
     """故事用哪间聊天的上下文和模型：设置里选了一间就用那间（还在、是 Cloudy 的），
-    没选或那间删掉了，就跟着 Cloudy 当前那间（她最后打开的）。"""
-    chosen = stories.config()["chat_id"]
+    没选或那间删掉了，就跟着 Cloudy 当前那间（她最后打开的）。chosen 给了就按它算（设置页还没存的那间）。"""
+    if chosen is None:
+        chosen = stories.config()["chat_id"]
     if chosen:
         chat = db.chat_get(chosen)
         if chat and db.clean_assistant(chat.get("assistant")) == db.DEFAULT_ASSISTANT:
@@ -5926,9 +5927,11 @@ def _story_instructions() -> dict:
     }
 
 
-def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "") -> dict:
-    """给投稿页看的：每块大约多少 tokens、加起来多少、「最近聊的」带得下几条。"""
-    plan = _story_context(context, language, minutes, slip_text)
+def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "",
+                   budget: int | None = None, chat_id: str | None = None) -> dict:
+    """给投稿页看的：每块大约多少 tokens、加起来多少、「最近聊的」带得下几条。
+    设置页还没存的预算和聊天也可以带进来算。"""
+    plan = _story_context(context, language, minutes, slip_text, budget=budget, chat_id=chat_id)
     return {"ok": plan["ok"], "detail": plan["detail"], **_story_report(context, plan)}
 
 
@@ -5959,8 +5962,16 @@ async def stories_preview(request: Request):
     cfg = stories.config()
     context = stories.normalize_context(payload.get("context"), cfg["context"])
     language = stories.normalize_language(payload.get("language"), cfg["language"])
+    budget = None
+    if payload.get("budget") not in (None, ""):
+        try:
+            budget = min(max(int(payload["budget"]), stories.BUDGET_RANGE[0]), stories.BUDGET_RANGE[1])
+        except (TypeError, ValueError):
+            budget = None
+    chat_id = str(payload["chat_id"]) if isinstance(payload.get("chat_id"), str) else None
     try:
-        return _story_preview(context, language, cfg["minutes"], str(payload.get("text") or ""))
+        return _story_preview(context, language, cfg["minutes"], str(payload.get("text") or ""),
+                              budget=budget, chat_id=chat_id)
     except ValueError as exc:
         return {"ok": False, "detail": str(exc), "parts": {}, "total": 0, "budget": cfg["budget"],
                 "recent_kept": 0, "recent_dropped": 0, "recent_total": 0, "chips": []}

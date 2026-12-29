@@ -864,6 +864,21 @@ html[data-theme="dark"] .composer {
   .sheet .head .hbtn .ic { width: 19px; height: 19px; }
   .sheet .head .ht { flex: 1; text-align: center; font-size: 18px; font-weight: 700; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sheet .head .hspace { width: 40px; flex: none; }
+  .sheet .head .hsave { width: auto; min-width: 40px; padding: 0 2px; font-size: 16px; font-weight: 600; color: var(--accent-deep, var(--accent)); white-space: nowrap; }
+  .sheet .head .hsave:disabled { opacity: .5; }
+  .sheet .head [hidden] { display: none !important; }
+  .ask-save { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.28); opacity: 0; pointer-events: none; transition: opacity .16s ease-out; }
+  .ask-save.on { opacity: 1; pointer-events: auto; }
+  .ask-save-card { width: min(280px, calc(100vw - 48px)); background: var(--panel, #fff); color: var(--text); border-radius: 18px;
+    padding: 18px 14px 10px; display: flex; flex-direction: column; gap: 4px; transform: scale(.96); transition: transform .16s ease-out;
+    box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+  .ask-save.on .ask-save-card { transform: none; }
+  .ask-save-t { text-align: center; font-weight: 700; font-size: 16px; margin-bottom: 8px; }
+  .ask-save-card button { min-height: 44px; border-radius: 12px; font-size: 16px; color: inherit; }
+  .ask-save-card button.go { color: var(--accent-deep, var(--accent)); font-weight: 600; }
+  .ask-save-card button:active { background: rgba(0,0,0,.05); }
+  @media (prefers-reduced-motion: reduce) { .ask-save-card { transform: none; } }
   .sheet .body { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 6px 20px calc(20px + env(safe-area-inset-bottom)); }
 
   .group-label { font-size: 14.5px; color: var(--dim); padding: 14px 4px 8px; }
@@ -980,6 +995,8 @@ html[data-theme="dark"] .composer {
   textarea.ap-in { min-height: 70px; resize: vertical; }
   .ap-btns { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.35fr); gap: 10px; margin-top: 17px; }
   .ap-btns.single { grid-template-columns: 1fr; }
+  .ap-btns > [hidden] { display: none; }
+  .ap-btns.rewrite-btns:has(> [hidden]) { grid-template-columns: 1fr; }
   .ap-b {
     min-height: 45px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 12px;
     background: var(--card); color: var(--text); font-weight: 700; line-height: 1.25;
@@ -2292,6 +2309,8 @@ html[data-theme="dark"] .hl-row + .hl-row { border-top-color: rgba(255,255,255,.
     touch-action: manipulation; transition: transform 140ms var(--ease-out), opacity .2s; }
   .cd-pass-row .go:active, .cd-run:active, .cd-want:active { transform: scale(.97); }
   .cd-pass-row .go:disabled, .cd-run:disabled { opacity: .5; }
+  .cd-save[hidden] { display: none; }
+  .cd-wake .cd-save { margin-right: 8px; }
   .cd-pass-msg { min-height: 1.6em; padding: 5px 4px 0; color: var(--dim); font-size: 13px; }
   .cd-pass-row.wrong { animation: cdShake .32s cubic-bezier(.36,.07,.19,.97); }
   @keyframes cdShake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
@@ -2356,6 +2375,7 @@ html[data-theme="dark"] .hl-row + .hl-row { border-top-color: rgba(255,255,255,.
     border: 1px solid var(--pink); border-radius: 11px; background: var(--bg); color: var(--text);
     padding: 10px 11px; font: inherit; line-height: 1.7; }
   .hd-editor-actions, .wh-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
+  .hd-editor-actions > [hidden], .wh-editor-actions > [hidden], .st-actions > [hidden] { display: none; }
   .hd-cancel { border: 0; background: transparent; color: var(--dim); padding: 8px 10px; font: inherit; }
 
   .fav-card { position: relative; border-radius: 18px; padding: 20px 18px 16px;
@@ -4292,7 +4312,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
   .mc-form { display: grid; gap: 11px; }
   .mc-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
   .mc-form label { display: grid; gap: 5px; color: var(--dim); font-size: 12px; min-width: 0; }
-  .mc-form [hidden] { display: none; }
+  .mc-form [hidden], .mc-actions > [hidden] { display: none; }
   /* iPhone 的日期框自带最小宽度，不管格子多宽都撑出去。压回格子里，文字靠左。 */
   .mc-form-grid > * { min-width: 0; }
   .mc-form input[type="date"] { display: block; width: 100%; min-width: 0; max-width: 100%;
@@ -5411,7 +5431,7 @@ html[data-theme="dark"] .crow { border-color: rgba(255,255,255,.1); box-shadow: 
           <label><span class="ap-lb">白天结束</span><input class="ap-in" id="hbDayEnd" type="number" min="1" max="24" inputmode="numeric"><small>时</small></label>
         </div>
         <label><span class="ap-lb">一天最多主动发送</span><div class="hb-inline"><input class="ap-in" id="hbDailyLimit" type="number" min="1" max="24" inputmode="numeric"><small>条</small></div></label>
-        <div class="ap-btns"><button class="ap-b" id="pushTestBtn">测试手机通知</button><button class="ap-b go" id="heartbeatSave">保存节奏</button></div>
+        <div class="ap-btns single"><button class="ap-b" id="pushTestBtn">测试手机通知</button></div>
         <div class="ap-msg" id="heartbeatMsg"></div>
       </div>
       <div class="group-label">现在</div>
@@ -7327,13 +7347,16 @@ function attachMessageUsage(el, message) {
 
 function openMessageEditor(message) {
   const body = document.getElementById('editMessageBody');
-  body.innerHTML = '<div class="ap-section"><div class="ap-section-title">修改后的内容会成为后续聊天的上下文' + (message.role === 'assistant' ? '，原回复会保存为版本' : '') + '</div><textarea class="ap-in" id="editMessageText" rows="12" maxlength="50000"></textarea><div class="ap-btns single"><button class="ap-b go" id="editMessageSave">保存修改</button></div><div class="ap-msg" id="editMessageMsg"></div></div>';
-  body.querySelector('#editMessageText').value = message.text || '';
-  body.querySelector('#editMessageSave').onclick = async () => {
-    const content = body.querySelector('#editMessageText').value.trim(); const msg = body.querySelector('#editMessageMsg');
-    try { const r = await (await fetch('api/messages/' + encodeURIComponent(message.id), {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({content})})).json(); if(!r.ok) throw new Error(r.detail||'没有保存'); sheets.editMessage.classList.remove('open'); await reloadSaidKeepingPlace(message.id); if (r.format_learned_now) note('（保存好了，Cloudy 会参考你校正过的分条节奏）'); }
-    catch (e) { msg.textContent = '没存上：' + e.message; msg.className = 'ap-msg on bad'; }
-  };
+  body.innerHTML = '<div class="ap-section"><div class="ap-section-title">修改后的内容会成为后续聊天的上下文' + (message.role === 'assistant' ? '，原回复会保存为版本' : '') + '</div><textarea class="ap-in" id="editMessageText" rows="12" maxlength="50000"></textarea><div class="ap-msg" id="editMessageMsg"></div></div>';
+  const area = body.querySelector('#editMessageText');
+  area.value = message.text || '';
+  const was = area.value;
+  area.oninput = () => sheetSaveRefresh('editMessage');
+  sheetSaveBar('editMessage', { dirty: () => area.isConnected && area.value !== was, discard: () => {}, save: async () => {
+    const content = area.value.trim(); const msg = body.querySelector('#editMessageMsg');
+    try { const r = await (await fetch('api/messages/' + encodeURIComponent(message.id), {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({content})})).json(); if(!r.ok) throw new Error(r.detail||'没有保存'); sheetSaveOff('editMessage'); sheets.editMessage.classList.remove('open'); await reloadSaidKeepingPlace(message.id); if (r.format_learned_now) note('（保存好了，Cloudy 会参考你校正过的分条节奏）'); return true; }
+    catch (e) { msg.textContent = '没存上：' + e.message; msg.className = 'ap-msg on bad'; return false; }
+  } });
   sheets.editMessage.classList.add('open');
 }
 async function openMessageVersions(message) {
@@ -10033,7 +10056,7 @@ async function loadTtsCacheStats(body) {
   } catch (_) { label.textContent = '缓存大小未读到'; }
 }
 /* 语音设置页。顶上选给谁设（Cloudy / ChatGPT）；声音卡和「朗读」那组是这位自己的，
-   音色库和 ElevenLabs 连接两位共用。改了就存，不用再按保存。 */
+   音色库和 ElevenLabs 连接两位共用。改了右上角才出现「保存」。 */
 let ttsEditAssistant = 'cloudy', ttsLibEditing = false;
 const TTS_ASSISTANT_NAMES = { cloudy: 'Cloudy', chatgpt: 'ChatGPT' };
 async function fetchTtsSettings(who) {
@@ -10075,9 +10098,14 @@ function ttsTagGroup(cfg) {
     + (last ? '<div class="grow static tts-tag-last"><small>上一次</small><span>' + last + '</span></div>' : '')
     + '</div>';
 }
-function renderTtsSettings(cfg) {
+function renderTtsSettings() {
   const body = document.getElementById('ttsBody');
-  const who = cfg.assistant || ttsEditAssistant;
+  const draft = ttsDraft, who = draft.who;
+  const cfg = {...draft.saved, ...draft.cur};
+  cfg.profiles = {...(draft.saved.profiles || {}), [who]: {...((draft.saved.profiles || {})[who] || {}), active_voice_id: draft.cur.active_voice_id}};
+  if (draft.cur.model_id !== draft.base.model_id)
+    cfg.tags_supported = ['eleven_v4', 'eleven_v3'].some(n => cfg.model_id === n || cfg.model_id.startsWith(n + '_'));
+  const keepTop = body.scrollTop;
   const whoName = TTS_ASSISTANT_NAMES[who] || who;
   const voices = (cfg.voices || []).map(item => ({...item}));
   const active = voices.find(item => item.id === cfg.active_voice_id) || null;
@@ -10120,114 +10148,102 @@ function renderTtsSettings(cfg) {
     + '<div class="group" id="ttsLib">' + voiceRows
     + '<button class="grow tts-add" id="ttsAddVoice" type="button">＋ 从 ElevenLabs 添加音色</button></div>'
     + '<div class="group-label">连接 · 两位共用</div><div class="group">'
-    + '<button class="grow" id="ttsConnectionToggle" type="button" aria-expanded="' + (cfg.has_key ? 'false' : 'true') + '"><span>ElevenLabs</span>'
+    + '<button class="grow" id="ttsConnectionToggle" type="button" aria-expanded="' + (ttsConnOpen ? 'true' : 'false') + '"><span>ElevenLabs</span>'
     + '<span class="val tts-conn-state' + (cfg.has_key ? '' : ' off') + '">' + (cfg.has_key ? '已连接' : '需要 API Key') + '</span><span class="chev">›</span></button>'
-    + '<div class="tts-conn" id="ttsConnection"' + (cfg.has_key ? ' hidden' : '') + '>'
+    + '<div class="tts-conn" id="ttsConnection"' + (ttsConnOpen ? '' : ' hidden') + '>'
     + '<label class="ap-lb">名称<input class="ap-in" id="ttsName" value="' + esc(cfg.name || 'ElevenLabs') + '"></label>'
-    + '<label class="ap-lb">API Key<input class="ap-in" id="ttsToken" type="password" autocomplete="off" placeholder="' + (cfg.has_key ? '已保存；留空则不改' : '输入 ElevenLabs API Key') + '"></label>'
+    + '<label class="ap-lb">API Key<input class="ap-in" id="ttsToken" type="password" autocomplete="off" value="' + esc(draft.cur.token) + '" placeholder="' + (cfg.has_key ? '已保存；留空则不改' : '输入 ElevenLabs API Key') + '"></label>'
     + '<label class="ap-lb">API 基址<input class="ap-in" id="ttsBase" inputmode="url" value="' + esc(cfg.base_url || 'https://api.elevenlabs.io') + '"></label>'
-    + '<div class="ap-btns"><button class="ap-b" id="ttsCatalog" type="button">同步目录</button><button class="ap-b go" id="ttsSaveConnection" type="button">保存连接</button></div></div></div>'
+    + '<div class="ap-btns single"><button class="ap-b" id="ttsCatalog" type="button">同步目录</button></div></div></div>'
     + '<div class="group-label">存储</div><div class="group tts-storage"><div class="grow static"><div class="tts-storage-copy"><span>语音缓存</span><small id="ttsCacheSize">正在读取缓存…</small></div>'
     + '<button class="tts-storage-clear" id="ttsCacheClear" type="button">清空</button></div></div>'
     + '<p class="gnote">代码、链接和 HTML 标签不会朗读。缓存最多占用 500 MB，空间不足时会自动移除最久未播放的语音。</p>'
     + '<div class="tts-saved" id="ttsMsg"></div></div>';
 
-  const rerender = d => {
-    renderTtsSettings(d);
-    if (d.assistant === assistantId) { ttsState.config = d; loadTtsConfig().catch(() => {}); }
-  };
-  // 只改这位自己的：音色、模型、朗读范围、自动朗读
-  const saveProfile = async (patch, done = '已保存') => {
-    try { rerender(await postTtsConfig({assistant: who, ...patch})); ttsSavedToast(body, done); }
-    catch (e) { ttsSavedToast(body, '没保存上：' + e.message, true); }
-  };
-  // 共用的音色库
-  const saveLibrary = async (list, done = '已保存') => {
-    try {
-      rerender(await postTtsConfig({assistant: who, voices: list.map(({id, name, voice_id, provider_name, preview_url}) =>
-        ({id, name, voice_id, provider_name: provider_name || '', preview_url: preview_url || ''}))}));
-      ttsSavedToast(body, done);
-    } catch (e) { ttsSavedToast(body, '没保存上：' + e.message, true); }
-  };
+  body.scrollTop = keepTop;
+
+  const edit = patch => { Object.assign(draft.cur, patch); renderTtsSettings(); sheetSaveRefresh('tts'); };
 
   body.querySelectorAll('[data-tts-assistant]').forEach(btn => btn.onclick = async () => {
     if (btn.dataset.ttsAssistant === who) return;
+    if (!(await sheetMayClose('tts'))) return;
     ttsEditAssistant = btn.dataset.ttsAssistant; ttsLibEditing = false;
-    try { renderTtsSettings(await fetchTtsSettings(ttsEditAssistant)); }
+    try { ttsOpen(await fetchTtsSettings(ttsEditAssistant)); }
     catch (e) { ttsSavedToast(body, e.message, true); }
   });
   const hero = body.querySelector('#ttsHeroPlay');
   hero.onclick = () => { if (active && active.preview_url) toggleTtsPreview(hero, active.preview_url); };
   body.querySelector('#ttsModelRow').onclick = () => openTtsPicker('model', cfg.model_id, item =>
-    saveProfile({model_id: item.model_id, model_name: item.name || item.model_id}));
+    edit({model_id: item.model_id, model_name: item.name || item.model_id}));
   body.querySelectorAll('[data-read]').forEach(btn => btn.onclick = () => {
-    if (btn.classList.contains('on')) return;
-    saveProfile({read_mode: btn.dataset.read});
+    if (!btn.classList.contains('on')) edit({read_mode: btn.dataset.read});
   });
   body.querySelector('#ttsAutoRow').onclick = () => {
     if (!cfg.auto_play) unlockTtsAudio();
-    saveProfile({auto_play: !cfg.auto_play}, cfg.auto_play ? '自动朗读已关' : '自动朗读已开');
+    edit({auto_play: !cfg.auto_play});
   };
   const tagModel = body.querySelector('#ttsTagModel');
   tagModel.onchange = () => {
     const m = tagModel.value === '' ? null : ttsTagModels(cfg)[Number(tagModel.value)];
-    saveProfile({tag_provider_id: m ? m.provider_id : '', tag_model_id: m ? m.model_id : ''}, m ? '语气用 ' + m.model_id : '不加语气');
+    edit({tag_provider_id: m ? m.provider_id : '', tag_model_id: m ? m.model_id : ''});
   };
   const tagNote = body.querySelector('#ttsTagNote');
-  tagNote.onchange = () => { if (tagNote.value.trim() !== (cfg.tag_note || '')) saveProfile({tag_note: tagNote.value.trim()}); };
+  tagNote.oninput = () => { draft.cur.tag_note = tagNote.value; sheetSaveRefresh('tts'); };
   const libEdit = body.querySelector('#ttsLibEdit');
-  if (libEdit) libEdit.onclick = () => { ttsLibEditing = !ttsLibEditing; renderTtsSettings(cfg); };
+  if (libEdit) libEdit.onclick = () => { ttsLibEditing = !ttsLibEditing; renderTtsSettings(); };
   body.querySelectorAll('.tts-voice-row').forEach(row => row.onclick = event => {
     const id = row.dataset.voice;
     const rename = event.target.closest('[data-rename]'), remove = event.target.closest('[data-remove]');
     if (rename) {
       const item = voices.find(v => v.id === id);
       const name = prompt('给这个音色起个名字', item.name || '');
-      if (name && name.trim() && name.trim() !== item.name) { item.name = name.trim().slice(0, 80); saveLibrary(voices, '已改名'); }
+      if (name && name.trim() && name.trim() !== item.name) { item.name = name.trim().slice(0, 80); edit({voices}); }
       return;
     }
     if (remove) {
       const item = voices.find(v => v.id === id);
       const users = usedBy(id).map(key => TTS_ASSISTANT_NAMES[key]);
       if (!confirm('从音色库删掉「' + item.name + '」？' + (users.length ? '\n' + users.join('、') + ' 正在用它，删掉后要重新选一个。' : ''))) return;
-      saveLibrary(voices.filter(v => v.id !== id), '已删除');
+      edit({voices: voices.filter(v => v.id !== id), ...(draft.cur.active_voice_id === id ? {active_voice_id: ''} : {})});
       return;
     }
     if (ttsLibEditing || (active && active.id === id)) return;
-    saveProfile({active_voice_id: id}, whoName + ' 换成了「' + (voices.find(v => v.id === id) || {}).name + '」');
+    edit({active_voice_id: id});
   });
   body.querySelector('#ttsAddVoice').onclick = () => openTtsPicker('voice', '', item => {
     if (voices.some(v => v.voice_id === item.voice_id)) { ttsSavedToast(body, '音色库里已经有它了', true); return; }
     const profile = {id: ttsProfileId(), name: item.name || item.voice_id, voice_id: item.voice_id,
       provider_name: item.name || item.voice_id, preview_url: item.preview_url || ''};
     // 第一次加音色时顺手给这位用上，免得还要再点一下
-    postTtsConfig({assistant: who, voices: [...voices, profile], ...(active ? {} : {active_voice_id: profile.id})})
-      .then(d => { rerender(d); ttsSavedToast(body, '已加入音色库'); })
-      .catch(e => ttsSavedToast(body, '没加上：' + e.message, true));
+    edit({voices: [...voices, profile], ...(active ? {} : {active_voice_id: profile.id})});
   });
 
   const connection = body.querySelector('#ttsConnection');
   const connectionToggle = body.querySelector('#ttsConnectionToggle');
   connectionToggle.onclick = () => {
-    const willOpen = connection.hidden;
-    connection.hidden = !willOpen;
-    connectionToggle.setAttribute('aria-expanded', String(willOpen));
+    ttsConnOpen = connection.hidden;
+    connection.hidden = !ttsConnOpen;
+    connectionToggle.setAttribute('aria-expanded', String(ttsConnOpen));
   };
-  const saveConnection = async () => {
-    const payload = {assistant: who, name: body.querySelector('#ttsName').value, base_url: body.querySelector('#ttsBase').value};
-    const token = body.querySelector('#ttsToken').value;
-    if (token) payload.token = token;
-    return postTtsConfig(payload);
-  };
-  body.querySelector('#ttsSaveConnection').onclick = async () => {
-    try { const d = await saveConnection(); rerender(d); ttsSavedToast(body, '连接已保存'); }
-    catch (e) { ttsSavedToast(body, '没保存上：' + e.message, true); }
-  };
+  [['#ttsName', 'name'], ['#ttsBase', 'base_url'], ['#ttsToken', 'token']].forEach(([sel, key]) => {
+    const input = body.querySelector(sel);
+    input.oninput = () => { draft.cur[key] = input.value; sheetSaveRefresh('tts'); };
+  });
+  // 同步目录要用新的连接：连接那几项改了就先单独存这几项（别的改动还留着等「保存」）。
   body.querySelector('#ttsCatalog').onclick = async () => {
     const button = body.querySelector('#ttsCatalog');
     button.disabled = true; button.textContent = '正在同步…';
     try {
-      await saveConnection(); const d = await fetchTtsCatalog();
+      const conn = {};
+      ['name', 'base_url', 'token'].forEach(key => { if (draft.cur[key] !== draft.base[key]) conn[key] = draft.cur[key]; });
+      if (Object.keys(conn).length) {
+        const d = await postTtsConfig({assistant: who, ...conn});
+        draft.saved = d;
+        draft.base.name = draft.cur.name = d.name || ''; draft.base.base_url = draft.cur.base_url = d.base_url || '';
+        draft.base.token = draft.cur.token = '';
+        sheetSaveRefresh('tts');
+      }
+      const d = await fetchTtsCatalog();
       ttsSavedToast(body, '已同步 ' + d.models.length + ' 个模型、' + d.voices.length + ' 个音色');
     } catch (e) { ttsSavedToast(body, '同步失败：' + e.message, true); }
     finally { button.disabled = false; button.textContent = '同步目录'; }
@@ -10242,11 +10258,48 @@ function renderTtsSettings(cfg) {
   };
   loadTtsCacheStats(body);
 }
+/* 草稿：base 是服务器上这位现在的设置（加共用的音色库和连接），cur 是正在改的；按「保存」一次发出去。 */
+let ttsDraft = null, ttsConnOpen = false;
+function ttsVoiceList(list) {
+  return (list || []).map(({id, name, voice_id, provider_name, preview_url}) =>
+    ({id, name, voice_id, provider_name: provider_name || '', preview_url: preview_url || ''}));
+}
+function ttsOpen(cfg) {
+  const who = cfg.assistant || ttsEditAssistant;
+  const base = {
+    active_voice_id: cfg.active_voice_id || '', model_id: cfg.model_id || '', model_name: cfg.model_name || '',
+    read_mode: cfg.read_mode || 'plain', auto_play: !!cfg.auto_play,
+    tag_provider_id: cfg.tag_provider_id || '', tag_model_id: cfg.tag_model_id || '', tag_note: cfg.tag_note || '',
+    voices: ttsVoiceList(cfg.voices), name: cfg.name || 'ElevenLabs', base_url: cfg.base_url || 'https://api.elevenlabs.io', token: '',
+  };
+  if (!ttsDraft || ttsDraft.who !== who) ttsConnOpen = !cfg.has_key;
+  ttsDraft = {who, saved: cfg, ...draftOf(base)};
+  renderTtsSettings();
+  sheetSaveBar('tts', {dirty: () => draftDirty(ttsDraft), save: ttsSave, discard: () => {}});
+}
+async function ttsSave() {
+  const draft = ttsDraft, body = document.getElementById('ttsBody');
+  const patch = draftChanged(draft);
+  if (patch.voices) patch.voices = ttsVoiceList(patch.voices);
+  if ('tag_note' in patch) patch.tag_note = patch.tag_note.trim();
+  if (!patch.token) delete patch.token;
+  if (patch.model_id && !patch.model_name) patch.model_name = draft.cur.model_name;
+  try {
+    const d = await postTtsConfig({assistant: draft.who, ...patch});
+    ttsOpen(d);
+    if (d.assistant === assistantId) { ttsState.config = d; loadTtsConfig().catch(() => {}); }
+    ttsSavedToast(body, '已保存');
+    return true;
+  } catch (e) {
+    ttsSavedToast(body, '没保存上：' + e.message, true);
+    return false;
+  }
+}
 document.getElementById('ttsRow').onclick = async () => {
   sheets.tts.classList.add('open');
-  ttsEditAssistant = assistantId; ttsLibEditing = false;   // 打开时先设当前这位
-  try { renderTtsSettings(await fetchTtsSettings(ttsEditAssistant)); }
-  catch (e) { document.getElementById('ttsBody').innerHTML = '<div class="gnote">语音设置没读到：' + instructionEsc(e.message) + '</div>'; }
+  ttsEditAssistant = assistantId; ttsLibEditing = false; ttsDraft = null;   // 打开时先设当前这位
+  try { ttsOpen(await fetchTtsSettings(ttsEditAssistant)); }
+  catch (e) { sheetSaveOff('tts'); document.getElementById('ttsBody').innerHTML = '<div class="gnote">语音设置没读到：' + instructionEsc(e.message) + '</div>'; }
 };
 const ttsPlayerEl = document.getElementById('ttsPlayer');
 const ttsPlayerToggle = document.getElementById('ttsPlayerToggle');
@@ -11190,6 +11243,12 @@ function cdWakePanel() {
   const status = document.createElement('div');
   status.className = 'cd-wake-status'; status.setAttribute('aria-live', 'polite');
   status.textContent = cdWakeStatus(w);
+  // 开关、几点、tokens 先记着；跟存着的不一样才出现「保存」。
+  const saved = () => { const c = cdWake || w; return { on: !!c.on, time: c.time || '23:30', tokens: Number(c.tokens) }; };
+  const cur = saved();
+  const save = stEl('button', 'cd-run cd-save', '保存'); save.type = 'button';
+  const dirty = () => JSON.stringify(cur) !== JSON.stringify(saved());
+  const refresh = () => { save.hidden = !dirty(); };
   const put = async (patch) => {
     const r = await fetch('api/cloudy-diary/wake', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
@@ -11206,13 +11265,7 @@ function cdWakePanel() {
   const knob = sw.querySelector('.sw');
   const paint = (on) => { knob.classList.toggle('on', !!on); knob.setAttribute('aria-checked', on ? 'true' : 'false'); };
   paint(w.on);
-  sw.onclick = async () => {
-    const next = !knob.classList.contains('on');
-    paint(next); knob.classList.add('wait');
-    try { paint((await put({ on: next })).on); }
-    catch (e) { paint(!next); note0('（' + e.message + '）'); }
-    knob.classList.remove('wait');
-  };
+  sw.onclick = () => { cur.on = !cur.on; paint(cur.on); refresh(); };
 
   const field = (label, input, hintText) => {
     const l = document.createElement('label'); l.className = 'cd-wake-field';
@@ -11223,21 +11276,23 @@ function cdWakePanel() {
   };
   const time = document.createElement('input');
   time.type = 'time'; time.className = 'ap-in'; time.value = w.time || '23:30';
-  time.onchange = async () => {
-    if (!time.value) return;
-    try { time.value = (await put({ time: time.value })).time; }
-    catch (e) { note0('（' + e.message + '）'); }
-  };
+  time.oninput = () => { if (time.value) cur.time = time.value; refresh(); };
   const [low, high] = w.tokens_range || [4000, 64000];
   const tokens = document.createElement('input');
   tokens.type = 'number'; tokens.className = 'ap-in'; tokens.inputMode = 'numeric';
   tokens.min = low; tokens.max = high; tokens.step = 1000; tokens.value = w.tokens;
-  tokens.onchange = async () => {
-    const v = parseInt(tokens.value, 10);
-    if (!Number.isFinite(v)) { tokens.value = (cdWake || w).tokens; return; }
-    try { tokens.value = (await put({ tokens: v })).tokens; }
-    catch (e) { note0('（' + e.message + '）'); }
+  tokens.oninput = () => { const v = parseInt(tokens.value, 10); if (Number.isFinite(v)) cur.tokens = v; refresh(); };
+  const saveNow = async () => {
+    save.disabled = true;
+    try {
+      const d = await put({ on: cur.on, time: cur.time, tokens: cur.tokens });
+      Object.assign(cur, saved()); paint(d.on); time.value = d.time; tokens.value = d.tokens;
+      return true;
+    } catch (e) { note0('（' + e.message + '）'); return false; }
+    finally { save.disabled = false; refresh(); }
   };
+  save.onclick = saveNow;
+  box._guard = { dirty, save: saveNow, discard: () => {} };
 
   const run = document.createElement('button');
   run.type = 'button'; run.className = 'cd-run'; run.textContent = '现在叫他写一篇';
@@ -11261,7 +11316,8 @@ function cdWakePanel() {
   box.append(sw,
     field('每天几点', time),
     field('上下文 tokens', tokens, '可以填 ' + low + '–' + high),
-    status, run);
+    save, status, run);
+  refresh();
   return box;
 }
 
@@ -11335,7 +11391,12 @@ async function renderCloudyDiary(keep) {
   const wakeSlot = document.createElement('div');
   wallBody.appendChild(wakeSlot);
   const paintWake = () => { wakeSlot.innerHTML = ''; if (cdWakeOpen) wakeSlot.appendChild(cdWakePanel()); };
-  gear.onclick = () => { cdWakeOpen = !cdWakeOpen; gear.setAttribute('aria-expanded', cdWakeOpen ? 'true' : 'false'); paintWake(); };
+  gear.onclick = async () => {
+    if (cdWakeOpen && wakeSlot.firstChild && !(await guardLeave(wakeSlot.firstChild._guard))) return;
+    cdWakeOpen = !cdWakeOpen; gear.setAttribute('aria-expanded', cdWakeOpen ? 'true' : 'false'); paintWake();
+  };
+  sheetGuards.wall = { dirty: () => !!(wakeSlot.isConnected && wakeSlot.firstChild && wakeSlot.firstChild._guard.dirty()),
+    save: () => wakeSlot.firstChild._guard.save(), discard: () => {} };
 
   wallBody.appendChild(cdPasswordRow((item) => { cdShowEntry(item); cdPaintList(); }));
   const list = document.createElement('div');
@@ -11496,6 +11557,7 @@ async function renderHerDiary() {
         };
         actions.append(cancel, save);
         editor.append(input, actions);
+        inlineFormGuard(editor, save, cancel, () => renderHerDiary());
         text.replaceWith(editor);
         edit.hidden = true; del.hidden = true;
         input.focus(); input.setSelectionRange(input.value.length, input.value.length);
@@ -11868,6 +11930,7 @@ async function renderWhisper() {
         };
         actions.append(cancel, save);
         editor.append(input, actions);
+        inlineFormGuard(editor, save, cancel, () => renderWhisper());
         content.replaceWith(editor);
         meta.hidden = true;
         input.focus(); input.setSelectionRange(input.value.length, input.value.length);
@@ -12393,10 +12456,17 @@ async function renderStudySettings() {
   (settings.times&&settings.times.length?settings.times:['20:00']).forEach(addTimeRow); const add=document.createElement('button'); add.type='button'; add.className='nk-time-add'; add.textContent='＋ 再加一次'; add.onclick=()=>addTimeRow('20:00'); timeLabel.append(timeList,add); form.appendChild(timeLabel);
   const tokenLabel=document.createElement('label'); tokenLabel.textContent='每次原文最多读取 tokens'; const tokenInput=document.createElement('input'); tokenInput.type='number'; tokenInput.min=1000; tokenInput.max=12000; tokenInput.step=500; tokenInput.value=settings.reading_tokens||4000; tokenLabel.appendChild(tokenInput); form.appendChild(tokenLabel);
   const hint=document.createElement('div'); hint.className='nk-setting-hint'; hint.textContent='有新留言时，会先单独回信，再另起一次阅读。两次使用不同输入。'; form.appendChild(hint);
-  const save=document.createElement('button'); save.className='save'; save.textContent='保存阅读安排'; save.onclick=async()=>{ save.disabled=true; try { const times=[...timeList.querySelectorAll('input[type="time"]')].map(x=>x.value).filter(Boolean); const parts=modelSelect.value.split('\u0000'); const r=await fetch('api/nook/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({times,reading_tokens:+tokenInput.value,chat_id:chatSelect.value,model_provider_id:parts[0]||'',model_id:parts[1]||''})}); const d=await r.json(); if(!r.ok||!d.ok)throw new Error(d.detail||'没有保存'); renderStudySettings(); } catch(e){ note0('（'+e.message+'）'); save.disabled=false; } }; form.appendChild(save); panel.appendChild(form);
+  // 改了右上角才出现「保存」；没存就返回会问。
+  const planNow=()=>JSON.stringify([chatSelect.value, modelSelect.value, [...timeList.querySelectorAll('input[type="time"]')].map(x=>x.value), tokenInput.value]);
+  const savePlan=async()=>{ try { const times=[...timeList.querySelectorAll('input[type="time"]')].map(x=>x.value).filter(Boolean); const parts=modelSelect.value.split('\u0000'); const r=await fetch('api/nook/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({times,reading_tokens:+tokenInput.value,chat_id:chatSelect.value,model_provider_id:parts[0]||'',model_id:parts[1]||''})}); const d=await r.json(); if(!r.ok||!d.ok)throw new Error(d.detail||'没有保存'); sheetSaveOff('nook'); renderStudySettings(); return true; } catch(e){ note0('（'+e.message+'）'); return false; } };
+  panel.appendChild(form);
+  const refreshPlan=()=>sheetSaveRefresh('nook');
+  form.addEventListener('input', refreshPlan); form.addEventListener('change', refreshPlan); form.addEventListener('click', ()=>setTimeout(refreshPlan));
   const controls=document.createElement('div'); controls.className='nk-detail-actions';
   const toggle=document.createElement('button'); toggle.className='primary'; toggle.textContent=settings.on?'暂停定时阅读':'打开定时阅读'; toggle.onclick=async()=>{ if(!settings.on&&(!settings.chat_id||!settings.model_id))return note0('（先选择摘要来源和模型）'); toggle.disabled=true; const r=await fetch('api/nook/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!settings.on})}); if(r.ok)renderStudySettings(); else {toggle.disabled=false;note0('（没有保存好）');} };
   const run=document.createElement('button'); run.textContent='现在读一会儿'; run.disabled=!books.some(b=>!b.collected)||!settings.chat_id||!settings.model_id; run.onclick=async()=>{run.disabled=true;run.textContent='叫他去了…';try{const r=await fetch('api/nook/run',{method:'POST'});if(!r.ok)throw 0;note('Cloudy 醒来后会自己进书房。');setTimeout(renderStudySettings,3000);}catch(e){note0('（这次没有叫醒他）');run.disabled=false;run.textContent='现在读一会儿';}}; controls.append(toggle,run); panel.appendChild(controls); nkRoomShell(panel);
+  const planSaved=planNow();
+  sheetSaveBar('nook',{dirty:()=>nkView==='settings'&&planNow()!==planSaved,save:savePlan,discard:()=>{}});
 }
 
 async function renderReadingNotes(bookId) {
@@ -12672,7 +12742,9 @@ function openAnno(anchor, fresh) {
 }
 
 nkTocBtn.onclick = openToc;
-nkBackBtn.onclick = () => {
+nkBackBtn.onclick = async () => {
+  if (!(await sheetMayClose('nook'))) return;
+  sheetSaveOff('nook');
   if ((nkView === 'chapter' || nkView === 'notes' || nkView === 'shares') && nkDetailId) return renderBookDetail(nkDetailId);
   if (nkView !== 'shelf') return loadShelf();
   nkRoomMode(false); sheets.nook.classList.remove('open');
@@ -12733,6 +12805,7 @@ function stDate(ts) {
 function stStopPoll() { if (stPoll) { clearTimeout(stPoll); stPoll = null; } }
 function stClear(view) {
   stStopPoll(); stView = view; stBody.innerHTML = ''; stBody.scrollTop = 0;
+  sheetSaveOff('story'); stSetBtn.hidden = false;
   stSetBtn.style.visibility = view === 'shelf' || view === 'story' ? '' : 'hidden';
 }
 function stWait(text) { stBody.innerHTML = ''; stBody.appendChild(stEl('div', 'st-wait', text)); }
@@ -12827,7 +12900,7 @@ async function stBox() {
 }
 
 /* 一排板块开关，每个后面写大约多少 tokens；下面一行合计。onChange 拿到新的 context。 */
-function stContextPicker(state, getText, onChange) {
+function stContextPicker(state, getText, onChange, getExtra) {
   const wrap = stEl('div', 'st-ctx');
   const card = stEl('div', 'hcard');
   const vals = {};
@@ -12922,7 +12995,7 @@ function stContextPicker(state, getText, onChange) {
     timer = setTimeout(async () => {
       const my = ++seq;
       let d;
-      try { d = await stSend('/preview', 'POST', { context: state.context, language: state.language, text: getText ? getText() : '' }); }
+      try { d = await stSend('/preview', 'POST', Object.assign({ context: state.context, language: state.language, text: getText ? getText() : '' }, getExtra ? getExtra() : {})); }
       catch (e) { return; }
       if (my !== seq) return;
       ST_CHIPS.forEach(([key]) => {
@@ -12980,17 +13053,28 @@ async function stSlip(slip) {
   picker = stContextPicker(state, () => ta.value);
   stBody.appendChild(picker);
   const actions = stEl('div', 'st-actions');
-  const save = stEl('button', 'primary', '保存'); save.type = 'button';
   const payload = () => ({ text: ta.value, language: state.language, context: state.context, pinned: state.pinned });
-  save.onclick = async () => {
-    save.disabled = true;
-    try {
-      if (slip) await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload());
-      else await stSend('/slips', 'POST', payload());
-      stSlipBack === 'shelf' ? stShelf() : stBox();
-    } catch (e) { note0(e.message); save.disabled = false; }
-  };
-  const tellNow = stEl('button', '', '用这张讲'); tellNow.type = 'button';
+  // 改了右上角才出现「保存」；新纸条写了字才算改了。
+  const was = JSON.stringify(payload());
+  if (!stBody._saveWatch) {
+    stBody._saveWatch = true;
+    stBody.addEventListener('input', () => sheetSaveRefresh('story'));
+    stBody.addEventListener('click', () => setTimeout(() => sheetSaveRefresh('story')));
+  }
+  sheetSaveBar('story', {
+    dirty: () => stView === 'slip' && JSON.stringify(payload()) !== was,
+    slot: stSetBtn, discard: () => {},
+    save: async () => {
+      try {
+        if (slip) await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload());
+        else await stSend('/slips', 'POST', payload());
+        sheetSaveOff('story');
+        stSlipBack === 'shelf' ? stShelf() : stBox();
+        return true;
+      } catch (e) { note0(e.message); return false; }
+    },
+  });
+  const tellNow = stEl('button', 'primary', '用这张讲'); tellNow.type = 'button';
   tellNow.onclick = async () => {
     tellNow.disabled = true;
     try {
@@ -13001,7 +13085,7 @@ async function stSlip(slip) {
   };
   const pin = stEl('button', 'quiet', state.pinned ? '取消置顶' : '置顶'); pin.type = 'button';
   pin.onclick = () => { state.pinned = !state.pinned; pin.textContent = state.pinned ? '取消置顶' : '置顶'; };
-  actions.append(save, tellNow, pin);
+  actions.append(tellNow, pin);
   if (slip) {
     const del = stEl('button', 'quiet', '删掉'); del.type = 'button';
     del.onclick = async () => {
@@ -13621,11 +13705,33 @@ async function stSettings() {
   if (stView !== 'settings') return;
   stBody.innerHTML = '';
   stBody.appendChild(nkHead('默认设置', ''));
-  const state = { language: cfg.language, context: Object.assign({}, cfg.context) };
-  const save = async (body) => {
-    try { stConfig = await stSend('/settings', 'POST', body); stTakeLists(stConfig); return stConfig; }
-    catch (e) { note0(e.message); }
-  };
+  // 改的都先记在草稿里，右上角「保存」一次存（「读到时念出来」存在这台设备上，也等保存）。
+  const keys = ['chat_id', 'effort', 'minutes', 'budget', 'language', 'context', 'paint_rounds', 'paint_provider_id',
+    'paint_model_id', 'paint_effort', 'spots_on', 'spot_rounds', 'spot_provider_id', 'spot_model_id', 'spot_effort', 'notes_on'];
+  const base = {};
+  keys.forEach(k => { base[k] = cfg[k] == null ? '' : cfg[k]; });
+  base.notes_aloud = stNotesAloud();
+  const draft = draftOf(base);
+  const state = { language: draft.cur.language, context: draft.cur.context };
+  const view = () => Object.assign({}, cfg, draft.cur, { story_chat_id: draft.cur.chat_id || cfg.current_chat_id });
+  const save = async (patch) => { Object.assign(draft.cur, patch); sheetSaveRefresh('story'); return view(); };
+  sheetSaveBar('story', {
+    dirty: () => stView === 'settings' && draftDirty(draft),
+    slot: stSetBtn,
+    discard: () => {},
+    save: async () => {
+      const patch = draftChanged(draft);
+      const aloud = patch.notes_aloud; delete patch.notes_aloud;
+      if (patch.context && patch.context.book && !patch.context.book_id) { note0('开了「书房」就要选一本书'); return false; }
+      try {
+        if (Object.keys(patch).length) { stConfig = await stSend('/settings', 'POST', patch); stTakeLists(stConfig); }
+        if (aloud != null) localStorage.setItem('stNotesAloud', aloud ? '1' : '0');
+        draft.base = JSON.parse(JSON.stringify(draft.cur));
+        sheetSaveRefresh('story');
+        return true;
+      } catch (e) { note0(e.message); return false; }
+    },
+  });
 
   // 用哪间聊天：摘要、聊天记录、指令和模型都从这间来。
   stBody.appendChild(stEl('div', 'hsect', '聊天'));
@@ -13640,7 +13746,7 @@ async function stSettings() {
     const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
     chatNote.textContent = chat ? (chat.model_id || '还没选模型') + ' · ' + stEffortName(d.effort || (chat && chat.effort)) : '';
   };
-  chatSel.onchange = async () => { const d = await save({ chat_id: chatSel.value }); if (d) { paintChat(d); paintEffort(d); picker.refresh(); } };
+  chatSel.onchange = async () => { const d = await save({ chat_id: chatSel.value }); paintChat(d); paintEffort(d); picker.refresh(); };
   stBody.append(chatSel, chatNote);
 
   // effort：他动笔前想多久。跟着聊天，或者给故事单独定一个。
@@ -13654,7 +13760,7 @@ async function stSettings() {
   };
   [['', '跟着聊天']].concat(ST_EFFORTS).forEach(([id, name]) => {
     const c = stEl('button', 'chip', name); c.type = 'button';
-    c.onclick = async () => { const d = await save({ effort: id }); if (d) { paintEffort(d); paintChat(d); } };
+    c.onclick = async () => { const d = await save({ effort: id }); paintEffort(d); paintChat(d); };
     effChips.push([id, c]); effRow.appendChild(c);
   });
   stBody.append(effRow);
@@ -13681,18 +13787,16 @@ async function stSettings() {
   const btx = stEl('span', 'tx', '每篇上限'); btx.appendChild(stEl('small', '', cfg.budget_range[0] + '–' + cfg.budget_range[1] + ' tokens'));
   const num = stEl('input', 'st-num'); num.type = 'number'; num.inputMode = 'numeric';
   num.min = cfg.budget_range[0]; num.max = cfg.budget_range[1]; num.step = 1000; num.value = cfg.budget;
-  num.onchange = async () => { await save({ budget: Number(num.value) }); picker.refresh(); };
+  num.oninput = () => { save({ budget: Number(num.value) }); picker.refresh(); };
   brow.append(btx, num); budgetCard.appendChild(brow);
   stBody.appendChild(budgetCard);
 
   stBody.appendChild(stEl('div', 'hsect', '语言'));
-  stBody.appendChild(stLangChips(state, async lang => { await save({ language: lang }); picker.refresh(); }));
+  stBody.appendChild(stLangChips(state, lang => { save({ language: lang }); picker.refresh(); }));
 
   stBody.appendChild(stEl('div', 'hsect', '上下文'));
-  const picker = stContextPicker(state, null, async ctx => {
-    if (ctx.book && !ctx.book_id) return;
-    await save({ context: ctx });
-  });
+  const picker = stContextPicker(state, null, ctx => { save({ context: ctx }); },
+    () => ({ budget: draft.cur.budget, chat_id: draft.cur.chat_id }));
   stBody.appendChild(picker);
 
   const group = stEl('div', 'st-group');
@@ -13767,7 +13871,7 @@ async function stSettings() {
   };
   noteCard.append(
     switchRow('写完就写留言', cfg.notes_on, async next => !!(await save({ notes_on: next }))),
-    switchRow('读到时念出来', stNotesAloud(), async next => { localStorage.setItem('stNotesAloud', next ? '1' : '0'); return true; }));
+    switchRow('读到时念出来', base.notes_aloud, async next => !!(await save({ notes_aloud: next }))));
   stBody.appendChild(noteCard);
   try {
     const st = await stApi('/studio?force=1');
@@ -13818,7 +13922,8 @@ function stModelPick(cfg, prefix, save) {
   return [sel, effRow];
 }
 
-stBackBtn.onclick = () => {
+stBackBtn.onclick = async () => {
+  if (!(await sheetMayClose('story'))) return;
   if (stView === 'slip') return stSlipBack === 'shelf' ? stShelf() : stBox();
   if (stView === 'storyset') return stOpenStory(stStoryId);
   if (stView !== 'shelf') return stShelf();
@@ -14255,10 +14360,117 @@ function codeOf(dt) {   // 票号：年月日拆开，像真小票那样
   const y = String(dt.getFullYear()).slice(2);
   return y + ' ' + String(dt.getMonth() + 1).padStart(2, '0') + ' ' + String(dt.getDate()).padStart(2, '0');
 }
+/* ---- 改了才出现「保存」
+   一页（或一张卡）注册 dirty / save：没改时右上角是空的、左上角就是返回；改了右上角出现「保存」，
+   改回原样它又消失；没存就关，问「保存 / 不保存 / 取消」。 */
+const sheetGuards = {};
+let askSaveWrap = null;
+function askSave() {
+  if (!askSaveWrap) {
+    askSaveWrap = document.createElement('div');
+    askSaveWrap.className = 'ask-save';
+    askSaveWrap.innerHTML = '<div class="ask-save-card" role="dialog" aria-modal="true"><div class="ask-save-t">还没保存</div>'
+      + '<button type="button" data-a="save" class="go">保存</button><button type="button" data-a="discard">不保存</button>'
+      + '<button type="button" data-a="cancel">取消</button></div>';
+    document.body.appendChild(askSaveWrap);
+  }
+  return new Promise(resolve => {
+    const done = a => { askSaveWrap.classList.remove('on'); document.removeEventListener('keydown', key, true); resolve(a); };
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); done('cancel'); } };
+    askSaveWrap.onclick = e => {
+      const b = e.target.closest('[data-a]');
+      if (b) done(b.dataset.a); else if (e.target === askSaveWrap) done('cancel');
+    };
+    document.addEventListener('keydown', key, true);
+    requestAnimationFrame(() => askSaveWrap.classList.add('on'));
+  });
+}
+// 关之前问一句；返回 true 就可以关。
+async function guardLeave(guard) {
+  if (!guard || !guard.dirty()) return true;
+  const a = await askSave();
+  if (a === 'save') return !!(await guard.save());
+  if (a === 'discard') { if (guard.discard) guard.discard(); return true; }
+  return false;
+}
+// 页面里的行内编辑卡（记忆卡、时间线、原文……）各自登记在这里；关整页时它们改了没存也要问。
+const inlineGuards = new Set();
+function sheetMayClose(k) {
+  const g = sheetGuards[k];
+  inlineGuards.forEach(x => { if (!x.root.isConnected) inlineGuards.delete(x); });
+  const open = [...inlineGuards].filter(x => sheets[k] && sheets[k].contains(x.root) && x.dirty());
+  if (!open.length) return guardLeave(g);
+  // 行内卡的「保存」各自存好会换回卡片：点完先留在这页，看着存好了再走。
+  return guardLeave({ dirty: () => true, discard: () => { if (g && g.discard) g.discard(); },
+    save: async () => { if (g && g.dirty() && !(await g.save())) return false; open.forEach(x => x.saveBtn.click()); return false; } });
+}
+function formSnapshot(root) {
+  return JSON.stringify([...root.querySelectorAll('input, textarea, select')].map(el => (el.type === 'checkbox' || el.type === 'radio') ? el.checked : el.value));
+}
+// 行内编辑卡：「保存」改了才出现；「取消」改过就先问。onCancel 是原来取消要做的事。
+function inlineFormGuard(root, saveBtn, cancelBtn, onCancel) {
+  const was = formSnapshot(root);
+  const guard = { root, saveBtn, dirty: () => root.isConnected && formSnapshot(root) !== was };
+  const refresh = () => { saveBtn.hidden = !guard.dirty(); };
+  root.addEventListener('input', refresh); root.addEventListener('change', refresh);
+  root.addEventListener('click', () => setTimeout(refresh));
+  refresh();
+  inlineGuards.add(guard);
+  if (cancelBtn) cancelBtn.onclick = async event => {
+    if (await guardLeave({ dirty: guard.dirty, save: async () => { saveBtn.click(); return false; } })) { inlineGuards.delete(guard); onCancel(event); }
+  };
+  guard.refresh = refresh;
+  return guard;
+}
+// 在 sheets[k] 的右上角挂「保存」。dirty() 说现在跟存着的不一样；save() 存好返回 true。
+function sheetSaveBar(k, guard) {
+  sheetGuards[k] = guard;
+  const head = sheets[k].querySelector('.head');
+  let btn = head.querySelector('.hsave');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'hbtn hsave'; btn.textContent = '保存';
+    head.appendChild(btn);
+  }
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await guard.save(); } finally { btn.disabled = false; sheetSaveRefresh(k); }
+  };
+  sheetSaveRefresh(k);
+}
+function sheetSaveRefresh(k) {
+  const head = sheets[k] && sheets[k].querySelector('.head');
+  const btn = head && head.querySelector('.hsave');
+  if (!btn) return;
+  const g = sheetGuards[k];
+  const on = !!(g && g.dirty());
+  btn.hidden = !on;
+  const space = head.querySelector('.hspace');
+  if (space) space.hidden = on;
+  if (g && g.slot) [].concat(g.slot).forEach(el => { el.hidden = on; });
+}
+function sheetSaveOff(k) {
+  delete sheetGuards[k];
+  sheetSaveRefresh(k);
+  const btn = sheets[k] && sheets[k].querySelector('.head .hsave');
+  if (btn) btn.hidden = true;
+  const space = sheets[k] && sheets[k].querySelector('.head .hspace');
+  if (space) space.hidden = false;
+}
+// 一页的草稿：base 是服务器上存着的，cur 是正在改的。
+function draftOf(base) { return {base: JSON.parse(JSON.stringify(base)), cur: JSON.parse(JSON.stringify(base))}; }
+function draftDirty(d) { return !!d && JSON.stringify(d.cur) !== JSON.stringify(d.base); }
+function draftChanged(d) {
+  const out = {};
+  Object.keys(d.cur).forEach(key => { if (JSON.stringify(d.cur[key]) !== JSON.stringify(d.base[key])) out[key] = d.cur[key]; });
+  return out;
+}
+
 document.querySelectorAll('[data-close]').forEach(el => {
-  el.onclick = () => {
+  el.onclick = async () => {
     const k = el.dataset.close;
     if (k === 'drawer') return closeDrawer();
+    if (!(await sheetMayClose(k))) return;
     if (k === 'tool') { sheetStack = []; }
     const wrap = sheets[k];
     clearSheetKeyboardOffset(wrap);
@@ -14295,7 +14507,11 @@ Object.entries(sheets).forEach(([k, wrap]) => {
     if (!dragging) return;
     dragging = false;
     sheet.style.transition = 'transform .2s ease';
-    if (curY > 110) {
+    if (curY > 110 && sheetGuards[k] && sheetGuards[k].dirty()) {
+      sheet.style.transform = '';
+      setTimeout(() => { sheet.style.transition = ''; }, 220);
+      sheetMayClose(k).then(ok => { if (ok) doClose(); });
+    } else if (curY > 110) {
       sheet.style.transform = 'translateY(105%)';
       setTimeout(() => { doClose(); sheet.style.transform = ''; sheet.style.transition = ''; }, 180);
     } else {
@@ -14778,15 +14994,27 @@ function heartbeatStatusText(d) {
   return text;
 }
 
+// 节奏那几格：跟存着的不一样，右上角才出现「保存」。
+const HB_FIELDS = [['hbDayMinutes', 'day_minutes'], ['hbNightMinutes', 'night_minutes'], ['hbDayStart', 'day_start'],
+  ['hbDayEnd', 'day_end'], ['hbDailyLimit', 'daily_limit']];
+let hbSaved = null;
+function hbValues() {
+  const out = {};
+  HB_FIELDS.forEach(([id, key]) => { out[key] = document.getElementById(id).value; });
+  return out;
+}
+HB_FIELDS.forEach(([id]) => { document.getElementById(id).oninput = () => sheetSaveRefresh('heartbeat'); });
 async function loadHeartbeat() {
   const status = document.getElementById('heartbeatStatus');
   try {
     const d = await (await fetch('api/heartbeat', {cache:'no-store'})).json();
-    document.getElementById('hbDayMinutes').value = d.config.day_minutes;
-    document.getElementById('hbNightMinutes').value = d.config.night_minutes;
-    document.getElementById('hbDayStart').value = d.config.day_start;
-    document.getElementById('hbDayEnd').value = d.config.day_end;
-    document.getElementById('hbDailyLimit').value = d.config.daily_limit;
+    HB_FIELDS.forEach(([id, key]) => { document.getElementById(id).value = d.config[key]; });
+    hbSaved = hbValues();
+    sheetSaveBar('heartbeat', {
+      dirty: () => !!hbSaved && JSON.stringify(hbValues()) !== JSON.stringify(hbSaved),
+      save: saveHeartbeat,
+      discard: () => {},
+    });
     status.textContent = heartbeatStatusText(d);
     wakeVal.textContent = d.on ? '开着' : '关着';
     refreshWakeTarget();
@@ -14803,22 +15031,18 @@ function heartbeatMsg(text, bad) {
   el.className = 'ap-msg on' + (bad ? ' bad' : '');
 }
 
-document.getElementById('heartbeatSave').onclick = async () => {
-  const values = {
-    day_minutes: Number(document.getElementById('hbDayMinutes').value),
-    night_minutes: Number(document.getElementById('hbNightMinutes').value),
-    day_start: Number(document.getElementById('hbDayStart').value),
-    day_end: Number(document.getElementById('hbDayEnd').value),
-    daily_limit: Number(document.getElementById('hbDailyLimit').value),
-  };
+async function saveHeartbeat() {
+  const values = {};
+  Object.entries(hbValues()).forEach(([key, v]) => { values[key] = Number(v); });
   try {
     const r = await fetch('api/heartbeat', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || '没有保存');
-    heartbeatMsg('节奏保存好了');
-    loadHeartbeat();
-  } catch (e) { heartbeatMsg('没保存：' + e.message, true); }
-};
+    heartbeatMsg('已保存');
+    await loadHeartbeat();
+    return true;
+  } catch (e) { heartbeatMsg('没保存：' + e.message, true); return false; }
+}
 
 document.getElementById('pushTestBtn').onclick = async () => {
   heartbeatMsg('正在给手机发测试通知…');
@@ -15025,7 +15249,10 @@ function setApiHeader(title, backToList = false) {
   document.getElementById('apiTitle').textContent = title;
   back.innerHTML = '';
   back.appendChild(icEl('chevL', 16));
-  back.onclick = backToList ? loadApi : () => sheets.api.classList.remove('open');
+  back.onclick = async () => {
+    if (!(await sheetMayClose('api'))) return;
+    if (backToList) loadApi(); else sheets.api.classList.remove('open');
+  };
 }
 
 function openProviderEditorPage(provider) {
@@ -15043,10 +15270,7 @@ function openProviderEditorPage(provider) {
     + '<div class="ap-cache-help">这里只决定怎样连接供应商；缓存时长在每间聊天的模型选择里设置。</div>'
     + '<div class="ap-lb">令牌</div>'
     + '<input class="ap-in" id="apTok" type="password" placeholder="粘贴 API 密钥">'
-    + (editingProviderId
-        ? '<div class="ap-btns"><button class="ap-b danger" id="apDelete">删除供应商</button>'
-          + '<button class="ap-b go" id="apSave">保存供应商</button></div>'
-        : '<div class="ap-btns single"><button class="ap-b go" id="apSave">保存供应商</button></div>')
+    + (editingProviderId ? '<div class="ap-btns single"><button class="ap-b danger" id="apDelete">删除供应商</button></div>' : '')
     + '<div class="ap-msg" id="apMsg"></div></div>';
   b.scrollTop = 0;
 
@@ -15056,6 +15280,9 @@ function openProviderEditorPage(provider) {
   providerType.value = p ? (p.provider_type || 'generic') : 'generic';
   const token = document.getElementById('apTok');
   token.placeholder = p && p.has_key ? '已保存 · 不换就留空' : '粘贴 API 密钥';
+  const fields = () => [document.getElementById('apName').value, document.getElementById('apBase').value, providerType.value, token.value];
+  const original = JSON.stringify(fields());
+  b.querySelectorAll('input, select').forEach(el => { el.addEventListener('input', () => sheetSaveRefresh('api')); el.addEventListener('change', () => sheetSaveRefresh('api')); });
 
   providerType.onchange = () => {
     if (providerType.value === 'openrouter' && !document.getElementById('apBase').value.trim()) {
@@ -15088,7 +15315,7 @@ function openProviderEditorPage(provider) {
     };
   }
 
-  document.getElementById('apSave').onclick = async () => {
+  const saveProvider = async () => {
     say('正在安全保存…');
     try {
       const value = {
@@ -15106,15 +15333,20 @@ function openProviderEditorPage(provider) {
       })).json();
       if (!response.ok) throw new Error(response.detail || '服务器没有保存');
       say('保存好了');
+      sheetSaveOff('api');
       setTimeout(loadApi, 650);
+      return true;
     } catch (error) {
       say('没存上：' + error.message, true);
+      return false;
     }
   };
+  sheetSaveBar('api', { dirty: () => JSON.stringify(fields()) !== original, save: saveProvider, discard: () => {} });
 }
 
 async function loadApi() {
   const b = document.getElementById('apiBody');
+  sheetSaveOff('api');
   setApiHeader('模型供应商');
   b.innerHTML = '<div class="gnote">正在读取供应商…</div>';
   let st = { items: [] };
@@ -15771,14 +16003,15 @@ async function loadMcp() {
     + `<div class="ap-lb">名称</div><input class="ap-in" id="mcpName" placeholder="例如：Ombre Brain"><div class="ap-lb">MCP 地址</div><input class="ap-in" id="mcpUrl" placeholder="https://example.com/mcp">`
     + `<div class="ap-lb">传输方式</div><select class="ap-in" id="mcpTransport"><option value="streamable_http">Streamable HTTP（推荐）</option><option value="sse">旧版 SSE</option></select>`
     + `<div class="ap-lb">认证请求头（可选 JSON）</div><textarea class="ap-in" id="mcpHeaders" rows="2" placeholder='{"Authorization":"Bearer ..."}'></textarea></div>`
-    + `<div class="ap-section"><div class="ap-section-title">保存与测试</div>`
-    + `<div class="ap-btns"><button class="ap-b" id="mcpTest">测试连接</button><button class="ap-b go" id="mcpSave">保存服务器</button></div><div class="ap-msg" id="mcpMsg"></div>`
+    + `<div class="ap-section"><div class="ap-section-title">测试</div>`
+    + `<div class="ap-btns single"><button class="ap-b" id="mcpTest">测试连接</button></div><div class="ap-msg" id="mcpMsg"></div>`
     + `<div class="ap-note">先保存服务器，再测试连接；Ombre Brain 填完整 <code>/mcp</code> 地址，传输选 Streamable HTTP。已有凭据留空就不会改动。</div></div>`;
   const profile=document.getElementById('mcpProfile');
-  const fill=()=>{const s=servers.find(x=>x.id===profile.value); document.getElementById('mcpName').value=s?s.name:''; document.getElementById('mcpUrl').value=s?s.url:''; document.getElementById('mcpTransport').value=s?s.transport:'streamable_http'; document.getElementById('mcpHeaders').placeholder=s&&s.has_credentials?'凭据已保存 · 留空则不更改':'{"Authorization":"Bearer ..."}';}; profile.onchange=fill; fill();
+  const fill=()=>{const s=servers.find(x=>x.id===profile.value); document.getElementById('mcpName').value=s?s.name:''; document.getElementById('mcpUrl').value=s?s.url:''; document.getElementById('mcpTransport').value=s?s.transport:'streamable_http'; document.getElementById('mcpHeaders').placeholder=s&&s.has_credentials?'凭据已保存 · 留空则不更改':'{"Authorization":"Bearer ..."}';}; let mcpOriginal=''; const mcpFields=()=>JSON.stringify(['mcpName','mcpUrl','mcpTransport','mcpHeaders'].map(id=>document.getElementById(id).value)); const fillNow=()=>{fill(); mcpOriginal=mcpFields(); sheetSaveRefresh('mcp');}; let mcpPicked=profile.value; profile.onchange=async()=>{ const next=profile.value; profile.value=mcpPicked; if(!(await sheetMayClose('mcp')))return; profile.value=mcpPicked=next; fillNow(); }; fill(); mcpOriginal=mcpFields(); ['mcpName','mcpUrl','mcpTransport','mcpHeaders'].forEach(id=>{const el=document.getElementById(id); el.addEventListener('input',()=>sheetSaveRefresh('mcp')); el.addEventListener('change',()=>sheetSaveRefresh('mcp'));});
   const say=(t,bad)=>{const m=document.getElementById('mcpMsg');m.textContent=t;m.className='ap-msg on'+(bad?' bad':'');};
   const vals=()=>{const raw=document.getElementById('mcpHeaders').value.trim();const v={id:profile.value,name:document.getElementById('mcpName').value.trim(),url:document.getElementById('mcpUrl').value.trim(),transport:document.getElementById('mcpTransport').value};if(raw)v.headers=JSON.parse(raw);return v;};
-  document.getElementById('mcpSave').onclick=async()=>{try{const r=await (await fetch('api/mcp/servers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(vals())})).json();if(!r.ok)throw new Error(r.detail||'没有保存');say('保存好了 · 现在可以测试并勾选给当前聊天');setTimeout(loadMcp,600);}catch(e){say('没存上：'+e.message,true);}};
+  const saveMcp=async()=>{try{const r=await (await fetch('api/mcp/servers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(vals())})).json();if(!r.ok)throw new Error(r.detail||'没有保存');say('保存好了 · 现在可以测试并勾选给当前聊天');mcpOriginal=mcpFields();sheetSaveRefresh('mcp');setTimeout(loadMcp,600);return true;}catch(e){say('没存上：'+e.message,true);return false;}};
+  sheetSaveBar('mcp',{dirty:()=>mcpFields()!==mcpOriginal,save:saveMcp,discard:()=>{}});
   document.getElementById('mcpTest').onclick=async()=>{if(!profile.value){say('请先保存服务器，再测试连接',true);return;}say('正在连接…');try{const r=await (await fetch('api/mcp/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server_id:profile.value})})).json();if(!r.ok)throw new Error(r.detail||'连接失败');say('通了 · 找到 '+r.count+' 个工具：'+r.tools.join('、'));}catch(e){say('没通：'+e.message,true);}};
 }
 document.getElementById('mcpRow').onclick=()=>{sheets.mcp.classList.add('open');loadMcp();};
@@ -15915,20 +16148,26 @@ async function loadInstructions(editId = '') {
       + `<div class="ap-section"><div class="ap-section-title">${current ? '编辑指令' : '添加指令'}</div>`
       + `<div class="ap-lb">名称</div><input class="ap-in" id="instructionName" maxlength="80" placeholder="例如：OB">`
       + `<div class="ap-lb">指令内容</div><textarea class="ap-in" id="instructionContent" rows="7" maxlength="50000" placeholder="写给模型看的规则或背景…"></textarea>`
-      + `<div class="ap-btns ${current ? '' : 'single'}"><button class="ap-b go" id="instructionSave">${current ? '保存修改' : '添加指令'}</button>${current ? '<button class="ap-b" id="instructionDelete">删除</button>' : ''}</div><div class="ap-msg" id="instructionMsg"></div></div>`;
+      + `${current ? '<div class="ap-btns single"><button class="ap-b" id="instructionDelete">删除</button></div>' : ''}<div class="ap-msg" id="instructionMsg"></div></div>`;
     document.getElementById('instructionName').value = current ? current.name : '';
     document.getElementById('instructionContent').value = current ? current.content : '';
-    body.querySelectorAll('.instruction-edit').forEach(el => el.onclick = () => loadInstructions(el.dataset.id));
+    body.querySelectorAll('.instruction-edit').forEach(el => el.onclick = async () => { if (await sheetMayClose('instructions')) loadInstructions(el.dataset.id); });
     const say = (text, bad) => { const msg = document.getElementById('instructionMsg'); msg.textContent = text; msg.className = 'ap-msg on' + (bad ? ' bad' : ''); };
-    document.getElementById('instructionSave').onclick = async () => {
+    const fieldsNow = () => document.getElementById('instructionName').value + '\u0000' + document.getElementById('instructionContent').value;
+    const fieldsWas = fieldsNow();
+    ['instructionName', 'instructionContent'].forEach(id => { document.getElementById(id).oninput = () => sheetSaveRefresh('instructions'); });
+    sheetSaveBar('instructions', { dirty: () => !!document.getElementById('instructionName') && fieldsNow() !== fieldsWas,
+      save: () => saveInstruction(), discard: () => {} });
+    const saveInstruction = async () => {
       const name = document.getElementById('instructionName').value.trim();
       const content = document.getElementById('instructionContent').value.trim();
       try {
         const r = await (await fetch('api/instructions', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:current ? current.id : '',name,content})})).json();
         if (!r.ok) throw new Error(r.detail || '没有保存');
         // 新建保存后回到空白的“添加指令”；只有点上面的已有项才进入编辑。
-        loadInstructions(); refreshInstructionButton();
-      } catch (e) { say('没存上：' + e.message, true); }
+        sheetSaveOff('instructions'); loadInstructions(); refreshInstructionButton();
+        return true;
+      } catch (e) { say('没存上：' + e.message, true); return false; }
     };
     if (current) document.getElementById('instructionDelete').onclick = async () => {
       if (!confirm('删除「' + current.name + '」？已勾选它的聊天会自动取消。')) return;
@@ -15953,7 +16192,7 @@ function rewriteRuleCard(rule) {
     + `<div class="ap-lb">告诉它为什么</div>`
     + `<textarea class="ap-in rewrite-reason" rows="3" maxlength="600" placeholder="别用现成的安慰句。说点只对她成立的、具体的话。">${instructionEsc(rule.reason || '')}</textarea>`
     + `<label class="ap-lb" style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="rewrite-enabled" ${rule.enabled === false ? '' : 'checked'}><span>开着</span></label>`
-    + `<div class="ap-btns ${fresh ? 'single' : ''}"><button class="ap-b go rewrite-save">${fresh ? '添加这条' : '保存修改'}</button>${fresh ? '' : '<button class="ap-b rewrite-delete">删除</button>'}</div>`
+    + `<div class="ap-btns rewrite-btns"><button class="ap-b go rewrite-save">保存</button>${fresh ? '' : '<button class="ap-b rewrite-delete">删除</button>'}</div>`
     + `<div class="ap-msg rewrite-msg"></div></div>`;
 }
 
@@ -15979,23 +16218,39 @@ async function loadRewriteRules(withDraft = false) {
 
 function wireRewriteRules() {
   const add = document.getElementById('rewriteRuleAdd');
-  if (add) add.onclick = () => loadRewriteRules(true);
-  document.querySelectorAll('[data-rewrite-rule]').forEach(card => {
+  if (add) add.onclick = async () => { if (await sheetMayClose('rewriteRules')) loadRewriteRules(true); };
+  // 每张规则卡：改了才出现它自己的「保存」；关这页时有没存的就问（保存＝每张改过的都存）。
+  const cards = [...document.querySelectorAll('[data-rewrite-rule]')];
+  sheetGuards.rewriteRules = {
+    dirty: () => cards.some(card => card.isConnected && card._dirty && card._dirty()),
+    save: async () => { for (const card of cards) if (card._dirty && card._dirty() && !(await card._save())) return false; return true; },
+    discard: () => {},
+  };
+  cards.forEach(card => {
     const id = card.dataset.rewriteRule;
     const msg = card.querySelector('.rewrite-msg');
     const say = (text, bad) => { msg.textContent = text; msg.className = 'ap-msg rewrite-msg on' + (bad ? ' bad' : ''); };
-    card.querySelector('.rewrite-save').onclick = async () => {
+    const saveBtn = card.querySelector('.rewrite-save');
+    const now = () => JSON.stringify([...card.querySelectorAll('textarea')].map(t => t.value).concat(card.querySelector('.rewrite-enabled').checked));
+    const was = now();
+    card._dirty = () => now() !== was;
+    const refresh = () => { saveBtn.hidden = !card._dirty(); };
+    card.addEventListener('input', refresh); card.addEventListener('change', refresh); refresh();
+    card._save = async () => {
       const phrases = card.querySelector('.rewrite-phrases').value.split('\n').map(line => line.trim()).filter(Boolean);
       const reason = card.querySelector('.rewrite-reason').value.trim();
       const enabled = card.querySelector('.rewrite-enabled').checked;
-      if (!phrases.length) { say('至少写一个触发词——空的规则会拦下每一句话。', true); return; }
-      if (!reason) { say('要写清楚为什么打回，它才知道往哪儿改。', true); return; }
+      if (!phrases.length) { say('至少写一个触发词——空的规则会拦下每一句话。', true); return false; }
+      if (!reason) { say('要写清楚为什么打回，它才知道往哪儿改。', true); return false; }
       try {
         const r = await (await fetch('api/rewrite-rules', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id, phrases, reason, enabled})})).json();
         if (!r.ok) throw new Error(r.detail || '没有保存');
+        card._dirty = () => false;
         loadRewriteRules();
-      } catch (e) { say('没存上：' + e.message, true); }
+        return true;
+      } catch (e) { say('没存上：' + e.message, true); return false; }
     };
+    saveBtn.onclick = card._save;
     const del = card.querySelector('.rewrite-delete');
     if (del) del.onclick = async () => {
       if (!confirm('删掉这条规则？以后撞到这些话就不再打回了。')) return;
@@ -16053,16 +16308,20 @@ function renderSkillEditor(skill) {
     + `<label class="ap-lb" for="skillWhen">什么时候用</label><textarea class="ap-in" id="skillWhen" rows="2" placeholder="比如：Morry 难过、哭了、说自己不好的时候"></textarea>`
     + `<div class="skill-hint">写得越具体，他越容易在对的时候想起来</div>`
     + `<label class="ap-lb" for="skillBody">正文</label><textarea class="ap-in" id="skillBody" rows="12" placeholder="具体怎么做……"></textarea>`
-    + `<div class="ap-btns single"><button class="ap-b go" id="skillSave">保存</button></div>`
-    + `<div class="ap-btns ${skill ? '' : 'single'}"><button class="ap-b" id="skillCancel">取消</button>${skill ? '<button class="ap-b danger" id="skillDelete">删除</button>' : ''}</div>`
+    + `<div class="ap-btns ${skill ? '' : 'single'}"><button class="ap-b" id="skillCancel">返回</button>${skill ? '<button class="ap-b danger" id="skillDelete">删除</button>' : ''}</div>`
     + `<div class="ap-msg" id="skillMsg"></div></div>`;
   document.getElementById('skillName').value = skill ? skill.name : '';
   document.getElementById('skillWhen').value = skill ? (skill.when_text || '') : '';
   document.getElementById('skillBody').value = skill ? (skill.body || '') : '';
   body.scrollTop = 0;
   const say = text => { const msg = document.getElementById('skillMsg'); msg.textContent = text; msg.className = 'ap-msg on bad'; };
-  document.getElementById('skillCancel').onclick = () => loadSkills();
-  document.getElementById('skillSave').onclick = async () => {
+  const fieldsNow = () => ['skillName', 'skillWhen', 'skillBody'].map(id => document.getElementById(id).value).join('\u0000');
+  const fieldsWas = fieldsNow();
+  ['skillName', 'skillWhen', 'skillBody'].forEach(id => { document.getElementById(id).oninput = () => sheetSaveRefresh('skills'); });
+  sheetSaveBar('skills', { dirty: () => !!document.getElementById('skillName') && fieldsNow() !== fieldsWas,
+    save: () => saveSkill(), discard: () => {} });
+  document.getElementById('skillCancel').onclick = async () => { if (await sheetMayClose('skills')) { sheetSaveOff('skills'); loadSkills(); } };
+  const saveSkill = async () => {
     const payload = {
       name: document.getElementById('skillName').value.trim(),
       when_text: document.getElementById('skillWhen').value.trim(),
@@ -16073,8 +16332,9 @@ function renderSkillEditor(skill) {
       const r = await fetch(skill ? 'api/skills/' + encodeURIComponent(skill.id) : 'api/skills', {method: skill ? 'PATCH' : 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(typeof d.detail === 'string' ? d.detail : '没有保存');
-      loadSkills();
-    } catch (e) { say('没存上：' + e.message); }
+      sheetSaveOff('skills'); loadSkills();
+      return true;
+    } catch (e) { say('没存上：' + e.message); return false; }
   };
   if (skill) document.getElementById('skillDelete').onclick = async () => {
     if (!confirm('删掉「' + skill.name + '」？Cloudy 以后就看不到这条了。')) return;
@@ -16082,7 +16342,7 @@ function renderSkillEditor(skill) {
       const r = await fetch('api/skills/' + encodeURIComponent(skill.id), {method:'DELETE'});
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : '没有删除');
-      loadSkills();
+      sheetSaveOff('skills'); loadSkills();
     } catch (e) { say('没删掉：' + e.message); }
   };
 }
@@ -16194,7 +16454,7 @@ function editMemorySourceCard(chatId, kind, id, content, full) {
     fillIcons(memorySourceBody);
     memorySourceBody.querySelector('[data-ms-edit]').onclick = () => editMemorySourceCard(chatId, kind, id, text, full);
   };
-  form.querySelector('[data-ms-cancel]').onclick = () => restore(content || '');
+  inlineFormGuard(form, form.querySelector('button[type="submit"]'), form.querySelector('[data-ms-cancel]'), () => restore(content || ''));
   form.onsubmit = async event => {
     event.preventDefault();
     const text = area.value.trim();
@@ -16453,6 +16713,7 @@ function memoryTimelineEdit(box, item, chat, cardState, allItems) {
       memoryTimelineToggle(card, item, chat, cardState, allItems, false);
     } catch (e) { save.disabled = false; msg.textContent = '没有保存：' + e.message; msg.className = 'ap-msg on bad'; }
   };
+  inlineFormGuard(box, save, box.querySelector('[data-mc-tl-cancel]'), () => memoryTimelineRender(box, item, chat, cardState, allItems, false));
 }
 /* ---------- 书签：她从聊天里圈下来的几句原话 ---------- */
 // 概括是模型在后台写的：没写好、没写出来、她自己清空了，各说各的。
@@ -16575,7 +16836,7 @@ function wireMemoryBookmark(card, item, chat) {
   };
   const form = card.querySelector('[data-bm-form]');
   if (!form) return;
-  form.querySelector('[data-bm-cancel]').onclick = () => memoryBookmarkReplace(card, item, chat, false);
+  inlineFormGuard(form, form.querySelector('button[type="submit"]'), form.querySelector('[data-bm-cancel]'), () => memoryBookmarkReplace(card, item, chat, false));
   form.onsubmit = async event => {
     event.preventDefault();
     const msg = form.querySelector('[data-bm-msg]');
@@ -16703,7 +16964,7 @@ function wireMemoryBookmarkDraft(card, item, chat, cardState) {
   function editLabel() {
     labelWrap.innerHTML = `<form class="mc-bmd-label-form"><input class="ap-in" name="label" maxlength="80" value="${instructionEsc(item.content || '')}" placeholder="一句话说说这段在讲什么" aria-label="这段在讲什么"><div class="mc-actions"><button class="mc-btn primary" type="submit">保存</button><button class="mc-btn quiet" type="button" data-bmd-label-cancel>取消</button></div></form>`;
     const form = labelWrap.querySelector('form'), input = form.elements.label;
-    form.querySelector('[data-bmd-label-cancel]').onclick = () => { say(''); showLabel(); };
+    inlineFormGuard(form, form.querySelector('[type="submit"]'), form.querySelector('[data-bmd-label-cancel]'), () => { say(''); showLabel(); });
     input.onkeydown = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); say(''); showLabel(); } };
     form.onsubmit = async event => {
       event.preventDefault();
@@ -16848,7 +17109,7 @@ function memorySummaryHtml(state) {
     <div class="mc-actions${state.enabled ? ' mc-summary-primary-actions' : ''}"><button class="mc-btn primary" id="longContextGenerate" ${blocked ? 'disabled' : ''}>${reviewing ? '先处理待确认摘要' : (state.overview ? '更新摘要' : '生成摘要')}</button>${state.enabled ? `<button class="mc-btn" id="longContextRebuild" ${blocked ? 'disabled' : ''}>重新切分原文</button>` : ''}</div><div class="ap-msg" id="longContextMsg"></div>
     ${reviewing ? `<div class="ap-section mc-summary"><div class="ap-section-title">待确认的新摘要</div><div class="gnote">生成于 ${instructionEsc(draftGenerated)}。采用前不会影响正式摘要。</div><textarea class="ap-in" id="longContextDraft" maxlength="12000">${instructionEsc(state.draft_overview || '')}</textarea><div class="mc-actions"><button class="mc-btn primary" id="longContextAccept">采用这份摘要</button><button class="mc-btn quiet danger" id="longContextDiscard">丢弃</button></div></div>` : ''}
     ${(!state.overview && borrowed) ? `<div class="ap-section mc-summary"><div class="ap-section-title">正在使用：来自「${instructionEsc(borrowed.chat_name || '别的窗口')}」的摘要</div><div class="gnote">记忆互通开着，这份摘要由那个窗口生成。要改它请到那边；在这里点「生成摘要」会从公共记忆卡长出这个窗口自己的一版。</div><div class="gnote mc-summary-history-text" style="white-space:pre-wrap;max-height:260px;overflow:auto">${instructionEsc(borrowed.overview)}</div></div>` : ''}
-    ${state.overview ? `<div class="ap-section mc-summary mc-keep-box"><div class="ap-section-title">正在使用的正式摘要</div><div class="gnote">可以直接校订；保存前会自动留下旧版本。</div><textarea class="ap-in" id="longContextOverview" maxlength="12000">${instructionEsc(state.overview)}</textarea><div class="mc-actions"><button class="mc-btn primary" id="longContextSave">保存修改</button></div></div>` : ''}
+    ${state.overview ? `<div class="ap-section mc-summary mc-keep-box"><div class="ap-section-title">正在使用的正式摘要</div><div class="gnote">可以直接校订；保存前会自动留下旧版本。</div><textarea class="ap-in" id="longContextOverview" maxlength="12000">${instructionEsc(state.overview)}</textarea></div>` : ''}
     ${versions ? `<div class="ap-section"><div class="ap-section-title">摘要历史（${state.version_count || 0}）</div>${versions}</div>` : ''}`;
 }
 
@@ -16892,7 +17153,18 @@ function wireMemorySummary(chat, state) {
   const blocked = state.status === 'queued' || state.status === 'running' || state.has_draft;
   const generate = document.getElementById('longContextGenerate'); if (generate && !blocked) generate.onclick = () => startUpdate(false);
   const rebuild = document.getElementById('longContextRebuild'); if (rebuild && !blocked) rebuild.onclick = () => startUpdate(true);
-  const save = document.getElementById('longContextSave'); if (save) save.onclick = async () => { const msg=document.getElementById('longContextMsg'); try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/long-context',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({overview:document.getElementById('longContextOverview').value})}); msg.textContent='已保存，并留下修改前的版本。'; msg.className='ap-msg on'; setTimeout(loadLongContext,500); } catch(e) { msg.textContent='没有保存：'+e.message; msg.className='ap-msg on bad'; } };
+  // 正式摘要：改了右上角才出现「保存」。
+  const overview = document.getElementById('longContextOverview');
+  if (overview) {
+    const was = overview.value;
+    overview.oninput = () => sheetSaveRefresh('longContext');
+    sheetSaveBar('longContext', {
+      dirty: () => memoryConsoleTab === 'summary' && overview.isConnected && overview.value !== was,
+      slot: [document.getElementById('memorySearchBtn'), document.getElementById('memoryAddBtn')],
+      discard: () => {},
+      save: async () => { const msg=document.getElementById('longContextMsg'); try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/long-context',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({overview:overview.value})}); msg.textContent='已保存，并留下修改前的版本。'; msg.className='ap-msg on'; sheetSaveOff('longContext'); setTimeout(loadLongContext,500); return true; } catch(e) { msg.textContent='没有保存：'+e.message; msg.className='ap-msg on bad'; return false; } },
+    });
+  }
   const accept = document.getElementById('longContextAccept'); if (accept) accept.onclick = async () => { if (!confirm('采用这份摘要？当前版本会保留在历史记录中。')) return; try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/long-context',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({overview:document.getElementById('longContextDraft').value,accept_draft:true})}); loadLongContext(); } catch(e) { alert('没有采用：'+e.message); } };
   const discard = document.getElementById('longContextDiscard'); if (discard) discard.onclick = async () => { if (!confirm('丢弃待确认摘要？正式摘要不会改变。')) return; try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/long-context/draft',{method:'DELETE'}); loadLongContext(); } catch(e) { alert('没有丢弃：'+e.message); } };
   document.querySelectorAll('.longContextRestore').forEach(button => button.onclick = async () => { if (!confirm('恢复这一版摘要？当前正式摘要也会先保存。')) return; try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/long-context/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version_id:button.dataset.version})}); loadLongContext(); } catch(e) { alert('没有恢复：'+e.message); } });
@@ -16900,9 +17172,26 @@ function wireMemorySummary(chat, state) {
 
 /* 滑块开关：点下去先把滑块推过去再发请求，手感即时；失败就推回来。
    三件事保手感：当前状态记在本地变量里（连点两下也对）、请求慢过 400ms 才变淡（快的时候不闪）、成功只静默刷新不清空面板。 */
+// 记忆设置那页：改的先记在这里，右上角「保存」再一样一样发出去。
+let memSettingsPending = {};
+function memSettingsSet(key, value, initial, send) {
+  if (JSON.stringify(value) === JSON.stringify(initial)) delete memSettingsPending[key];
+  else memSettingsPending[key] = send;
+  sheetSaveRefresh('longContext');
+}
 function wireMemorySwitch(id, enabled, send) {
   const row = document.getElementById(id);
   if (!row) return;
+  if (memoryConsoleTab === 'settings') {
+    let current = !!enabled;
+    row.onclick = () => {
+      current = !current;
+      row.querySelector('.sw').classList.toggle('on', current);
+      row.setAttribute('aria-pressed', current ? 'true' : 'false');
+      memSettingsSet(id, current, !!enabled, () => send(current));
+    };
+    return;
+  }
   let current = !!enabled, busy = false;
   row.onclick = async () => {
     if (busy) return;
@@ -16956,6 +17245,20 @@ async function loadMemoryMcp() {
 
 function wireMemorySettings(chat, cardState, sigilloState, shopState) {
   loadMemoryMcp();
+  memSettingsPending = {};
+  sheetSaveBar('longContext', {
+    dirty: () => memoryConsoleTab === 'settings' && Object.keys(memSettingsPending).length > 0,
+    slot: [document.getElementById('memorySearchBtn'), document.getElementById('memoryAddBtn')],
+    discard: () => { memSettingsPending = {}; },
+    save: async () => {
+      for (const [key, send] of Object.entries(memSettingsPending)) {
+        try { await send(); delete memSettingsPending[key]; }
+        catch (e) { alert('没有保存：' + e.message); sheetSaveRefresh('longContext'); return false; }
+      }
+      loadLongContext(true);
+      return true;
+    },
+  });
   wireMemorySwitch('memorySharedToggle', !!cardState.shared_enabled, next =>
     memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-shared',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:next})}));
   wireMemorySwitch('memoryInjectionToggle', !!cardState.injection_enabled, next =>
@@ -16964,9 +17267,9 @@ function wireMemorySettings(chat, cardState, sigilloState, shopState) {
     memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/sigillo',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:next})}));
   wireMemorySwitch('shopToggle', !!(shopState && shopState.enabled), next =>
     memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/shop',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:next})}));
-  const shopLimit=document.getElementById('shopLimit'); if(shopLimit) shopLimit.onchange=async()=>{ const msg=document.getElementById('shopLimitMsg'); msg.textContent='正在保存…'; msg.className='ap-msg on'; try { await memoryJson('api/shop/wallet',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit:shopLimit.value})}); msg.textContent='已保存。'; loadLongContext(true); } catch(e) { msg.textContent='没有保存：'+e.message; msg.className='ap-msg on bad'; } };
-  const model = document.getElementById('longContextModel'); if (model) model.onchange = async () => { const msg = document.getElementById('longContextModelMsg'); const [provider_id, model_id] = model.value.split('::'); msg.textContent='正在保存…'; msg.className='ap-msg on'; try { await memoryJson('api/long-context-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id,model_id})}); msg.textContent='之后会用这台模型整理。'; } catch(e) { msg.textContent='没有保存：'+e.message; msg.className='ap-msg on bad'; } };
-  const embModel=document.getElementById('embeddingModel'); if(embModel) embModel.onchange=async()=>{ const msg=document.getElementById('embeddingModelMsg'); const val=embModel.value; const [provider_id,model_id]=val?val.split('::'):['','']; msg.textContent='正在保存…'; msg.className='ap-msg on'; try { await memoryJson('api/embedding-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id,model_id})}); msg.textContent=val?'已设置，新卡片会自动生成向量。':'已关闭向量检索。'; } catch(e) { msg.textContent='没有保存：'+e.message; msg.className='ap-msg on bad'; } };
+  const shopLimit=document.getElementById('shopLimit'); if(shopLimit){ const was=shopLimit.value; shopLimit.oninput=()=>memSettingsSet('shopLimit', shopLimit.value, was, ()=>memoryJson('api/shop/wallet',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit:shopLimit.value})})); }
+  const model = document.getElementById('longContextModel'); if (model) { const was = model.value; model.onchange = () => memSettingsSet('longContextModel', model.value, was, () => { const [provider_id, model_id] = model.value.split('::'); return memoryJson('api/long-context-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id,model_id})}); }); }
+  const embModel=document.getElementById('embeddingModel'); if(embModel){ const was=embModel.value; embModel.onchange=()=>memSettingsSet('embeddingModel', embModel.value, was, ()=>{ const val=embModel.value; const [provider_id,model_id]=val?val.split('::'):['','']; return memoryJson('api/embedding-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider_id,model_id})}); }); }
   const backfill=document.getElementById('embeddingBackfill'); if(backfill) backfill.onclick=async()=>{ backfill.disabled=true; backfill.textContent='正在生成…'; const msg=document.getElementById('embeddingModelMsg'); try { const result=await memoryJson('api/embedding-backfill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat.id})}); msg.textContent='已为 '+result.processed+'/'+result.total+' 张卡片生成向量。'+(result.failed?' '+result.failed+' 张失败'+(result.error?'：'+result.error:''):''); msg.className='ap-msg on'+(result.failed?' bad':''); backfill.textContent='为已有卡片补全向量'; backfill.disabled=false; } catch(e) { msg.textContent='补全失败：'+e.message; msg.className='ap-msg on bad'; backfill.textContent='为已有卡片补全向量'; backfill.disabled=false; } };
 }
 
@@ -17021,6 +17324,8 @@ function wireMemoryCards(chat, cardState, allItems) {
   document.querySelectorAll('[data-memory-edit]').forEach(button => button.onclick = () => { const item=[...(cardState.drafts||[]),...allItems].find(value=>value.id===button.dataset.memoryEdit); const card=button.closest('.mc-card'); card.innerHTML=memoryCardForm(item,cardState.taxonomy,button.dataset.kind); wireMemoryCards(chat,cardState,allItems); });
   document.querySelectorAll('[data-memory-cancel]').forEach(button => button.onclick = () => { const form=button.closest('[data-memory-form]'); const item=[...(cardState.drafts||[]),...allItems].find(v=>v.id===form.dataset.memoryForm); const card=button.closest('.mc-card'); if(item){memoryCardReplace(card,item,cardState.taxonomy,form.dataset.kind==='draft'?'draft':'card');wireMemoryCards(chat,cardState,allItems);}else{loadLongContext();} });
   document.querySelectorAll('[data-memory-form]').forEach(form => { form.querySelectorAll('.mc-topic input').forEach(input => input.onchange=()=>{ if(form.querySelectorAll('.mc-topic input:checked').length>3){ input.checked=false; const msg=form.querySelector('[data-memory-msg]'); msg.textContent='一条记忆最多选 3 个主题。'; msg.className='ap-msg on bad'; } }); const formItem=[...(cardState.drafts||[]),...allItems].find(v=>v.id===form.dataset.memoryForm)||{}; const pick=form.elements.thread_pick; if(pick)pick.onchange=()=>{ const opt=pick.options[pick.selectedIndex]; const isNew=opt.hasAttribute('data-mc-new'); form.querySelector('[data-mc-new-wrap]').hidden=!isNew; form.querySelector('[data-mc-role-wrap]').hidden=!isNew&&!pick.value; form.elements.thread_role.value=memoryThreadRoleFor(formItem,isNew?'':pick.value); if(isNew)form.elements.thread_new.focus(); }; form.onsubmit=async event=>{ event.preventDefault(); const msg=form.querySelector('[data-memory-msg]'); const payload=memoryReadForm(form); if(form.elements.content&&!payload.content){msg.textContent='记忆内容不能为空。';msg.className='ap-msg on bad';return;} if(pick&&!form.querySelector('[data-mc-new-wrap]').hidden&&!payload.thread){msg.textContent='给新事件起个名字。';msg.className='ap-msg on bad';return;} msg.textContent='正在保存…';msg.className='ap-msg on'; try { if(form.dataset.kind==='new'){ await memorySaveCard('api/chats/'+encodeURIComponent(chat.id)+'/memory-cards','POST',payload); memoryConsoleTab='cards'; loadLongContext(); return; } const editing=form.dataset.kind==='draft'?null:allItems.find(v=>v.id===form.dataset.memoryForm);const base='api/chats/'+encodeURIComponent(memoryCardChatId(editing,chat)); const url=form.dataset.kind==='draft'?base+'/memory-card-drafts/'+encodeURIComponent(form.dataset.memoryForm)+'/accept':base+'/memory-cards/'+encodeURIComponent(form.dataset.memoryForm); const saved=await memorySaveCard(url,form.dataset.kind==='draft'?'POST':'PUT',payload); const card=form.closest('.mc-card'); if(form.dataset.kind==='draft'){removeMemoryCard(card,'review');updateMemoryTabCount('cards',1);}else{const item=allItems.find(v=>v.id===form.dataset.memoryForm); /* 换了事件或主副：别的卡、事件列表都可能跟着变，整页静默重拿 */ if(saved.demoted||!item||(item.thread||'')!==payload.thread||(item.thread_role||'')!==payload.thread_role){loadLongContext(true);return;} Object.assign(item,payload);memoryCardReplace(card,item,cardState.taxonomy,'card');wireMemoryCards(chat,cardState,allItems);} } catch(e){msg.textContent='没有保存：'+e.message;msg.className='ap-msg on bad';} }; });
+  // 编辑和新加的卡：改了才出现「保存修改 / 添加」；待确认的「采用这条」本身就是一件事，照旧一直在。
+  document.querySelectorAll('[data-memory-form]').forEach(form => { if (form.dataset.kind === 'draft' || form._guarded) return; form._guarded = true; const cancel = form.querySelector('[data-memory-cancel]'); inlineFormGuard(form, form.querySelector('button[type="submit"]'), cancel, cancel.onclick); });
   document.querySelectorAll('[data-memory-accept]').forEach(button => button.onclick=async()=>{ button.disabled=true; try { await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-card-drafts/'+encodeURIComponent(button.dataset.memoryAccept)+'/accept',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}); removeMemoryCard(button.closest('.mc-card'),'review');updateMemoryTabCount('cards',1); } catch(e){button.disabled=false;alert('没有采用：'+e.message);} });
   document.querySelectorAll('[data-memory-discard]').forEach(button => button.onclick=async()=>{ if(!confirm('忽略这条候选记忆？'))return; try{await memoryJson('api/chats/'+encodeURIComponent(chat.id)+'/memory-card-drafts/'+encodeURIComponent(button.dataset.memoryDiscard),{method:'DELETE'});removeMemoryCard(button.closest('.mc-card'),'review');}catch(e){alert('没有忽略：'+e.message);} });
   document.querySelectorAll('[data-memory-toggle]').forEach(button => button.onclick=async()=>{ const item=allItems.find(value=>value.id===button.dataset.memoryToggle); try{await memoryJson('api/chats/'+encodeURIComponent(memoryCardChatId(item,chat))+'/memory-cards/'+encodeURIComponent(item.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,status:button.dataset.status})});item.status=button.dataset.status;const card=button.closest('.mc-card');memoryCardReplace(card,item,cardState.taxonomy,'card');wireMemoryCards(chat,cardState,allItems);}catch(e){alert('没有修改：'+e.message);} });
@@ -17085,7 +17390,8 @@ async function loadLongContext(quiet) {
     body.innerHTML=`<div class="mc-intro"><h1>${instructionEsc(chat.name||'新对话')}</h1><p>记忆卡把重要细节拆成可以管理的小条目；摘要维持这段关系的连续性。</p><div class="mc-safety${cards.injection_enabled?'':' off'}"><span class="ic" data-i="${cards.injection_enabled?'check':'x'}"></span><span>${cards.injection_enabled?'按需记忆已开启：每轮最多带入 5 条相关卡片；隐藏、归档和过期内容会自动排除。':'按需记忆已暂停：AI 仍会看到长期摘要和最近原文，但不会看到记忆卡。'}</span></div></div><div class="mc-tabs" role="tablist" aria-label="记忆管理">${tabHtml}</div><section class="mc-panel${(memoryConsoleTab==='summary'||memoryConsoleTab==='settings')?' mc-flat':''}" role="tabpanel">${panel}</section>`;
     if(quiet) body.scrollTop=keepScroll;
     fillIcons(body);
-    body.querySelectorAll('[data-memory-tab]').forEach(button=>button.onclick=()=>{memoryConsoleTab=button.dataset.memoryTab;loadLongContext();});
+    body.querySelectorAll('[data-memory-tab]').forEach(button=>button.onclick=async()=>{ if(!(await sheetMayClose('longContext')))return; memSettingsPending={}; memoryConsoleTab=button.dataset.memoryTab;loadLongContext();});
+    sheetSaveOff('longContext');
     if(memoryConsoleTab==='summary')wireMemorySummary(chat,summary);
     if(memoryConsoleTab==='settings')wireMemorySettings(chat,cards,sigilloState,shopState);
     if(memoryConsoleTab==='cards'||memoryConsoleTab==='review')wireMemoryCards(chat,cards,cards.items||[]);
