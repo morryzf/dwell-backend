@@ -137,8 +137,9 @@ class NotesFlowTest(unittest.TestCase):
         db.setting_set(main.TTS_CONFIG_KEY, json.dumps({
             "voices": [{"id": "v", "name": "Cloudy", "voice_id": "adam"}], "active_voice_id": "v",
             "model_id": "eleven_v4"}))
-        main._tts_tagger_set({"tag_provider_id": "p", "tag_model_id": ""})
+        db.setting_set(main.TTS_TAGGER_KEY, json.dumps({"provider_id": "p", "model_id": "haiku"}))
         info = self.client.get(f"/api/stories/{self.story['id']}/audio").json()
+        self.assertEqual((info["reading"]["body_tone"], info["reading"]["note_tone"]), ("tags", "tags"))
         self.assertIn(0, info["notes"])
         rendered = []
 
@@ -148,13 +149,13 @@ class NotesFlowTest(unittest.TestCase):
             path.write_bytes(b"mp3")
 
         tagged = mock.AsyncMock(return_value="[whispers] *笑* 我也想听。")
-        with mock.patch.object(main, "_tts_render", render), mock.patch.object(main, "_tts_tag", tagged), \
-                mock.patch.object(main, "_tts_tag_signature", lambda cfg: "tags:p/haiku/"):
+        with mock.patch.object(main, "_tts_render", render), mock.patch.object(main, "_tts_tag", tagged):
             for _ in range(2):
                 r = self.client.get(f"/api/stories/{self.story['id']}/notes/0/audio")
                 self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(rendered, ["[whispers] *笑* 我也想听。"])
         self.assertEqual(tagged.await_args.args[2], "aside")
+        self.assertEqual(tagged.await_args.kwargs["tagger"]["tag_model_id"], "haiku")
         self.assertTrue(tagged.await_args.kwargs["before"].endswith("铃响了。"))
         self.assertEqual(self.client.get(f"/api/stories/{self.story['id']}/notes/5/audio").status_code, 404)
 

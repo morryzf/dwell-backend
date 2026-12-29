@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import time
 from datetime import datetime
 
@@ -74,6 +75,14 @@ SPOT_LOOK_CHARS = 400
 MAX_INSTRUCTIONS = 50
 MAX_SLIPS = 200
 # 朗读一段最多多少字符（语音服务一次最多 4500），第一段短一点，按了播放快点出声。
+# 朗读的语气：tags 是小模型看着加；soft 是每段开头固定一个 [softly]；none 是原文照念。
+TONES = ("tags", "soft", "none")
+DEFAULT_TONE = "tags"
+# 纸条和每篇故事自己带的一整套（语言和上下文另外存在自己的列里）。
+SETTING_KEYS = ("chat_id", "effort", "minutes", "budget", "paint_rounds", "paint_provider_id", "paint_model_id",
+                "paint_effort", "spots_on", "notes_on", "spot_rounds", "spot_provider_id", "spot_model_id",
+                "spot_effort", "voice", "body_tone", "note_tone")
+
 AUDIO_CHUNK_CHARS = 1400
 AUDIO_FIRST_CHUNK_CHARS = 500
 
@@ -85,6 +94,7 @@ CREATE TABLE IF NOT EXISTS story_slips (
     context   TEXT NOT NULL DEFAULT '{}',
     pinned    INTEGER NOT NULL DEFAULT 0,
     story_id  TEXT NOT NULL DEFAULT '',
+    settings  TEXT NOT NULL DEFAULT '{}',
     made      INTEGER NOT NULL,
     updated   INTEGER NOT NULL
 );
@@ -127,6 +137,22 @@ CREATE TABLE IF NOT EXISTS story_notes (
     PRIMARY KEY (story_id, idx)
 );
 
+-- 一篇可以有好几份朗读，每份记着念的时候用的是什么；stories.reading_id 是播哪份。
+CREATE TABLE IF NOT EXISTS story_readings (
+    id          TEXT PRIMARY KEY,
+    story_id    TEXT NOT NULL,
+    voice_id    TEXT NOT NULL DEFAULT '',
+    voice_name  TEXT NOT NULL DEFAULT '',
+    model_id    TEXT NOT NULL DEFAULT '',
+    model_name  TEXT NOT NULL DEFAULT '',
+    body_tone   TEXT NOT NULL DEFAULT '',
+    note_tone   TEXT NOT NULL DEFAULT '',
+    tagger      TEXT NOT NULL DEFAULT '{}',
+    known       INTEGER NOT NULL DEFAULT 1,
+    made        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_story_readings ON story_readings(story_id, made);
+
 CREATE TABLE IF NOT EXISTS story_spots (
     story_id  TEXT NOT NULL,
     idx       INTEGER NOT NULL,
@@ -159,6 +185,8 @@ ART_ACTIVE = ("queued", "painting")
 # 小物件：spots_status 空着是还没画；queued 排着队；picking 正在挑；drawing 正在画；done / error。
 SPOT_COLUMNS = {"spots_status": "TEXT NOT NULL DEFAULT ''", "spots_error": "TEXT NOT NULL DEFAULT ''"}
 SPOTS_ACTIVE = ("queued", "picking", "drawing")
+# 这篇自己的那套设置，和播哪份朗读。
+STORY_COLUMNS = {"settings": "TEXT NOT NULL DEFAULT '{}'", "reading_id": "TEXT NOT NULL DEFAULT ''"}
 # 给画版头的看，前面几篇的版头画了什么，免得摆法重复。
 ART_CATALOG_LIMIT = 12
 
@@ -167,9 +195,18 @@ def init_db() -> None:
     with db.conn() as cx:
         cx.executescript(SCHEMA)
         have = {row[1] for row in cx.execute("PRAGMA table_info(stories)")}
-        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS, **NOTE_COLUMNS}.items():
+        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS, **NOTE_COLUMNS, **STORY_COLUMNS}.items():
             if column not in have:
                 cx.execute(f"ALTER TABLE stories ADD COLUMN {column} {kind}")
+        slip_columns = {row[1] for row in cx.execute("PRAGMA table_info(story_slips)")}
+        if "settings" not in slip_columns:
+            # 纸条以前只记写的字、语言、上下文；还在箱子里的那几张照现在的默认补上一套。
+            cx.execute("ALTER TABLE story_slips ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
+            try:
+                cx.execute("UPDATE story_slips SET settings=? WHERE story_id=''",
+                           (json.dumps(settings_of(config()), ensure_ascii=False),))
+            except sqlite3.OperationalError:
+                pass
         now = int(time.time())
         cx.execute("UPDATE stories SET status='error', error='写到一半服务重启了，再讲一次吧', updated=? "
                    "WHERE status IN ('queued','outlining','writing')", (now,))
@@ -249,6 +286,18 @@ def normalize_context(raw, base: dict | None = None) -> dict:
     return out
 
 
+def _voice_setting() -> dict:
+    """朗读：用哪个音色（音色库里的那一条，空着是跟着语音服务），正文和留言各加哪档语气。"""
+    try:
+        saved = json.loads(db.setting_get("story_voice", "") or "{}")
+    except json.JSONDecodeError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    return {"voice": str(saved.get("voice") or "")[:80],
+            "body_tone": saved.get("body_tone") if saved.get("body_tone") in TONES else DEFAULT_TONE,
+            "note_tone": saved.get("note_tone") if saved.get("note_tone") in TONES else DEFAULT_TONE}
+
+
 def config() -> dict:
     try:
         saved = json.loads(db.setting_get("story_defaults", "") or "{}")
@@ -270,6 +319,8 @@ def config() -> dict:
         "spot_rounds": _int_setting("story_spot_rounds", DEFAULT_SPOT_ROUNDS, *SPOT_ROUNDS_RANGE),
         "spot_rounds_range": list(SPOT_ROUNDS_RANGE),
         **_spot_model(),
+        **_voice_setting(),
+        "tones": list(TONES),
         "efforts": list(EFFORTS),
         "minutes_range": list(MINUTES_RANGE),
         "budget_range": list(BUDGET_RANGE),
@@ -277,93 +328,132 @@ def config() -> dict:
     }
 
 
-def set_config(payload: dict) -> dict:
-    current = config()
+def settings_of(cfg: dict) -> dict:
+    """默认设置里，纸条和故事自己也带一份的那些。"""
+    return {key: cfg[key] for key in SETTING_KEYS}
+
+
+def _bounded(payload: dict, key: str, low: int, high: int, name: str, unit: str) -> int:
+    try:
+        value = int(payload[key])
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}不是有效数字")
+    if not low <= value <= high:
+        raise ValueError(f"{name}请设在 {low}–{high}{unit}")
+    return value
+
+
+def _check_model(payload: dict, base: dict, prefix: str, name: str) -> dict:
+    provider_id = str(payload.get(prefix + "_provider_id", base[prefix + "_provider_id"]) or "").strip()
+    model_id = str(payload.get(prefix + "_model_id", base[prefix + "_model_id"]) or "").strip()[:200]
+    effort = str(payload.get(prefix + "_effort", base[prefix + "_effort"]) or "").strip()
+    if model_id and (model_id != base[prefix + "_model_id"] or provider_id != base[prefix + "_provider_id"]):
+        provider = db.provider_get(provider_id)
+        if not provider or not provider.get("enabled"):
+            raise ValueError(f"{name}的模型要选一个已启用的供应商")
+        if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
+            raise ValueError(f"{name}的模型要选这个供应商已保存的模型")
+    if not model_id:
+        provider_id = ""
+    if effort and effort not in EFFORTS:
+        raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着写故事的")
+    return {prefix + "_provider_id": provider_id, prefix + "_model_id": model_id, prefix + "_effort": effort}
+
+
+def check_settings(payload: dict, base: dict) -> dict:
+    """payload 里给了的几项对过以后换进 base（一整套），返回新的一整套。不写库。
+    没改的那几项不再核对（比如那间聊天后来删了：讲的时候会退回当前那间）。"""
+    payload = payload if isinstance(payload, dict) else {}
+    out = {key: base[key] for key in SETTING_KEYS}
     if "minutes" in payload:
-        try:
-            minutes = int(payload["minutes"])
-        except (TypeError, ValueError):
-            raise ValueError("听多久不是有效数字")
-        if not MINUTES_RANGE[0] <= minutes <= MINUTES_RANGE[1]:
-            raise ValueError(f"听多久请设在 {MINUTES_RANGE[0]}–{MINUTES_RANGE[1]} 分钟")
-        db.setting_set("story_minutes", str(minutes))
+        out["minutes"] = _bounded(payload, "minutes", *MINUTES_RANGE, "听多久", " 分钟")
     if "budget" in payload:
+        out["budget"] = _bounded(payload, "budget", *BUDGET_RANGE, "上下文预算", " tokens")
+    if "paint_rounds" in payload:
+        low, high = PAINT_ROUNDS_RANGE
         try:
-            budget = int(payload["budget"])
-        except (TypeError, ValueError):
-            raise ValueError("上下文预算不是有效数字")
-        if not BUDGET_RANGE[0] <= budget <= BUDGET_RANGE[1]:
-            raise ValueError(f"上下文预算请设在 {BUDGET_RANGE[0]}–{BUDGET_RANGE[1]} tokens")
-        db.setting_set("story_budget", str(budget))
+            out["paint_rounds"] = _bounded(payload, "paint_rounds", low, high, "画几稿", " 稿")
+        except ValueError as exc:
+            raise ValueError(f"版头请画 {low}–{high} 稿" if "请设在" in str(exc) else str(exc))
+    if "spot_rounds" in payload:
+        low, high = SPOT_ROUNDS_RANGE
+        try:
+            out["spot_rounds"] = _bounded(payload, "spot_rounds", low, high, "小物件改几轮", " 轮")
+        except ValueError as exc:
+            raise ValueError(f"小物件请改 {low}–{high} 轮" if "请设在" in str(exc) else str(exc))
     if "chat_id" in payload:
         chat_id = str(payload.get("chat_id") or "").strip()
-        if chat_id:
+        if chat_id and chat_id != base["chat_id"]:
             chat = db.chat_get(chat_id)
             if not chat or db.clean_assistant(chat.get("assistant")) != db.DEFAULT_ASSISTANT:
                 raise ValueError("找不到这间聊天")
-        db.setting_set("story_chat_id", chat_id)
+        out["chat_id"] = chat_id
     if "effort" in payload:
         effort = str(payload.get("effort") or "").strip()
         if effort and effort not in EFFORTS:
             raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着聊天")
-        db.setting_set("story_effort", effort)
-    if "paint_model_id" in payload or "paint_effort" in payload:
-        current_paint = _paint_model()
-        provider_id = str(payload.get("paint_provider_id", current_paint["paint_provider_id"]) or "").strip()
-        model_id = str(payload.get("paint_model_id", current_paint["paint_model_id"]) or "").strip()[:200]
-        effort = str(payload.get("paint_effort", current_paint["paint_effort"]) or "").strip()
-        if model_id:
-            provider = db.provider_get(provider_id)
-            if not provider or not provider.get("enabled"):
-                raise ValueError("画版头的模型要选一个已启用的供应商")
-            if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
-                raise ValueError("画版头的模型要选这个供应商已保存的模型")
-        else:
-            provider_id = ""
-        if effort and effort not in EFFORTS:
-            raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着写故事的")
-        db.setting_set("story_paint_model", json.dumps(
-            {"provider_id": provider_id, "model_id": model_id, "effort": effort}, ensure_ascii=False))
-    if "spot_model_id" in payload or "spot_effort" in payload:
-        current_spot = _spot_model()
-        provider_id = str(payload.get("spot_provider_id", current_spot["spot_provider_id"]) or "").strip()
-        model_id = str(payload.get("spot_model_id", current_spot["spot_model_id"]) or "").strip()[:200]
-        effort = str(payload.get("spot_effort", current_spot["spot_effort"]) or "").strip()
-        if model_id:
-            provider = db.provider_get(provider_id)
-            if not provider or not provider.get("enabled"):
-                raise ValueError("画小物件的模型要选一个已启用的供应商")
-            if not any(item["model_id"] == model_id for item in db.provider_model_list(provider_id)):
-                raise ValueError("画小物件的模型要选这个供应商已保存的模型")
-        else:
-            provider_id = ""
-        if effort and effort not in EFFORTS:
-            raise ValueError("effort 只能是 " + " / ".join(EFFORTS) + "，或者跟着写故事的")
-        db.setting_set("story_spot_model", json.dumps(
-            {"provider_id": provider_id, "model_id": model_id, "effort": effort}, ensure_ascii=False))
+        out["effort"] = effort
+    if any(key in payload for key in ("paint_provider_id", "paint_model_id", "paint_effort")):
+        out.update(_check_model(payload, base, "paint", "画版头"))
+    if any(key in payload for key in ("spot_provider_id", "spot_model_id", "spot_effort")):
+        out.update(_check_model(payload, base, "spot", "画小物件"))
+    for key in ("spots_on", "notes_on"):
+        if key in payload:
+            out[key] = bool(payload[key])
+    if "voice" in payload:
+        out["voice"] = re.sub(r"[^a-zA-Z0-9_-]", "", str(payload.get("voice") or ""))[:80]
+    for key in ("body_tone", "note_tone"):
+        if key in payload:
+            if payload[key] not in TONES:
+                raise ValueError("语气只能是加语气、只保持轻声或不加")
+            out[key] = payload[key]
+    return out
+
+
+def fill_settings(saved) -> dict:
+    """存着的那一套；缺了哪项（以前没有的设置）照现在的默认补上。"""
+    try:
+        base = settings_of(config())
+    except sqlite3.OperationalError:   # 设置表还没建（只在很旧的库升级时）
+        return dict(saved) if isinstance(saved, dict) else {}
+    if not isinstance(saved, dict):
+        return base
+    try:
+        return check_settings({key: saved[key] for key in SETTING_KEYS if key in saved}, base)
+    except ValueError:
+        return {**base, **{key: saved[key] for key in SETTING_KEYS if key in saved}}
+
+
+def set_config(payload: dict) -> dict:
+    current = config()
+    if "language" in payload and str(payload["language"] or "").strip().lower() not in LANGUAGES:
+        raise ValueError("语言只能是中文或 English")
+    new = check_settings(payload, settings_of(current))
+    if "minutes" in payload:
+        db.setting_set("story_minutes", str(new["minutes"]))
+    if "budget" in payload:
+        db.setting_set("story_budget", str(new["budget"]))
+    if "chat_id" in payload:
+        db.setting_set("story_chat_id", new["chat_id"])
+    if "effort" in payload:
+        db.setting_set("story_effort", new["effort"])
+    for prefix, key in (("paint", "story_paint_model"), ("spot", "story_spot_model")):
+        if any(name in payload for name in (prefix + "_provider_id", prefix + "_model_id", prefix + "_effort")):
+            db.setting_set(key, json.dumps({"provider_id": new[prefix + "_provider_id"],
+                                            "model_id": new[prefix + "_model_id"],
+                                            "effort": new[prefix + "_effort"]}, ensure_ascii=False))
     if "spot_rounds" in payload:
-        try:
-            rounds = int(payload["spot_rounds"])
-        except (TypeError, ValueError):
-            raise ValueError("小物件改几轮不是有效数字")
-        if not SPOT_ROUNDS_RANGE[0] <= rounds <= SPOT_ROUNDS_RANGE[1]:
-            raise ValueError(f"小物件请改 {SPOT_ROUNDS_RANGE[0]}–{SPOT_ROUNDS_RANGE[1]} 轮")
-        db.setting_set("story_spot_rounds", str(rounds))
+        db.setting_set("story_spot_rounds", str(new["spot_rounds"]))
     if "spots_on" in payload:
-        db.setting_set("story_spots_on", "1" if payload["spots_on"] else "0")
+        db.setting_set("story_spots_on", "1" if new["spots_on"] else "0")
     if "notes_on" in payload:
-        db.setting_set("story_notes_on", "1" if payload["notes_on"] else "0")
+        db.setting_set("story_notes_on", "1" if new["notes_on"] else "0")
     if "paint_rounds" in payload:
-        try:
-            rounds = int(payload["paint_rounds"])
-        except (TypeError, ValueError):
-            raise ValueError("画几稿不是有效数字")
-        if not PAINT_ROUNDS_RANGE[0] <= rounds <= PAINT_ROUNDS_RANGE[1]:
-            raise ValueError(f"版头请画 {PAINT_ROUNDS_RANGE[0]}–{PAINT_ROUNDS_RANGE[1]} 稿")
-        db.setting_set("story_paint_rounds", str(rounds))
+        db.setting_set("story_paint_rounds", str(new["paint_rounds"]))
+    if any(key in payload for key in ("voice", "body_tone", "note_tone")):
+        db.setting_set("story_voice", json.dumps({key: new[key] for key in ("voice", "body_tone", "note_tone")},
+                                                 ensure_ascii=False))
     if "language" in payload or "context" in payload:
-        if "language" in payload and str(payload["language"] or "").strip().lower() not in LANGUAGES:
-            raise ValueError("语言只能是中文或 English")
         saved = {
             "language": normalize_language(payload.get("language"), current["language"]),
             "context": normalize_context(payload.get("context"), current["context"]),
@@ -391,6 +481,10 @@ def _slip_row(row) -> dict:
     except json.JSONDecodeError:
         item["context"] = normalize_context({})
     item["pinned"] = bool(item.get("pinned"))
+    try:
+        item["settings"] = fill_settings(json.loads(item.get("settings") or "{}"))
+    except json.JSONDecodeError:
+        item["settings"] = fill_settings({})
     return item
 
 
@@ -421,6 +515,8 @@ def slip_add(payload: dict) -> dict:
     text = _clean_text(payload.get("text"))
     if not text:
         raise ValueError("纸条上写点想听什么吧")
+    # 新写的一张先照默认那套，纸条上改了的换掉；投进去以后再改默认，它不跟着变。
+    settings = check_settings(payload.get("settings"), settings_of(defaults))
     with db.conn() as cx:
         count = cx.execute("SELECT COUNT(*) FROM story_slips WHERE story_id=''").fetchone()[0]
         if count >= MAX_SLIPS:
@@ -428,10 +524,11 @@ def slip_add(payload: dict) -> dict:
         now = int(time.time())
         slip_id = db.new_id()
         cx.execute(
-            "INSERT INTO story_slips (id,text,language,context,pinned,made,updated) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO story_slips (id,text,language,context,pinned,settings,made,updated) "
+            "VALUES (?,?,?,?,?,?,?,?)",
             (slip_id, text, normalize_language(payload.get("language"), defaults["language"]),
              json.dumps(normalize_context(payload.get("context"), defaults["context"]), ensure_ascii=False),
-             1 if payload.get("pinned") else 0, now, now))
+             1 if payload.get("pinned") else 0, json.dumps(settings, ensure_ascii=False), now, now))
     return slip_get(slip_id)
 
 
@@ -444,13 +541,14 @@ def slip_update(slip_id: str, payload: dict) -> dict:
     text = _clean_text(payload["text"]) if "text" in payload else slip["text"]
     if not text:
         raise ValueError("纸条上写点想听什么吧")
+    settings = check_settings(payload.get("settings"), slip["settings"])
     with db.conn() as cx:
         cx.execute(
-            "UPDATE story_slips SET text=?,language=?,context=?,pinned=?,updated=? WHERE id=?",
+            "UPDATE story_slips SET text=?,language=?,context=?,pinned=?,settings=?,updated=? WHERE id=?",
             (text, normalize_language(payload.get("language"), slip["language"]),
              json.dumps(normalize_context(payload.get("context"), slip["context"]), ensure_ascii=False),
              (1 if payload["pinned"] else 0) if "pinned" in payload else int(slip["pinned"]),
-             int(time.time()), slip_id))
+             json.dumps(settings, ensure_ascii=False), int(time.time()), slip_id))
     return slip_get(slip_id)
 
 
@@ -468,11 +566,13 @@ def next_slip() -> dict | None:
 
 def _story_row(row, full: bool = True) -> dict:
     item = dict(row)
-    for key in ("context", "report"):
+    for key in ("context", "report", "settings"):
         try:
             item[key] = json.loads(item.get(key) or "{}")
         except json.JSONDecodeError:
             item[key] = {}
+    # 以前讲的那几篇没存自己那套：缺的项跟着现在的默认。
+    item["settings"] = fill_settings(item["settings"])
     if not full:
         for key in ("body", "outline"):
             item.pop(key, None)
@@ -501,15 +601,21 @@ def story_active() -> dict | None:
     return _story_row(row, full=False) if row else None
 
 
-def story_create(slip: dict | None, language: str, context: dict, minutes: int) -> dict:
+def story_create(slip: dict | None, language: str, context: dict, settings: dict | int) -> dict:
+    """settings：纸条上那套，箱子空了就是默认那套。讲完以后这篇的版头、小物件、留言、朗读都照它。
+    只给一个数字就是听多久，其余照默认。"""
     now = int(time.time())
     story_id = db.new_id()
+    if not isinstance(settings, dict):
+        settings = {**settings_of(config()), "minutes": int(settings)}
+    settings = {key: settings[key] for key in SETTING_KEYS}
     with db.conn() as cx:
         cx.execute(
-            "INSERT INTO stories (id,slip_id,slip_text,language,context,minutes,status,made,updated) "
-            "VALUES (?,?,?,?,?,?,'queued',?,?)",
+            "INSERT INTO stories (id,slip_id,slip_text,language,context,minutes,settings,status,made,updated) "
+            "VALUES (?,?,?,?,?,?,?,'queued',?,?)",
             (story_id, (slip or {}).get("id", ""), (slip or {}).get("text", ""), normalize_language(language),
-             json.dumps(context, ensure_ascii=False), int(minutes), now, now))
+             json.dumps(context, ensure_ascii=False), int(settings["minutes"]),
+             json.dumps(settings, ensure_ascii=False), now, now))
         if slip:
             cx.execute("UPDATE story_slips SET story_id=?, updated=? WHERE id=?", (story_id, now, slip["id"]))
     return story_get(story_id)
@@ -517,7 +623,7 @@ def story_create(slip: dict | None, language: str, context: dict, minutes: int) 
 
 STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
                 "art_status", "art_stage", "art_error", "art_note", "art_version", "art_round", "art_rounds",
-                "spots_status", "spots_error", "notes_status", "notes_error"}
+                "spots_status", "spots_error", "notes_status", "notes_error", "reading_id"}
 
 
 def story_update(story_id: str, **fields) -> None:
@@ -551,6 +657,7 @@ def story_delete(story_id: str) -> bool:
         cx.execute("DELETE FROM story_slips WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM story_spots WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM story_notes WHERE story_id=?", (story_id,))
+        cx.execute("DELETE FROM story_readings WHERE story_id=?", (story_id,))
         cx.execute("DELETE FROM stories WHERE id=?", (story_id,))
     return True
 
@@ -563,10 +670,67 @@ def story_reset(story_id: str) -> dict:
     if story["status"] in ACTIVE:
         raise ValueError("这篇还在写")
     story_update(story_id, title="", synopsis="", outline="", headpiece="", body="", status="queued",
-                 error="", report={}, spots_status="", spots_error="", notes_status="", notes_error="")
+                 error="", report={}, spots_status="", spots_error="", notes_status="", notes_error="",
+                 reading_id="")
     spots_replace(story_id, [])
     notes_replace(story_id, [])
+    with db.conn() as cx:   # 重讲是另一篇字了，原来念的那几份对不上
+        cx.execute("DELETE FROM story_readings WHERE story_id=?", (story_id,))
     return story_get(story_id)
+
+
+# ---------------------------------------------------------------- 朗读
+
+READING_FIELDS = ("voice_id", "voice_name", "model_id", "model_name", "body_tone", "note_tone", "tagger", "known")
+
+
+def _reading_row(row) -> dict:
+    item = dict(row)
+    try:
+        item["tagger"] = json.loads(item.get("tagger") or "{}")
+    except json.JSONDecodeError:
+        item["tagger"] = {}
+    item["known"] = bool(item.get("known"))
+    return item
+
+
+def reading_list(story_id: str) -> list[dict]:
+    with db.conn() as cx:
+        rows = cx.execute("SELECT * FROM story_readings WHERE story_id=? ORDER BY made ASC, rowid ASC",
+                          (story_id,)).fetchall()
+    return [_reading_row(r) for r in rows]
+
+
+def reading_get(story_id: str, reading_id: str) -> dict | None:
+    with db.conn() as cx:
+        row = cx.execute("SELECT * FROM story_readings WHERE story_id=? AND id=?", (story_id, reading_id)).fetchone()
+    return _reading_row(row) if row else None
+
+
+def reading_add(story_id: str, made: int | None = None, **fields) -> dict:
+    """记下一份新的朗读，并且改成播这份。"""
+    reading_id = db.new_id()
+    values = {key: fields.get(key, "") for key in READING_FIELDS}
+    values["tagger"] = json.dumps(fields.get("tagger") or {}, ensure_ascii=False)
+    values["known"] = 1 if fields.get("known", True) else 0
+    with db.conn() as cx:
+        cx.execute(f"INSERT INTO story_readings (id,story_id,{','.join(READING_FIELDS)},made) "
+                   f"VALUES (?,?,{','.join('?' for _ in READING_FIELDS)},?)",
+                   [reading_id, story_id] + [values[key] for key in READING_FIELDS] + [made or int(time.time())])
+    story_update(story_id, reading_id=reading_id)
+    return reading_get(story_id, reading_id)
+
+
+def reading_delete(story_id: str, reading_id: str) -> bool:
+    """删一份；删的是正在播的那份，就改播最新的另一份（一份都不剩就空着，下次播时再按设置念一份）。"""
+    with db.conn() as cx:
+        if not cx.execute("DELETE FROM story_readings WHERE story_id=? AND id=?", (story_id, reading_id)).rowcount:
+            return False
+        row = cx.execute("SELECT reading_id FROM stories WHERE id=?", (story_id,)).fetchone()
+    if row and row["reading_id"] == reading_id:
+        rest = reading_list(story_id)
+        story_update(story_id, reading_id=rest[-1]["id"] if rest else "")
+    return True
 
 
 def catalog(exclude_id: str = "") -> list[dict]:
