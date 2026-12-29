@@ -25,48 +25,60 @@ struct SaveBar: ViewModifier {
 
     private var anyDirty: Bool { dirty || !inline.saves.isEmpty }
 
+    // 拆成几段：写在一条链里，编译器算不过来类型。
     func body(content: Content) -> some View {
-        content
+        let page = PageSave(dirty: dirty, saving: saving, title: saveTitle, leave: leave, save: saveTapped)
+        let hideBack = anyDirty || closeTitle != nil || closeIcon != nil
+        return content
             // 自己画顶栏的页（PageScaffold）从这里拿：返回走 leave，改了右上角放「保存」。
-            .environment(\.pageSave, PageSave(dirty: dirty, saving: saving, title: saveTitle, leave: leave,
-                                              save: { Task { await saveNow(thenClose: closeAfterSave) } }))
+            .environment(\.pageSave, page)
             .onPreferenceChange(InlineEditsKey.self) { inline = $0 }
             .transformPreference(InlineEditsKey.self) { $0 = InlineEdits() }
-            .navigationBarBackButtonHidden(anyDirty || closeTitle != nil || closeIcon != nil)
+            .navigationBarBackButtonHidden(hideBack)
             .interactiveDismissDisabled(anyDirty)
-            .toolbar {
-                if let closeIcon {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { leave() } label: { Image(systemName: closeIcon) }
-                            .accessibilityLabel("关闭")
-                    }
-                } else if let closeTitle {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(closeTitle) { leave() }
-                    }
-                } else if anyDirty {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { leave() } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
-                                Text("返回")
-                            }
-                        }
-                    }
-                }
-                if dirty {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(saveTitle) { Task { await saveNow(thenClose: closeAfterSave) } }
-                            .fontWeight(.semibold)
-                            .disabled(saving)
-                    }
-                }
-            }
-            .confirmationDialog("还没保存", isPresented: $asking, titleVisibility: .visible) {
-                Button(saveTitle) { Task { await saveAllThenClose() } }
-                Button("不保存", role: .destructive) { discard(); dismiss() }
-                Button("取消", role: .cancel) {}
-            }
+            .toolbar { bar }
+            .confirmationDialog("还没保存", isPresented: $asking, titleVisibility: .visible) { askButtons }
+    }
+
+    private func saveTapped() {
+        Task { await saveNow(thenClose: closeAfterSave) }
+    }
+
+    @ViewBuilder private var askButtons: some View {
+        Button(saveTitle) { Task { await saveAllThenClose() } }
+        Button("不保存", role: .destructive) { discard(); dismiss() }
+        Button("取消", role: .cancel) {}
+    }
+
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) { closeButton }
+        ToolbarItem(placement: .confirmationAction) { saveButton }
+    }
+
+    @ViewBuilder private var closeButton: some View {
+        if let closeIcon {
+            Button { leave() } label: { Image(systemName: closeIcon) }
+                .accessibilityLabel("关闭")
+        } else if let closeTitle {
+            Button(closeTitle) { leave() }
+        } else if anyDirty {
+            Button { leave() } label: { backLabel }
+        }
+    }
+
+    private var backLabel: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
+            Text("返回")
+        }
+    }
+
+    @ViewBuilder private var saveButton: some View {
+        if dirty {
+            Button(saveTitle) { saveTapped() }
+                .fontWeight(.semibold)
+                .disabled(saving)
+        }
     }
 
     private func leave() {
