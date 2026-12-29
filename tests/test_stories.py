@@ -71,6 +71,50 @@ class SettingsTest(StoryTestBase):
 
 
 class SlipTest(StoryTestBase):
+    def test_a_slip_carries_its_own_settings(self):
+        stories.set_config({"minutes": 20, "body_tone": "soft"})
+        slip = self.client.post("/api/stories/slips", json={"text": "灯塔", "settings": {"minutes": 30}}).json()["item"]
+        self.assertEqual((slip["settings"]["minutes"], slip["settings"]["body_tone"]), (30, "soft"))
+        # 投进去以后改默认，纸条不跟着变。
+        stories.set_config({"minutes": 10, "body_tone": "none", "spots_on": False})
+        slip = stories.slip_get(slip["id"])
+        self.assertEqual((slip["settings"]["minutes"], slip["settings"]["body_tone"], slip["settings"]["spots_on"]),
+                         (30, "soft", True))
+        r = self.client.put(f"/api/stories/slips/{slip['id']}", json={"settings": {"note_tone": "none", "effort": "low"}})
+        self.assertEqual((r.json()["item"]["settings"]["note_tone"], r.json()["item"]["settings"]["minutes"]), ("none", 30))
+        for bad in ({"minutes": 99}, {"body_tone": "loud"}, {"effort": "huge"}, {"chat_id": "nope"}):
+            self.assertEqual(self.client.put(f"/api/stories/slips/{slip['id']}", json={"settings": bad}).status_code, 400)
+        # 讲的时候照纸条那套。
+        with mock.patch.object(main, "_story_start"), \
+                mock.patch.object(main.db, "chat_model_get", lambda chat_id: {"provider_id": "p", "model_id": "m"}), \
+                mock.patch.object(main.db, "provider_get", lambda pid: {"id": "p", "enabled": 1}):
+            r = self.client.post("/api/stories/tell", json={"slip_id": slip["id"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            story = r.json()["item"]
+            self.assertEqual((story["minutes"], story["settings"]["effort"], story["settings"]["body_tone"]),
+                             (30, "low", "soft"))
+            # 箱子空了：用默认那套。
+            stories.story_update(story["id"], status="done")
+            story = self.client.post("/api/stories/tell", json={}).json()["item"]
+        self.assertEqual((story["minutes"], story["settings"]["body_tone"], story["settings"]["spots_on"]),
+                         (10, "none", False))
+
+    def test_old_slips_take_the_current_defaults(self):
+        path = os.path.abspath(f"stories-old-{uuid.uuid4().hex}.sqlite3")
+        self.addCleanup(lambda: [os.remove(path + x) for x in ("", "-wal", "-shm") if os.path.exists(path + x)])
+        db.DB_PATH = path
+        db.init_db()
+        with db.conn() as cx:
+            cx.execute("CREATE TABLE story_slips (id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', "
+                       "language TEXT NOT NULL DEFAULT 'zh', context TEXT NOT NULL DEFAULT '{}', "
+                       "pinned INTEGER NOT NULL DEFAULT 0, story_id TEXT NOT NULL DEFAULT '', "
+                       "made INTEGER NOT NULL, updated INTEGER NOT NULL)")
+            cx.execute("INSERT INTO story_slips (id,text,made,updated) VALUES ('s1','灯塔',1,1)")
+        db.setting_set("story_minutes", "25")
+        stories.init_db()
+        db.setting_set("story_minutes", "12")
+        self.assertEqual(stories.slip_get("s1")["settings"]["minutes"], 25)
+
     def test_box_order_pinned_first_then_oldest(self):
         a = self.client.post("/api/stories/slips", json={"text": "一只想看海的灯塔"}).json()["item"]
         b = self.client.post("/api/stories/slips", json={"text": "a fox who collects buttons", "language": "en",
@@ -308,50 +352,122 @@ class TellTest(StoryTestBase):
 
 
 class AudioEndpointTest(StoryTestBase):
-    def test_reads_a_finished_story_in_parts(self):
-        story = stories.story_create(None, "zh", stories.normalize_context({}), 15)
-        stories.story_update(story["id"], status="done", body="\n\n".join(["月亮升起来了。" * 40] * 5))
-        cfg = {"voice_id": "v", "model_id": "m", "base_url": "http://x"}
-        rendered = []
+    def setUp(self):
+        super().setUp()
+        db.setting_set(main.TTS_CONFIG_KEY, json.dumps({
+            "voices": [{"id": "va", "name": "Adam", "voice_id": "adam"}, {"id": "vb", "name": "Bella", "voice_id": "bella"}],
+            "active_voice_id": "va", "model_id": "eleven_v4", "model_name": "Eleven v4"}))
+        self.rendered = []
 
         async def fake_render(cfg, spoken, path):
-            rendered.append(spoken)
+            self.rendered.append((cfg["voice_id"], cfg["model_id"], spoken))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"ID3")
 
-        tts, keep = main.Path(self.path + "-tts"), main.Path(self.path + "-story-audio")
-        self.addCleanup(shutil.rmtree, tts, True)
-        self.addCleanup(shutil.rmtree, keep, True)
-        # 以前存在聊天语音缓存里的，第一次用到时搬过去。
-        legacy = tts / ("story-" + story["id"])
+        self.tts, self.keep = main.Path(self.path + "-tts"), main.Path(self.path + "-story-audio")
+        self.addCleanup(shutil.rmtree, self.tts, True)
+        self.addCleanup(shutil.rmtree, self.keep, True)
+        for patch in (mock.patch.object(main, "_tts_render", fake_render),
+                      mock.patch.object(main, "TTS_CACHE_DIR", self.tts),
+                      mock.patch.object(main, "STORY_AUDIO_DIR", self.keep),
+                      mock.patch.object(main, "TTS_CACHE_MAX_BYTES", 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def story(self):
+        story = stories.story_create(None, "zh", stories.normalize_context({}), 15)
+        stories.story_update(story["id"], status="done", body="\n\n".join(["月亮升起来了。" * 40] * 5))
+        return stories.story_get(story["id"])
+
+    def test_reads_a_finished_story_in_parts(self):
+        story = self.story()
+        # 以前存在聊天语音缓存里的，第一次用到时搬过去，算作这篇的第一份（对不上设置：设置不详）。
+        legacy = self.tts / ("story-" + story["id"])
         legacy.mkdir(parents=True)
         (legacy / "old.mp3").write_bytes(b"ID3")
-        with mock.patch.object(main, "_tts_config", lambda *a: cfg), \
-                mock.patch.object(main, "_tts_render", fake_render), \
-                mock.patch.object(main, "TTS_CACHE_DIR", tts), mock.patch.object(main, "STORY_AUDIO_DIR", keep), \
-                mock.patch.object(main, "TTS_CACHE_MAX_BYTES", 0):
-            info = self.client.get(f"/api/stories/{story['id']}/audio").json()
-            self.assertGreater(info["chunks"], 1)
-            self.assertEqual(len(info["parts"]), info["chunks"])
-            self.assertEqual([p[0] for chunk in info["parts"] for p in chunk][:2], [0, 1])
-            r = self.client.get(f"/api/stories/{story['id']}/audio/0")
-            self.assertEqual(r.status_code, 200)
+        info = self.client.get(f"/api/stories/{story['id']}/audio").json()
+        self.assertGreater(info["chunks"], 1)
+        self.assertEqual(len(info["parts"]), info["chunks"])
+        self.assertEqual([p[0] for chunk in info["parts"] for p in chunk][:2], [0, 1])
+        self.assertFalse(info["reading"]["known"])
+        folder = self.keep / story["id"] / info["reading_id"]
+        self.assertTrue((folder / "old.mp3").exists())
+        self.assertFalse(legacy.exists())
+        r = self.client.get(f"/api/stories/{story['id']}/audio/0")
+        self.assertEqual(r.status_code, 200)
+        self.client.get(f"/api/stories/{story['id']}/audio/0?reading={info['reading_id']}")
+        self.assertEqual(len(self.rendered), 1)          # 第二次走存好的
+        # 聊天语音的缓存满了要清，也清不到故事的朗读。
+        main._tts_prune_cache()
+        self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
+        self.assertEqual(self.client.get(f"/api/stories/{story['id']}/audio/99").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/stories/{story['id']}/audio/0?reading=nope").status_code, 404)
+        self.client.delete(f"/api/stories/{story['id']}")
+        self.assertFalse((self.keep / story["id"]).exists())
+
+    def test_old_audio_that_matches_is_adopted_with_its_settings(self):
+        story = self.story()
+        chunks = stories.audio_chunks(story["body"])
+        folder = self.keep / story["id"]
+        folder.mkdir(parents=True)
+        key = __import__("hashlib").sha256("\0".join(["bella", "eleven_v4", chunks[1]]).encode()).hexdigest()[:16]
+        (folder / f"001-{key}.mp3").write_bytes(b"ID3")
+        d = self.client.get(f"/api/stories/{story['id']}/readings").json()
+        self.assertEqual(len(d["items"]), 1)
+        first = d["items"][0]
+        self.assertEqual((first["known"], first["voice_name"], first["body_tone"], first["done"]),
+                         (True, "Bella", "none", 1))
+        self.client.get(f"/api/stories/{story['id']}/audio/1")
+        self.assertEqual(self.rendered, [])               # 收下的那段直接用
+        self.client.get(f"/api/stories/{story['id']}/audio/0")
+        self.assertEqual(self.rendered[0][:2], ("bella", "eleven_v4"))   # 缺的照它记下的音色补
+
+    def test_a_new_reading_keeps_the_old_one(self):
+        story = self.story()
+        self.client.get(f"/api/stories/{story['id']}/audio/0")
+        self.assertEqual(self.rendered[0][0], "adam")
+        self.assertTrue(self.rendered[0][2].startswith("[softly] "))   # 没选小模型：只保持轻声
+        first = self.client.get(f"/api/stories/{story['id']}/readings").json()["items"][0]
+        self.assertEqual((first["voice_name"], first["body_tone"], first["done"]), ("Adam", "soft", 1))
+        d = self.client.post(f"/api/stories/{story['id']}/readings",
+                             json={"voice": "vb", "body_tone": "none", "note_tone": "soft"}).json()
+        self.assertEqual(len(d["items"]), 2)
+        second = d["items"][1]
+        self.assertTrue(second["active"])
+        self.assertEqual((second["voice_name"], second["body_tone"], second["note_tone"], second["done"]),
+                         ("Bella", "none", "soft", 0))
+        self.client.get(f"/api/stories/{story['id']}/audio/0")
+        self.assertEqual(self.rendered[1][0], "bella")
+        self.assertFalse(self.rendered[1][2].startswith("["))       # 不加：原文照念
+        # 换回第一份播：不用再念。
+        d = self.client.post(f"/api/stories/{story['id']}/readings/{first['id']}/use").json()
+        self.assertEqual(d["active"], first["id"])
+        self.client.get(f"/api/stories/{story['id']}/audio/0")
+        self.assertEqual(len(self.rendered), 2)
+        # 删掉在播的那份，改播剩下的。
+        d = self.client.delete(f"/api/stories/{story['id']}/readings/{first['id']}").json()
+        self.assertEqual([item["id"] for item in d["items"]], [second["id"]])
+        self.assertEqual(d["active"], second["id"])
+        self.assertFalse((self.keep / story["id"] / first["id"]).exists())
+        self.assertEqual(self.client.post(f"/api/stories/{story['id']}/readings",
+                                          json={"body_tone": "loud"}).status_code, 400)
+
+    def test_story_tone_comes_from_its_own_settings(self):
+        stories.set_config({"body_tone": "none", "voice": "vb"})
+        story = self.story()
+        stories.set_config({"body_tone": "tags", "voice": ""})   # 讲完再改默认，这篇不跟着变
+        self.client.get(f"/api/stories/{story['id']}/audio/0")
+        voice, _model, spoken = self.rendered[0]
+        self.assertEqual(voice, "bella")
+        self.assertFalse(spoken.startswith("["))
+
+    def test_tags_keep_a_calm_tag_at_the_start(self):
+        db.setting_set(main.TTS_TAGGER_KEY, json.dumps({"provider_id": "p", "model_id": "haiku"}))
+        story = self.story()
+        with mock.patch.object(main, "_tts_tag", mock.AsyncMock(return_value="月亮[laughs]升起来了。")):
             self.client.get(f"/api/stories/{story['id']}/audio/0")
-            self.assertEqual(len(rendered), 1)          # 第二次走存好的
-            folder = keep / story["id"]
-            self.assertTrue((folder / "old.mp3").exists())
-            self.assertFalse(legacy.exists())
-            # 聊天语音的缓存满了要清，也清不到故事的朗读。
-            main._tts_prune_cache()
-            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
-            # 换了音色重念，这一段旧的那份不留。
-            cfg["voice_id"] = "v2"
-            self.client.get(f"/api/stories/{story['id']}/audio/0")
-            self.assertEqual(len(rendered), 2)
-            self.assertEqual(len(list(folder.glob("000-*.mp3"))), 1)
-            self.assertEqual(self.client.get(f"/api/stories/{story['id']}/audio/99").status_code, 404)
-            self.client.delete(f"/api/stories/{story['id']}")
-            self.assertFalse(folder.exists())
+        self.assertEqual(self.rendered[0][2], "[softly] 月亮[laughs]升起来了。")
+        self.assertIn("calm tag again", main.TTS_TAG_SCENES["story"])
 
     def test_audio_layout_points_back_to_paragraphs(self):
         body = "短的一段。\n\n" + "很长的一段。" * 300 + "\n\n最后一段。"

@@ -34,6 +34,8 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var parts: [[[Int]]] = []
     private var stops: [Int?] = []
+    /// 播的是哪份朗读：开播时问到的那份，一路都要它（中途在本篇设置里换了，也不会一半一半）。
+    private var reading = ""
     private var noteCache: [Int: Data] = [:]
     private var lonePlayer: AVAudioPlayer?
     private var cache: [Int: Data] = [:]
@@ -79,6 +81,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             do {
                 let info = try await StoryAPI.audioInfo(story.id)
                 guard storyID == story.id else { return }
+                reading = info.reading
                 chunks = info.chunks
                 parts = info.parts
                 stops = info.notes
@@ -124,6 +127,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stops = []
         note = -1
         storyID = ""
+        reading = ""
         title = ""
         chunks = 0
         index = 0
@@ -187,8 +191,8 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func fetch(_ chunk: Int) async throws -> Data {
         if let hit = cache[chunk] { return hit }
         if let running = fetching[chunk] { return try await running.value }
-        let id = storyID
-        let task = Task { try await StoryAPI.audioChunk(id, index: chunk) }
+        let id = storyID, rid = reading
+        let task = Task { try await StoryAPI.audioChunk(id, index: chunk, reading: rid) }
         fetching[chunk] = task
         defer { fetching[chunk] = nil }
         let data = try await task.value
@@ -199,7 +203,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func fetchNote(_ number: Int) async throws -> Data {
         if let hit = noteCache[number] { return hit }
         let id = storyID
-        let data = try await StoryAPI.noteAudio(id, index: number)
+        let data = try await StoryAPI.noteAudio(id, index: number, reading: reading)
         if storyID == id { noteCache[number] = data }
         return data
     }

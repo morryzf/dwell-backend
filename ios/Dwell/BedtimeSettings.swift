@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// 默认设置：用哪间聊天、effort、听多久、上下文预算、语言、上下文；版头的稿数、模型、effort；
-/// 小物件开不开、看图改几轮、模型、effort。
-/// 新纸条和箱子空了的时候都照这一套。改的先记在 draft 里，右上角「保存」一次存。
+/// 小物件开不开、看图改几轮、模型、effort；留言；朗读的音色和语气。
+/// 新纸条先照这一套填，箱子空了的时候也照它。改的先记在 draft 里，右上角「保存」一次存。
 struct BedtimeSettings: View {
     @EnvironmentObject private var store: BedtimeStore
     @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
@@ -13,25 +13,16 @@ struct BedtimeSettings: View {
     @State private var budgetText = ""
     @State private var refresh = 0
     @State private var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])?
-    @FocusState private var budgetFocused: Bool
 
-    private var cfg: StoryConfig { draft }
+    private static let keys = StoryConfig.settingKeys + ["language", "context"]
 
-    private static let keys = ["chat_id", "effort", "minutes", "budget", "language", "context", "paint_rounds",
-                               "paint_provider_id", "paint_model_id", "paint_effort", "spots_on", "spot_rounds",
-                               "spot_provider_id", "spot_model_id", "spot_effort", "notes_on"]
-
-    private func fields(of c: StoryConfig) -> [String: Any] {
-        ["chat_id": c.chatID, "effort": c.effort, "minutes": c.minutes, "budget": c.budget, "language": c.language,
-         "context": c.context.json, "paint_rounds": c.paintRounds, "paint_provider_id": c.paintProviderID,
-         "paint_model_id": c.paintModelID, "paint_effort": c.paintEffort, "spots_on": c.spotsOn,
-         "spot_rounds": c.spotRounds, "spot_provider_id": c.spotProviderID, "spot_model_id": c.spotModelID,
-         "spot_effort": c.spotEffort, "notes_on": c.notesOn]
+    static func fields(of c: StoryConfig) -> [String: Any] {
+        c.settings.merging(["language": c.language, "context": c.context.json]) { a, _ in a }
     }
 
     /// 跟存着的不一样的那几项。
     private var changes: [String: Any] {
-        let now = fields(of: draft), saved = fields(of: store.config)
+        let now = Self.fields(of: draft), saved = Self.fields(of: store.config)
         var out: [String: Any] = [:]
         for key in Self.keys where !NSDictionary(dictionary: [key: now[key]!]).isEqual(to: [key: saved[key]!]) {
             out[key] = now[key]
@@ -44,7 +35,11 @@ struct BedtimeSettings: View {
     var body: some View {
         PageScaffold(title: "默认设置", subtitle: "") {
             if ready {
-                content
+                if let note {
+                    Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 8)
+                }
+                BedtimeSettingsForm(draft: $draft, budgetText: $budgetText, refresh: refresh, aloud: $aloud,
+                                    studio: studio)
             } else {
                 Text(note ?? "…").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.top, 20)
             }
@@ -62,11 +57,48 @@ struct BedtimeSettings: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
-        if let note {
-            Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 8)
+    private func saveAll() async -> Bool {
+        let patch = changes
+        if draft.context["book"] && draft.context.bookID.isEmpty {
+            note = "开了「书房」就要选一本书"
+            return false
         }
+        do {
+            if !patch.isEmpty {
+                store.config = try await StoryAPI.saveSettings(patch)
+            }
+            notesAloud = aloud
+            draft = store.config
+            budgetText = String(store.config.budget)
+            note = nil
+            refresh += 1
+            return true
+        } catch {
+            note = error.localizedDescription
+            return false
+        }
+    }
+}
 
+/// 一整套设置的表：默认设置页和纸条共用。值在 draft 里，改了记回 draft；列表（聊天、模型、音色）也在 draft 里。
+/// aloud 给了才有「读到时念出来」（存在这台设备上，只在默认设置里）；studio 给了版头下面写画室装没装好。
+/// text 是纸条上写的字，算上下文要用。
+struct BedtimeSettingsForm: View {
+    @Binding var draft: StoryConfig
+    @Binding var budgetText: String
+    var refresh = 0
+    var aloud: Binding<Bool>? = nil
+    var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])? = nil
+    var text = ""
+    @FocusState private var budgetFocused: Bool
+
+    private var cfg: StoryConfig { draft }
+
+    var body: some View {
+        content
+    }
+
+    @ViewBuilder private var content: some View {
         PageSection(text: "聊天")
         Menu {
             let current = cfg.chats.first { $0.id == cfg.currentChatID }
@@ -91,7 +123,7 @@ struct BedtimeSettings: View {
                      selected: cfg.effort) { id in draft.effort = id }
 
         PageSection(text: "听多久")
-        BedtimeChips(options: [10, 15, 20, 25, 30].map { ($0, "\($0) 分钟") }, selected: cfg.minutes) { m in
+        BedtimeChips(options: minuteChoices.map { ($0, "\($0) 分钟") }, selected: cfg.minutes) { m in
             draft.minutes = m
         }
         Text(lengthText)
@@ -125,11 +157,12 @@ struct BedtimeSettings: View {
         }
 
         PageSection(text: "上下文")
-        BedtimeContextPicker(context: $draft.context, language: cfg.language, refresh: refresh,
-                             budget: draft.budget, chatID: draft.chatID)
+        BedtimeContextPicker(context: $draft.context, language: cfg.language, text: text, refresh: refresh,
+                             budget: draft.budget, chatID: draft.chatID, minutes: draft.minutes)
 
         headpieceGroup
         spotGroup
+        voiceGroup
     }
 
     @ViewBuilder private var headpieceGroup: some View {
@@ -197,10 +230,12 @@ struct BedtimeSettings: View {
                 .tint(Theme.send)
                 .foregroundStyle(Theme.text)
             }
-            PageRow {
-                Toggle("读到时念出来", isOn: $aloud)
-                    .tint(Theme.send)
-                    .foregroundStyle(Theme.text)
+            if let aloud {
+                PageRow {
+                    Toggle("读到时念出来", isOn: aloud)
+                        .tint(Theme.send)
+                        .foregroundStyle(Theme.text)
+                }
             }
         }
         .padding(.top, 12)
@@ -228,6 +263,24 @@ struct BedtimeSettings: View {
             .padding(.top, 10)
     }
 
+    @ViewBuilder private var voiceGroup: some View {
+        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
+        Text("朗读")
+            .font(.system(size: 20, weight: .regular, design: .serif))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 4)
+            .padding(.top, 18)
+        BedtimeVoicePicker(voices: cfg.voices, followName: cfg.followVoiceName, tagsSupported: cfg.tagsSupported,
+                           taggerReady: cfg.taggerReady, voice: $draft.voice, bodyTone: $draft.bodyTone,
+                           noteTone: $draft.noteTone)
+    }
+
+    private var minuteChoices: [Int] {
+        var out = [10, 15, 20, 25, 30]
+        if !out.contains(cfg.minutes) { out.append(cfg.minutes); out.sort() }
+        return out
+    }
+
     private var providers: [String] {
         var seen: [String] = []
         for model in cfg.models where !seen.contains(model.providerID) { seen.append(model.providerID) }
@@ -239,7 +292,7 @@ struct BedtimeSettings: View {
             let current = cfg.chats.first { $0.id == cfg.currentChatID }
             return "当前聊天" + (current.map { " · " + $0.name } ?? "")
         }
-        return cfg.chats.first { $0.id == cfg.chatID }?.name ?? "当前聊天"
+        return cfg.chats.first { $0.id == cfg.chatID }?.name ?? "已删掉的聊天"
     }
 
     private var lengthText: String {
@@ -270,26 +323,59 @@ struct BedtimeSettings: View {
         if prefix == "paint" { draft.paintProviderID = provider; draft.paintModelID = model }
         else { draft.spotProviderID = provider; draft.spotModelID = model }
     }
+}
 
-    private func saveAll() async -> Bool {
-        let patch = changes
-        if draft.context["book"] && draft.context.bookID.isEmpty {
-            note = "开了「书房」就要选一本书"
-            return false
-        }
-        do {
-            if !patch.isEmpty {
-                store.config = try await StoryAPI.saveSettings(patch)
+/// 朗读：音色（跟着语音服务，或音色库里固定一个）、正文和留言各加哪档语气。
+/// 默认设置、纸条、本篇设置里「再念一份」都用它。
+struct BedtimeVoicePicker: View {
+    let voices: [StoryVoice]
+    let followName: String
+    let tagsSupported: Bool
+    let taggerReady: Bool
+    @Binding var voice: String
+    @Binding var bodyTone: String
+    @Binding var noteTone: String
+
+    var body: some View {
+        PageSection(text: "音色")
+        Menu {
+            Button(followLabel) { voice = "" }
+            ForEach(voices) { item in
+                Button(item.name) { voice = item.id }
             }
-            notesAloud = aloud
-            draft = store.config
-            budgetText = String(store.config.budget)
-            note = nil
-            refresh += 1
-            return true
-        } catch {
-            note = error.localizedDescription
-            return false
+        } label: {
+            HStack {
+                Text(voiceLabel).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
+            }
+            .font(.system(size: 15))
+            .padding(.horizontal, 15)
+            .padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
+        }
+        tone("正文语气", $bodyTone)
+        tone("留言语气", $noteTone)
+    }
+
+    private var followLabel: String { "跟着语音服务" + (followName.isEmpty ? "" : "（\(followName)）") }
+
+    private var voiceLabel: String {
+        if voice.isEmpty { return followLabel }
+        return voices.first { $0.id == voice }?.name ?? "已不在音色库里"
+    }
+
+    @ViewBuilder private func tone(_ title: String, _ value: Binding<String>) -> some View {
+        PageSection(text: title)
+        BedtimeChips(options: StoryText.tones.map { ($0.key, $0.name) }, selected: value.wrappedValue) { value.wrappedValue = $0 }
+        let hint = !tagsSupported ? "语音模型不认标签，原文照念"
+            : value.wrappedValue == "tags" && !taggerReady ? "没选加语气的小模型，按只保持轻声念" : ""
+        if !hint.isEmpty {
+            Text(hint)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 4)
+                .padding(.top, 8)
         }
     }
 }

@@ -33,6 +33,13 @@ def picked(*objects) -> list[dict]:
     return [{"type": "text", "text": json.dumps({"objects": list(objects)}, ensure_ascii=False)}]
 
 
+def follow_defaults(story_id):
+    """故事讲的时候就记下了自己那套；这里改完默认，让这篇也照新的默认。"""
+    with db.conn() as cx:
+        cx.execute("UPDATE stories SET settings=? WHERE id=?",
+                   (json.dumps(stories.settings_of(stories.config())), story_id))
+
+
 class PickSpotsTest(unittest.TestCase):
     def body_en(self):
         # 每段约 700 字符；铃第一次出现在开头（不能放），第二次在第三段。
@@ -171,6 +178,7 @@ class SpotTestBase(unittest.TestCase):
 class DrawSpotsTest(SpotTestBase):
     def test_picks_then_draws_each_and_serves_them(self):
         stories.set_config({"spot_rounds": 1})
+        follow_defaults(self.story["id"])
         # 挑一次；每件两稿（画一次 + 看图改一轮）
         self.rounds = [self._pick(), piece_reply(), piece_reply(PIECE + "//2"), piece_reply(), piece_reply()]
         asyncio.run(main._story_spots(self.story["id"]))
@@ -203,6 +211,7 @@ class DrawSpotsTest(SpotTestBase):
 
     def test_a_failed_run_is_fixed_and_one_that_never_works_stays_empty(self):
         stories.set_config({"spot_rounds": 0})
+        follow_defaults(self.story["id"])
         bad = {"ok": False, "seconds": 0, "log": "SyntaxError: Unexpected token"}
         self.results = [bad, self._ok()] + [bad] * (main.SPOT_MAX_FAILURES + 1)
         self.rounds = [self._pick()] + [piece_reply()] * (2 + main.SPOT_MAX_FAILURES + 1)
@@ -246,6 +255,7 @@ class DrawSpotsTest(SpotTestBase):
 
     def test_off_in_settings_means_not_queued(self):
         stories.set_config({"spots_on": False})
+        follow_defaults(self.story["id"])
         with mock.patch.object(main, "_story_spots_start") as start:
             asyncio.run(main._story_spots_maybe(self.story["id"]))
         start.assert_not_called()

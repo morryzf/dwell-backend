@@ -41,8 +41,8 @@
 
 ## 改了代码之后
 
-推送到 GitHub 后，`ios/` 下有改动就会自动编译，几分钟后去 Actions 下载新的 ipa，
-用 Sideloadly 覆盖安装即可，登录状态会保留。
+推送到 GitHub 不会自动编译。想装上看看时再编译一次：Actions → `iOS build` → Run workflow
+（Mac 排不上时可以换一档 runner），几分钟后下载新的 ipa，用 Sideloadly 覆盖安装即可，登录状态会保留。
 
 编译失败时，那次运行的 Artifacts 里会有 `build-log`。
 

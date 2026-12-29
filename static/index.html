@@ -2214,6 +2214,10 @@ html[data-theme="dark"] .composer {
     font-size: 15px; background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") no-repeat right 16px center;
     text-overflow: ellipsis; }
   .st-note { font-size: 12.5px; color: var(--dim); line-height: 1.6; margin: 8px 6px 0; white-space: pre-line; }
+  .st-reading { cursor: pointer; }
+  .st-reading.on { cursor: default; }
+  .st-reading .ck { color: var(--accent); flex: none; }
+  .st-reading-del { flex: none; padding: 4px 8px; font-size: 12.5px; }
   .st-group { margin: 38px 0 0; padding-top: 18px; border-top: 1px solid var(--line); }
   .st-group h2 { margin: 0 4px 4px; font-family: var(--serif); font-size: 20px; font-weight: 400; color: var(--text); }
   .st-studio { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 0 4px; }
@@ -13035,37 +13039,35 @@ function stLangChips(state, onChange) {
 
 async function stSlip(slip) {
   stClear('slip');
-  if (!stConfig || !stInstr.length) { try { stConfig = await stApi('/settings'); stTakeLists(stConfig); } catch (e) {} }
+  if (!stConfig || !stInstr.length || !stConfig.voices) {
+    try { stConfig = await stApi('/settings'); stTakeLists(stConfig); } catch (e) {}
+  }
   if (stView !== 'slip') return;
-  const cfg = stConfig || { language: 'zh', context: {} };
-  const state = {
-    text: slip ? slip.text : '', language: slip ? slip.language : cfg.language,
-    context: Object.assign({}, slip ? slip.context : cfg.context), pinned: slip ? slip.pinned : false,
-  };
+  if (!stConfig) return stWait('打不开设置');
+  const cfg = stConfig;
+  // 纸条自己带一整套：新写的照默认填好，写的时候改；投进去以后改默认，它不跟着变。
+  const from = slip ? Object.assign({}, slip.settings, { language: slip.language, context: slip.context }) : cfg;
+  const base = { text: slip ? slip.text : '', pinned: slip ? !!slip.pinned : false };
+  ST_SETTING_KEYS.concat(['language', 'context']).forEach(k => { base[k] = from[k] == null ? '' : from[k]; });
+  const draft = draftOf(base);
   stBody.innerHTML = '';
   stBody.appendChild(nkHead(slip ? '这张纸条' : '投一张', ''));
-  const ta = stEl('textarea', 'st-ta'); ta.value = state.text; ta.maxLength = 2000;
+  const ta = stEl('textarea', 'st-ta'); ta.value = draft.cur.text; ta.maxLength = 2000;
   ta.placeholder = '想听什么';
+  ta.oninput = () => { draft.cur.text = ta.value; sheetSaveRefresh('story'); };
   stBody.appendChild(ta);
-  stBody.appendChild(stEl('div', 'hsect', '语言'));
-  let picker;
-  stBody.appendChild(stLangChips(state, () => picker && picker.refresh()));
-  stBody.appendChild(stEl('div', 'hsect', '上下文'));
-  picker = stContextPicker(state, () => ta.value);
-  stBody.appendChild(picker);
-  const actions = stEl('div', 'st-actions');
-  const payload = () => ({ text: ta.value, language: state.language, context: state.context, pinned: state.pinned });
+  const payload = () => {
+    const settings = {};
+    ST_SETTING_KEYS.forEach(k => { settings[k] = draft.cur[k]; });
+    return { text: draft.cur.text, language: draft.cur.language, context: draft.cur.context,
+             pinned: draft.cur.pinned, settings };
+  };
   // 改了右上角才出现「保存」；新纸条写了字才算改了。
-  const was = JSON.stringify(payload());
-  if (!stBody._saveWatch) {
-    stBody._saveWatch = true;
-    stBody.addEventListener('input', () => sheetSaveRefresh('story'));
-    stBody.addEventListener('click', () => setTimeout(() => sheetSaveRefresh('story')));
-  }
   sheetSaveBar('story', {
-    dirty: () => stView === 'slip' && JSON.stringify(payload()) !== was,
+    dirty: () => stView === 'slip' && (slip ? draftDirty(draft) : !!draft.cur.text.trim()),
     slot: stSetBtn, discard: () => {},
     save: async () => {
+      if (draft.cur.context.book && !draft.cur.context.book_id) { note0('开了「书房」就要选一本书'); return false; }
       try {
         if (slip) await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload());
         else await stSend('/slips', 'POST', payload());
@@ -13075,23 +13077,29 @@ async function stSlip(slip) {
       } catch (e) { note0(e.message); return false; }
     },
   });
+  stSettingsForm(cfg, draft, { getText: () => ta.value });
+  const actions = stEl('div', 'st-actions'); actions.style.marginTop = '28px';
   const tellNow = stEl('button', 'primary', '用这张讲'); tellNow.type = 'button';
   tellNow.onclick = async () => {
     tellNow.disabled = true;
     try {
       const saved = slip ? await stSend('/slips/' + encodeURIComponent(slip.id), 'PUT', payload())
                          : await stSend('/slips', 'POST', payload());
+      sheetSaveOff('story');
       await stTell(saved.item.id, tellNow);
     } catch (e) { note0(e.message); tellNow.disabled = false; }
   };
-  const pin = stEl('button', 'quiet', state.pinned ? '取消置顶' : '置顶'); pin.type = 'button';
-  pin.onclick = () => { state.pinned = !state.pinned; pin.textContent = state.pinned ? '取消置顶' : '置顶'; };
+  const pin = stEl('button', 'quiet', draft.cur.pinned ? '取消置顶' : '置顶'); pin.type = 'button';
+  pin.onclick = () => {
+    draft.cur.pinned = !draft.cur.pinned; pin.textContent = draft.cur.pinned ? '取消置顶' : '置顶';
+    sheetSaveRefresh('story');
+  };
   actions.append(tellNow, pin);
   if (slip) {
     const del = stEl('button', 'quiet', '删掉'); del.type = 'button';
     del.onclick = async () => {
       if (!confirm('删掉这张纸条吗？')) return;
-      try { await stApi('/slips/' + encodeURIComponent(slip.id), { method: 'DELETE' }); stBox(); }
+      try { await stApi('/slips/' + encodeURIComponent(slip.id), { method: 'DELETE' }); sheetSaveOff('story'); stBox(); }
       catch (e) { note0(e.message); }
     };
     actions.appendChild(del);
@@ -13247,9 +13255,9 @@ function stNotesNote(s) {
   return '';
 }
 async function stNoteUrl(storyId, i) {
-  const key = storyId + ':note:' + i;
+  const key = storyId + ':' + stPlayer.reading + ':note:' + i;
   if (!stPlayer.urls[key]) {
-    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/notes/' + i + '/audio', { cache: 'no-store' })
+    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/notes/' + i + '/audio' + stReadingQuery(), { cache: 'no-store' })
       .then(async r => {
         if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.detail || '留言没念出来'); }
         return URL.createObjectURL(await r.blob());
@@ -13442,6 +13450,11 @@ async function stStoryMenu(id) {
       stBody.appendChild(row);
     }
   }
+  if (s.status === 'done') {
+    const box = stEl('div');
+    stBody.append(stEl('div', 'hsect', '朗读'), box);
+    stReadings(s, box);
+  }
   stFacts(s).forEach(node => stBody.appendChild(node));
   const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
   const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
@@ -13454,6 +13467,67 @@ async function stStoryMenu(id) {
   };
   row.appendChild(del);
   stBody.appendChild(row);
+}
+
+// 这篇的几份朗读：点一份就播那份；再念一份可以另选音色和语气，旧的留着。
+async function stReadings(s, box, d) {
+  if (!d) {
+    box.appendChild(stEl('div', 'st-note', '…'));
+    try { d = await stApi('/' + encodeURIComponent(s.id) + '/readings'); }
+    catch (e) { box.innerHTML = ''; box.appendChild(stEl('div', 'st-note', e.message)); return; }
+  }
+  if (stView !== 'storyset' || stStoryId !== s.id) return;
+  box.innerHTML = '';
+  const act = async (path, opts, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      const next = await stApi('/' + encodeURIComponent(s.id) + '/readings' + path, opts);
+      if (stPlayer.storyId === s.id) stPlayerStop();
+      stReadings(s, box, next);
+    } catch (e) { note0(e.message); if (btn) btn.disabled = false; }
+  };
+  if ((d.items || []).length) {
+    const card = stEl('div', 'hcard st-readings');
+    d.items.slice().reverse().forEach(r => {
+      const row = stEl('div', 'hrow st-reading' + (r.active ? ' on' : ''));
+      const tx = stEl('span', 'tx', r.known ? (r.voice_name || '音色') + ' · ' + (r.model_name || r.model_id) : '设置不详');
+      const bits = [];
+      if (r.known) {
+        bits.push('正文' + (r.body_tone_name || ''), '留言' + (r.note_tone_name || ''));
+        if (r.tag_model_name) bits.push(r.tag_model_name);
+      }
+      const day = new Date(r.made * 1000);
+      bits.push((day.getMonth() + 1) + '-' + String(day.getDate()).padStart(2, '0'));
+      bits.push(r.done >= r.chunks ? '念完了' : '念好 ' + r.done + '/' + r.chunks + ' 段');
+      tx.appendChild(stEl('small', '', bits.join(' · ')));
+      row.appendChild(tx);
+      if (r.active) { const ck = icEl('check', 17); ck.classList.add('ck'); row.appendChild(ck); }
+      const del = stEl('button', 'quiet st-reading-del', '删掉'); del.type = 'button';
+      del.onclick = e => {
+        e.stopPropagation();
+        if (!confirm('删掉这份朗读吗？')) return;
+        act('/' + encodeURIComponent(r.id), { method: 'DELETE' }, del);
+      };
+      row.appendChild(del);
+      if (!r.active) {
+        row.setAttribute('role', 'button'); row.tabIndex = 0;
+        row.onclick = () => act('/' + encodeURIComponent(r.id) + '/use', { method: 'POST' });
+      }
+      card.appendChild(row);
+    });
+    box.appendChild(card);
+  }
+  // 再念一份：照这篇的设置填好，可以另选。
+  const pick = Object.assign({}, d.defaults);
+  const cfg = { voices: d.voices, follow_voice_name: d.follow_voice_name, tags_supported: d.tags_supported,
+                tagger_ready: d.tagger_ready };
+  box.append(...stVoicePick(cfg, pick, async patch => Object.assign(pick, patch)));
+  const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
+  const again = stEl('button', '', (d.items || []).length ? '再念一份' : '按这样念'); again.type = 'button';
+  again.onclick = () => act('', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify(pick) }, again);
+  row.appendChild(again);
+  box.appendChild(row);
 }
 
 // 这篇写的时候带了什么：一样一行，右边是数。
@@ -13526,10 +13600,12 @@ function stPlayerPaint() {
   const a = stPlayer.audio, part = a && a.duration && isFinite(a.duration) && !stPlayer.loading ? a.currentTime / a.duration : 0;
   bar._fill.style.width = ((stPlayer.index + part) / stPlayer.chunks * 100).toFixed(1) + '%';
 }
+// 播的是哪份朗读：开播时问到的那份，一路都要它（中途在设置里换了，也不会一半一半）。
+function stReadingQuery() { return stPlayer.reading ? '?reading=' + encodeURIComponent(stPlayer.reading) : ''; }
 async function stChunkUrl(storyId, i) {
-  const key = storyId + ':' + i;
+  const key = storyId + ':' + stPlayer.reading + ':' + i;
   if (!stPlayer.urls[key]) {
-    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/audio/' + i, { cache: 'no-store' })
+    stPlayer.urls[key] = fetch('api/stories/' + encodeURIComponent(storyId) + '/audio/' + i + stReadingQuery(), { cache: 'no-store' })
       .then(async r => {
         if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) {} throw new Error(d.detail || '这一段没念出来'); }
         return URL.createObjectURL(await r.blob());
@@ -13622,10 +13698,12 @@ async function stPlayerStart(s, para) {
     stPlayer.audio.onplay = () => { stPlayer.playing = true; stPlayerPaint(); };
     stPlayer.audio.ontimeupdate = stPlayerTick;
   }
-  Object.assign(stPlayer, { storyId: s.id, title: s.title || '睡前故事', index: 0, chunks: 0, loading: true, playing: true });
+  Object.assign(stPlayer, { storyId: s.id, title: s.title || '睡前故事', index: 0, chunks: 0, loading: true, playing: true,
+    reading: '' });
   stPlayerPaint();
   try {
     const info = await stApi('/' + encodeURIComponent(s.id) + '/audio');
+    stPlayer.reading = info.reading_id || '';
     stPlayer.chunks = info.chunks;
     stPlayer.parts = info.parts || [];
     stPlayer.notes = info.notes || [];
@@ -13698,6 +13776,12 @@ function stPlayerStop() {
   stPlayerMark();
 }
 
+// 纸条和默认设置共用的那一整套（「读到时念出来」是这台设备上的，只在默认设置里）。
+const ST_SETTING_KEYS = ['chat_id', 'effort', 'minutes', 'budget', 'paint_rounds', 'paint_provider_id',
+  'paint_model_id', 'paint_effort', 'spots_on', 'notes_on', 'spot_rounds', 'spot_provider_id', 'spot_model_id',
+  'spot_effort', 'voice', 'body_tone', 'note_tone'];
+const ST_TONES = [['tags', '加语气'], ['soft', '只保持轻声'], ['none', '不加']];
+
 async function stSettings() {
   stClear('settings'); stWait('打开设置…');
   let cfg;
@@ -13707,15 +13791,10 @@ async function stSettings() {
   stBody.innerHTML = '';
   stBody.appendChild(nkHead('默认设置', ''));
   // 改的都先记在草稿里，右上角「保存」一次存（「读到时念出来」存在这台设备上，也等保存）。
-  const keys = ['chat_id', 'effort', 'minutes', 'budget', 'language', 'context', 'paint_rounds', 'paint_provider_id',
-    'paint_model_id', 'paint_effort', 'spots_on', 'spot_rounds', 'spot_provider_id', 'spot_model_id', 'spot_effort', 'notes_on'];
   const base = {};
-  keys.forEach(k => { base[k] = cfg[k] == null ? '' : cfg[k]; });
+  ST_SETTING_KEYS.concat(['language', 'context']).forEach(k => { base[k] = cfg[k] == null ? '' : cfg[k]; });
   base.notes_aloud = stNotesAloud();
   const draft = draftOf(base);
-  const state = { language: draft.cur.language, context: draft.cur.context };
-  const view = () => Object.assign({}, cfg, draft.cur, { story_chat_id: draft.cur.chat_id || cfg.current_chat_id });
-  const save = async (patch) => { Object.assign(draft.cur, patch); sheetSaveRefresh('story'); return view(); };
   sheetSaveBar('story', {
     dirty: () => stView === 'settings' && draftDirty(draft),
     slot: stSetBtn,
@@ -13733,15 +13812,39 @@ async function stSettings() {
       } catch (e) { note0(e.message); return false; }
     },
   });
+  const studioBox = stSettingsForm(cfg, draft, { aloud: true, studio: true });
+  try {
+    const st = await stApi('/studio?force=1');
+    studioBox.innerHTML = '';
+    if (st.ready) {
+      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜') + (st.spots ? '' : ' · 没有 specimen');
+    } else {
+      studioBox.appendChild(document.createTextNode('画室没装好，缺：'));
+      const ul = stEl('ul');
+      (st.missing || []).forEach(m => ul.appendChild(stEl('li', '', m)));
+      studioBox.appendChild(ul);
+    }
+  } catch (e) { studioBox.textContent = e.message || '没问到'; }
+}
+
+// 一整套设置画进 stBody：值从 draft.cur 来，改了记回 draft.cur。cfg 只给列表（聊天、模型、音色、范围）。
+// opts.getText：纸条上写的字（算上下文要用）；opts.aloud：显示「读到时念出来」；opts.studio：版头下面放画室状态。
+function stSettingsForm(cfg, draft, opts) {
+  opts = opts || {};
+  const v = draft.cur;
+  const state = { language: v.language, context: v.context };
+  const view = () => Object.assign({}, cfg, draft.cur, { story_chat_id: draft.cur.chat_id || cfg.current_chat_id });
+  const save = async (patch) => { Object.assign(draft.cur, patch); sheetSaveRefresh('story'); return view(); };
 
   // 用哪间聊天：摘要、聊天记录、指令和模型都从这间来。
   stBody.appendChild(stEl('div', 'hsect', '聊天'));
   const chatSel = stEl('select', 'st-select');
-  const chats = cfg.chats || [];
+  const chats = (cfg.chats || []).slice();
   const currentChat = chats.find(c => c.id === cfg.current_chat_id);
+  if (v.chat_id && !chats.some(c => c.id === v.chat_id)) chats.push({ id: v.chat_id, name: '已删掉的聊天' });
   chatSel.appendChild(new Option('当前聊天' + (currentChat ? ' · ' + currentChat.name : ''), ''));
   chats.forEach(c => chatSel.appendChild(new Option(c.name + (c.archived ? '（已归档）' : ''), c.id)));
-  chatSel.value = cfg.chat_id || '';
+  chatSel.value = v.chat_id || '';
   const chatNote = stEl('div', 'st-note');
   const paintChat = d => {
     const chat = (d.chats || []).find(c => c.id === d.story_chat_id);
@@ -13765,21 +13868,23 @@ async function stSettings() {
     effChips.push([id, c]); effRow.appendChild(c);
   });
   stBody.append(effRow);
-  paintChat(cfg); paintEffort(cfg);
+  paintChat(view()); paintEffort(view());
 
   stBody.appendChild(stEl('div', 'hsect', '听多久'));
   const mins = stEl('div', 'st-chips');
   const lenLine = stEl('div', 'st-total');
   const paintLen = m => { lenLine.textContent = '中文约 ' + Math.round(cfg.pace.zh * m / 100) * 100 + ' 字 · English about ' + Math.round(cfg.pace.en * m / 100) * 100 + ' words'; };
-  [10, 15, 20, 25, 30].forEach(m => {
-    const c = stEl('button', 'chip' + (cfg.minutes === m ? ' on' : ''), m + ' 分钟'); c.type = 'button';
+  const minuteChoices = [10, 15, 20, 25, 30];
+  if (!minuteChoices.includes(v.minutes)) minuteChoices.push(v.minutes), minuteChoices.sort((a, b) => a - b);
+  minuteChoices.forEach(m => {
+    const c = stEl('button', 'chip' + (v.minutes === m ? ' on' : ''), m + ' 分钟'); c.type = 'button';
     c.onclick = async () => {
       mins.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
-      paintLen(m); await save({ minutes: m });
+      paintLen(m); await save({ minutes: m }); picker.refresh();
     };
     mins.appendChild(c);
   });
-  paintLen(cfg.minutes);
+  paintLen(v.minutes);
   stBody.append(mins, lenLine);
 
   stBody.appendChild(stEl('div', 'hsect', '上下文预算'));
@@ -13787,7 +13892,7 @@ async function stSettings() {
   const brow = stEl('label', 'hrow');
   const btx = stEl('span', 'tx', '每篇上限'); btx.appendChild(stEl('small', '', cfg.budget_range[0] + '–' + cfg.budget_range[1] + ' tokens'));
   const num = stEl('input', 'st-num'); num.type = 'number'; num.inputMode = 'numeric';
-  num.min = cfg.budget_range[0]; num.max = cfg.budget_range[1]; num.step = 1000; num.value = cfg.budget;
+  num.min = cfg.budget_range[0]; num.max = cfg.budget_range[1]; num.step = 1000; num.value = v.budget;
   num.oninput = () => { save({ budget: Number(num.value) }); picker.refresh(); };
   brow.append(btx, num); budgetCard.appendChild(brow);
   stBody.appendChild(budgetCard);
@@ -13796,14 +13901,14 @@ async function stSettings() {
   stBody.appendChild(stLangChips(state, lang => { save({ language: lang }); picker.refresh(); }));
 
   stBody.appendChild(stEl('div', 'hsect', '上下文'));
-  const picker = stContextPicker(state, null, ctx => { save({ context: ctx }); },
-    () => ({ budget: draft.cur.budget, chat_id: draft.cur.chat_id }));
+  const picker = stContextPicker(state, opts.getText || null, ctx => { save({ context: ctx }); },
+    () => ({ budget: draft.cur.budget, chat_id: draft.cur.chat_id, minutes: draft.cur.minutes }));
   stBody.appendChild(picker);
 
   const group = stEl('div', 'st-group');
   group.appendChild(stEl('h2', '', '版头'));
   const studioBox = stEl('div', 'st-studio', '画室…');
-  group.appendChild(studioBox);
+  if (opts.studio) group.appendChild(studioBox);
   stBody.appendChild(group);
   stBody.appendChild(stEl('div', 'hsect', '稿数'));
   const roundsRow = stEl('div', 'st-chips');
@@ -13812,53 +13917,23 @@ async function stSettings() {
     roundsNote.textContent = n === 3 ? '外形 → 试看稿 → 成稿' : '外形 → 试看稿 ×' + (n - 2) + ' → 成稿';
   };
   for (let n = cfg.paint_rounds_range[0]; n <= cfg.paint_rounds_range[1]; n++) {
-    const c = stEl('button', 'chip' + (cfg.paint_rounds === n ? ' on' : ''), n + ' 稿'); c.type = 'button';
+    const c = stEl('button', 'chip' + (v.paint_rounds === n ? ' on' : ''), n + ' 稿'); c.type = 'button';
     c.onclick = async () => {
       roundsRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
       paintRounds(n); await save({ paint_rounds: n });
     };
     roundsRow.appendChild(c);
   }
-  paintRounds(cfg.paint_rounds);
+  paintRounds(v.paint_rounds);
   stBody.append(roundsRow, roundsNote);
 
   // 画版头可以换一个模型（要能看图：每稿他都看着上一稿的图改），effort 也可以另选。
   stBody.appendChild(stEl('div', 'hsect', '模型'));
-  stBody.append(...stModelPick(cfg, 'paint', save));
+  stBody.append(...stModelPick(view(), 'paint', save));
 
   const spotGroup = stEl('div', 'st-group');
   spotGroup.appendChild(stEl('h2', '', '小物件'));
   stBody.appendChild(spotGroup);
-  const onCard = stEl('div', 'hcard');
-  const onRow = stEl('div', 'hrow'); onRow.setAttribute('role', 'switch');
-  const onSw = stEl('span', 'sw' + (cfg.spots_on ? ' on' : ''));
-  onRow.append(stEl('span', 'tx', '写完就画'), onSw);
-  onRow.setAttribute('aria-checked', cfg.spots_on ? 'true' : 'false');
-  onRow.onclick = async () => {
-    const next = !onSw.classList.contains('on');
-    const d = await save({ spots_on: next });
-    if (d) { onSw.classList.toggle('on', next); onRow.setAttribute('aria-checked', next ? 'true' : 'false'); }
-  };
-  onCard.appendChild(onRow);
-  stBody.appendChild(onCard);
-  stBody.appendChild(stEl('div', 'hsect', '看图改几轮'));
-  const spotRounds = stEl('div', 'st-chips');
-  for (let n = cfg.spot_rounds_range[0]; n <= cfg.spot_rounds_range[1]; n++) {
-    const c = stEl('button', 'chip' + (cfg.spot_rounds === n ? ' on' : ''), n ? n + ' 轮' : '不改'); c.type = 'button';
-    c.onclick = async () => {
-      const d = await save({ spot_rounds: n });
-      if (d) spotRounds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
-    };
-    spotRounds.appendChild(c);
-  }
-  stBody.appendChild(spotRounds);
-  stBody.appendChild(stEl('div', 'hsect', '模型'));
-  stBody.append(...stModelPick(cfg, 'spot', save));
-
-  const noteGroup = stEl('div', 'st-group');
-  noteGroup.appendChild(stEl('h2', '', '留言'));
-  stBody.appendChild(noteGroup);
-  const noteCard = stEl('div', 'hcard');
   const switchRow = (label, on, flip) => {
     const row = stEl('div', 'hrow'); row.setAttribute('role', 'switch');
     const sw = stEl('span', 'sw' + (on ? ' on' : ''));
@@ -13870,22 +13945,72 @@ async function stSettings() {
     };
     return row;
   };
-  noteCard.append(
-    switchRow('写完就写留言', cfg.notes_on, async next => !!(await save({ notes_on: next }))),
-    switchRow('读到时念出来', base.notes_aloud, async next => !!(await save({ notes_aloud: next }))));
+  const onCard = stEl('div', 'hcard');
+  onCard.appendChild(switchRow('写完就画', v.spots_on, async next => !!(await save({ spots_on: next }))));
+  stBody.appendChild(onCard);
+  stBody.appendChild(stEl('div', 'hsect', '看图改几轮'));
+  const spotRounds = stEl('div', 'st-chips');
+  for (let n = cfg.spot_rounds_range[0]; n <= cfg.spot_rounds_range[1]; n++) {
+    const c = stEl('button', 'chip' + (v.spot_rounds === n ? ' on' : ''), n ? n + ' 轮' : '不改'); c.type = 'button';
+    c.onclick = async () => {
+      const d = await save({ spot_rounds: n });
+      if (d) spotRounds.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+    };
+    spotRounds.appendChild(c);
+  }
+  stBody.appendChild(spotRounds);
+  stBody.appendChild(stEl('div', 'hsect', '模型'));
+  stBody.append(...stModelPick(view(), 'spot', save));
+
+  const noteGroup = stEl('div', 'st-group');
+  noteGroup.appendChild(stEl('h2', '', '留言'));
+  stBody.appendChild(noteGroup);
+  const noteCard = stEl('div', 'hcard');
+  noteCard.appendChild(switchRow('写完就写留言', v.notes_on, async next => !!(await save({ notes_on: next }))));
+  if (opts.aloud)
+    noteCard.appendChild(switchRow('读到时念出来', v.notes_aloud, async next => !!(await save({ notes_aloud: next }))));
   stBody.appendChild(noteCard);
-  try {
-    const st = await stApi('/studio?force=1');
-    studioBox.innerHTML = '';
-    if (st.ready) {
-      studioBox.textContent = '画室装好了' + (st.fast ? '' : ' · 没有 C 滤镜') + (st.spots ? '' : ' · 没有 specimen');
-    } else {
-      studioBox.appendChild(document.createTextNode('画室没装好，缺：'));
-      const ul = stEl('ul');
-      (st.missing || []).forEach(m => ul.appendChild(stEl('li', '', m)));
-      studioBox.appendChild(ul);
-    }
-  } catch (e) { studioBox.textContent = e.message || '没问到'; }
+
+  const voiceGroup = stEl('div', 'st-group');
+  voiceGroup.appendChild(stEl('h2', '', '朗读'));
+  stBody.appendChild(voiceGroup);
+  stBody.append(...stVoicePick(cfg, v, save));
+  return studioBox;
+}
+
+// 朗读：音色（跟着语音服务，或音色库里固定一个）、正文和留言各加哪档语气。重新念一份时也用它。
+function stVoicePick(cfg, v, save) {
+  const out = [stEl('div', 'hsect', '音色')];
+  const sel = stEl('select', 'st-select');
+  const voices = (cfg.voices || []).slice();
+  if (v.voice && !voices.some(x => x.id === v.voice)) voices.push({ id: v.voice, name: '已不在音色库里' });
+  sel.appendChild(new Option('跟着语音服务' + (cfg.follow_voice_name ? '（' + cfg.follow_voice_name + '）' : ''), ''));
+  voices.forEach(x => sel.appendChild(new Option(x.name, x.id)));
+  sel.value = v.voice || '';
+  sel.onchange = () => save({ voice: sel.value });
+  out.push(sel);
+  const tone = (key, label) => {
+    out.push(stEl('div', 'hsect', label));
+    const row = stEl('div', 'st-chips');
+    const note = stEl('div', 'st-note');
+    const paint = id => {
+      note.textContent = cfg.tags_supported === false ? '语音模型不认标签，原文照念'
+        : id === 'tags' && cfg.tagger_ready === false ? '没选加语气的小模型，按只保持轻声念' : '';
+    };
+    ST_TONES.forEach(([id, name]) => {
+      const c = stEl('button', 'chip' + (v[key] === id ? ' on' : ''), name); c.type = 'button';
+      c.onclick = async () => {
+        row.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+        paint(id); await save({ [key]: id });
+      };
+      row.appendChild(c);
+    });
+    paint(v[key]);
+    out.push(row, note);
+  };
+  tone('body_tone', '正文语气');
+  tone('note_tone', '留言语气');
+  return out;
 }
 
 // 画版头 / 小物件各自的模型和 effort：空着是跟写故事一样。prefix 是 paint 或 spot。

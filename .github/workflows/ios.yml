@@ -2,11 +2,8 @@
 # 签名和安装交给 Windows 上的 Sideloadly（用你自己的免费 Apple ID），见 ios/README.md。
 name: iOS build
 
+# 只手动跑（2026-12-29 Morry 定的）：平时改完照样推送，不编译；想装上看看的时候再跑一次。
 on:
-  push:
-    paths:
-      - "ios/**"
-      - ".github/workflows/ios.yml"
   workflow_dispatch:
     inputs:
       runner:

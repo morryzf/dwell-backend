@@ -9,6 +9,7 @@ enum StoryText {
         ("memory", "记忆卡"), ("book", "书房"), ("previous", "连载"),
     ]
     static let languages: [(key: String, name: String)] = [("zh", "中文"), ("en", "English")]
+    static let tones: [(key: String, name: String)] = [("tags", "加语气"), ("soft", "只保持轻声"), ("none", "不加")]
     static let efforts: [(key: String, name: String)] = [
         ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra"), ("max", "Max"),
     ]
@@ -201,6 +202,8 @@ struct StorySlip: Identifiable, Hashable {
     var language: String
     var context: StoryContext
     var pinned: Bool
+    /// 纸条自己那一整套（StoryConfig.settingKeys 那几项）。
+    var settings: [String: Any]
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? ""
@@ -208,6 +211,86 @@ struct StorySlip: Identifiable, Hashable {
         language = json["language"] as? String ?? "zh"
         context = StoryContext(json: json["context"] as? [String: Any])
         pinned = json["pinned"] as? Bool ?? false
+        settings = json["settings"] as? [String: Any] ?? [:]
+    }
+
+    static func == (a: StorySlip, b: StorySlip) -> Bool {
+        a.id == b.id && a.text == b.text && a.language == b.language && a.context == b.context
+            && a.pinned == b.pinned && NSDictionary(dictionary: a.settings).isEqual(to: b.settings)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(text)
+        hasher.combine(pinned)
+    }
+}
+
+struct StoryVoice: Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
+/// 一篇的一份朗读：念的时候用的是什么、念好了几段。
+struct StoryReading: Identifiable, Equatable {
+    let id: String
+    var known = true
+    var voiceName = ""
+    var modelID = ""
+    var modelName = ""
+    var bodyTone = ""
+    var noteTone = ""
+    var bodyToneName = ""
+    var noteToneName = ""
+    var tagModelName = ""
+    var made: Double = 0
+    var chunks = 0
+    var done = 0
+    var active = false
+
+    init(json: [String: Any]) {
+        id = json["id"] as? String ?? ""
+        known = json["known"] as? Bool ?? true
+        voiceName = json["voice_name"] as? String ?? ""
+        modelID = json["model_id"] as? String ?? ""
+        modelName = json["model_name"] as? String ?? ""
+        bodyTone = json["body_tone"] as? String ?? ""
+        noteTone = json["note_tone"] as? String ?? ""
+        bodyToneName = json["body_tone_name"] as? String ?? ""
+        noteToneName = json["note_tone_name"] as? String ?? ""
+        tagModelName = json["tag_model_name"] as? String ?? ""
+        made = (json["made"] as? NSNumber)?.doubleValue ?? 0
+        chunks = (json["chunks"] as? NSNumber)?.intValue ?? 0
+        done = (json["done"] as? NSNumber)?.intValue ?? 0
+        active = json["active"] as? Bool ?? false
+    }
+}
+
+/// 本篇设置里的「朗读」：几份朗读，和再念一份时能选的音色、语气（照这篇的设置填好）。
+struct StoryReadings {
+    var items: [StoryReading] = []
+    var active = ""
+    var voices: [StoryVoice] = []
+    var followVoiceName = ""
+    var tagsSupported = true
+    var taggerReady = true
+    var voice = ""
+    var bodyTone = "tags"
+    var noteTone = "tags"
+
+    init() {}
+
+    init(json: [String: Any]) {
+        items = (json["items"] as? [[String: Any]] ?? []).map(StoryReading.init)
+        active = json["active"] as? String ?? ""
+        voices = StoryConfig.voiceList(json)
+        followVoiceName = json["follow_voice_name"] as? String ?? ""
+        tagsSupported = json["tags_supported"] as? Bool ?? true
+        taggerReady = json["tagger_ready"] as? Bool ?? true
+        let defaults = json["defaults"] as? [String: Any] ?? [:]
+        voice = defaults["voice"] as? String ?? ""
+        bodyTone = defaults["body_tone"] as? String ?? "tags"
+        noteTone = defaults["note_tone"] as? String ?? "tags"
     }
 }
 
@@ -260,6 +343,13 @@ struct StoryConfig {
     var spotProviderID = ""
     var spotModelID = ""
     var spotEffort = ""
+    var voice = ""
+    var bodyTone = "tags"
+    var noteTone = "tags"
+    var voices: [StoryVoice] = []
+    var followVoiceName = ""
+    var tagsSupported = true
+    var taggerReady = true
     var books: [StoryBook] = []
     var instructions: [StoryInstruction] = []
     var chatInstructionIDs: [String] = []
@@ -291,6 +381,13 @@ struct StoryConfig {
         spotProviderID = json["spot_provider_id"] as? String ?? ""
         spotModelID = json["spot_model_id"] as? String ?? ""
         spotEffort = json["spot_effort"] as? String ?? ""
+        voice = json["voice"] as? String ?? ""
+        bodyTone = json["body_tone"] as? String ?? "tags"
+        noteTone = json["note_tone"] as? String ?? "tags"
+        voices = Self.voiceList(json)
+        followVoiceName = json["follow_voice_name"] as? String ?? ""
+        tagsSupported = json["tags_supported"] as? Bool ?? true
+        taggerReady = json["tagger_ready"] as? Bool ?? true
         take(lists: json)
         chats = (json["chats"] as? [[String: Any]] ?? []).map {
             StoryChat(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "对话",
@@ -319,6 +416,46 @@ struct StoryConfig {
     }
 
     var storyChat: StoryChat? { chats.first { $0.id == storyChatID } }
+
+    static func voiceList(_ json: [String: Any]) -> [StoryVoice] {
+        (json["voices"] as? [[String: Any]] ?? []).map {
+            StoryVoice(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "")
+        }
+    }
+
+    /// 纸条和每篇故事自己也带一份的那几项（语言和上下文另算）。
+    static let settingKeys = ["chat_id", "effort", "minutes", "budget", "paint_rounds", "paint_provider_id",
+                              "paint_model_id", "paint_effort", "spots_on", "notes_on", "spot_rounds",
+                              "spot_provider_id", "spot_model_id", "spot_effort", "voice", "body_tone", "note_tone"]
+
+    var settings: [String: Any] {
+        ["chat_id": chatID, "effort": effort, "minutes": minutes, "budget": budget, "paint_rounds": paintRounds,
+         "paint_provider_id": paintProviderID, "paint_model_id": paintModelID, "paint_effort": paintEffort,
+         "spots_on": spotsOn, "notes_on": notesOn, "spot_rounds": spotRounds, "spot_provider_id": spotProviderID,
+         "spot_model_id": spotModelID, "spot_effort": spotEffort, "voice": voice, "body_tone": bodyTone,
+         "note_tone": noteTone]
+    }
+
+    /// 一张纸条存着的那套换进来（列表还是默认设置里的）。
+    mutating func apply(settings json: [String: Any]) {
+        if let v = json["chat_id"] as? String { chatID = v; storyChatID = v.isEmpty ? currentChatID : v }
+        if let v = json["effort"] as? String { effort = v }
+        if let v = json["minutes"] as? NSNumber { minutes = v.intValue }
+        if let v = json["budget"] as? NSNumber { budget = v.intValue }
+        if let v = json["paint_rounds"] as? NSNumber { paintRounds = v.intValue }
+        if let v = json["paint_provider_id"] as? String { paintProviderID = v }
+        if let v = json["paint_model_id"] as? String { paintModelID = v }
+        if let v = json["paint_effort"] as? String { paintEffort = v }
+        if let v = json["spots_on"] as? Bool { spotsOn = v }
+        if let v = json["notes_on"] as? Bool { notesOn = v }
+        if let v = json["spot_rounds"] as? NSNumber { spotRounds = v.intValue }
+        if let v = json["spot_provider_id"] as? String { spotProviderID = v }
+        if let v = json["spot_model_id"] as? String { spotModelID = v }
+        if let v = json["spot_effort"] as? String { spotEffort = v }
+        if let v = json["voice"] as? String { voice = v }
+        if let v = json["body_tone"] as? String { bodyTone = v }
+        if let v = json["note_tone"] as? String { noteTone = v }
+    }
 
     /// 上下文开关里「指令」开着、却一条能用的指令都没挑时，当它关着（跟上下文开关打开时的处理一样），
     /// 免得一打开页面就像改过了。
@@ -423,9 +560,9 @@ enum StoryAPI {
         _ = try await api.request("DELETE", "api/stories/\(id)/notes")
     }
 
-    /// 一条留言的语音（用他的声音、加了语气）。
-    static func noteAudio(_ id: String, index: Int) async throws -> Data {
-        try await api.data("api/stories/\(id)/notes/\(index)/audio")
+    /// 一条留言的语音（用他的声音、加了语气）。reading 空着是这篇在播的那份。
+    static func noteAudio(_ id: String, index: Int, reading: String = "") async throws -> Data {
+        try await api.data("api/stories/\(id)/notes/\(index)/audio", query: reading.isEmpty ? [:] : ["reading": reading])
     }
 
     static func redrawSpots(_ id: String) async throws {
@@ -438,8 +575,10 @@ enum StoryAPI {
         return (json["items"] as? [[String: Any]] ?? []).map(StorySlip.init)
     }
 
-    static func saveSlip(id: String?, text: String, language: String, context: StoryContext, pinned: Bool) async throws -> StorySlip {
-        let body: [String: Any] = ["text": text, "language": language, "context": context.json, "pinned": pinned]
+    static func saveSlip(id: String?, text: String, language: String, context: StoryContext, pinned: Bool,
+                         settings: [String: Any]) async throws -> StorySlip {
+        let body: [String: Any] = ["text": text, "language": language, "context": context.json, "pinned": pinned,
+                                   "settings": settings]
         let json: [String: Any]
         if let id {
             json = try await api.request("PUT", "api/stories/slips/\(id)", body: body)
@@ -462,9 +601,10 @@ enum StoryAPI {
     }
 
     static func preview(context: StoryContext, language: String, text: String,
-                        budget: Int? = nil, chatID: String? = nil) async throws -> StoryPreview {
+                        budget: Int? = nil, chatID: String? = nil, minutes: Int? = nil) async throws -> StoryPreview {
         var body: [String: Any] = ["context": context.json, "language": language, "text": text]
         if let budget { body["budget"] = budget }
+        if let minutes { body["minutes"] = minutes }
         if let chatID { body["chat_id"] = chatID }
         return StoryPreview(json: try await api.request("POST", "api/stories/preview", body: body))
     }
@@ -476,15 +616,34 @@ enum StoryAPI {
     }
 
     /// 朗读分几段、每段管哪几个自然段（[[段号, 从第几个字, 多长], …]）。
-    /// notes：念完第几段停下来念哪条留言（nil 是没有）。
-    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]], notes: [Int?]) {
+    /// notes：念完第几段停下来念哪条留言（nil 是没有）。reading：播的是哪份朗读。
+    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]], notes: [Int?], reading: String) {
         let json = try await api.request("GET", "api/stories/\(id)/audio")
         let parts = (json["parts"] as? [[[NSNumber]]] ?? []).map { $0.map { $0.map(\.intValue) } }
         let notes = (json["notes"] as? [Any] ?? []).map { ($0 as? NSNumber)?.intValue }
-        return ((json["chunks"] as? NSNumber)?.intValue ?? 0, (json["chars"] as? [NSNumber] ?? []).map(\.intValue), parts, notes)
+        return ((json["chunks"] as? NSNumber)?.intValue ?? 0, (json["chars"] as? [NSNumber] ?? []).map(\.intValue), parts, notes,
+                json["reading_id"] as? String ?? "")
     }
 
-    static func audioChunk(_ id: String, index: Int) async throws -> Data {
-        try await api.data("api/stories/\(id)/audio/\(index)")
+    static func audioChunk(_ id: String, index: Int, reading: String = "") async throws -> Data {
+        try await api.data("api/stories/\(id)/audio/\(index)", query: reading.isEmpty ? [:] : ["reading": reading])
+    }
+
+    static func readings(_ id: String) async throws -> StoryReadings {
+        StoryReadings(json: try await api.request("GET", "api/stories/\(id)/readings"))
+    }
+
+    /// 再念一份：只记下设置，播到哪段才念哪段。
+    static func addReading(_ id: String, voice: String, bodyTone: String, noteTone: String) async throws -> StoryReadings {
+        StoryReadings(json: try await api.request("POST", "api/stories/\(id)/readings",
+                                                  body: ["voice": voice, "body_tone": bodyTone, "note_tone": noteTone]))
+    }
+
+    static func useReading(_ id: String, reading: String) async throws -> StoryReadings {
+        StoryReadings(json: try await api.request("POST", "api/stories/\(id)/readings/\(reading)/use", body: [:]))
+    }
+
+    static func deleteReading(_ id: String, reading: String) async throws -> StoryReadings {
+        StoryReadings(json: try await api.request("DELETE", "api/stories/\(id)/readings/\(reading)"))
     }
 }

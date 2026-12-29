@@ -365,26 +365,26 @@ struct BedtimeSlipEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var text = ""
-    @State private var language = "zh"
-    @State private var context = StoryContext()
     @State private var pinned = false
+    /// 纸条自己那一整套：新写的照默认填好；列表（聊天、模型、音色）也在里面。
+    @State private var draft = StoryConfig()
+    @State private var budgetText = ""
     @State private var ready = false
     @State private var busy = false
     @State private var note: String?
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
     /// 打开时的样子；跟它不一样才算改了（新纸条写了字才算）。
-    @State private var base: Snapshot?
+    @State private var baseText = ""
+    @State private var basePinned = false
+    @State private var baseFields: [String: Any] = [:]
 
-    private struct Snapshot: Equatable {
-        var text: String
-        var language: String
-        var context: StoryContext
-        var pinned: Bool
+    private var dirty: Bool {
+        guard ready else { return false }
+        if slip == nil { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return text != baseText || pinned != basePinned
+            || !NSDictionary(dictionary: BedtimeSettings.fields(of: draft)).isEqual(to: baseFields)
     }
-
-    private var now: Snapshot { Snapshot(text: text, language: language, context: context, pinned: pinned) }
-    private var dirty: Bool { ready && base != nil && base != now }
 
     var body: some View {
         PageScaffold(title: slip == nil ? "投一张" : "这张纸条", subtitle: "") {
@@ -398,12 +398,8 @@ struct BedtimeSlipEditor: View {
                 .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
                 .padding(.top, 10)
 
-            PageSection(text: "语言")
-            BedtimeChips(options: StoryText.languages.map { ($0.key, $0.name) }, selected: language) { language = $0 }
-
-            PageSection(text: "上下文")
             if ready {
-                BedtimeContextPicker(context: $context, language: language, text: text)
+                BedtimeSettingsForm(draft: $draft, budgetText: $budgetText, text: text)
             }
 
             if let note {
@@ -418,7 +414,7 @@ struct BedtimeSlipEditor: View {
                     }
                 }
             }
-            .padding(.top, 22)
+            .padding(.top, 28)
         }
         .saveBar(dirty: dirty, closeAfterSave: true, save: { await save(tell: false) })
         .confirmationDialog("删掉这张纸条吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -426,31 +422,42 @@ struct BedtimeSlipEditor: View {
         }
         .task {
             guard !ready else { return }
-            await store.ensure()
+            await store.reload()   // 新纸条照最新的默认填
+            var cfg = store.config
             if let slip {
                 text = slip.text
-                language = slip.language
-                context = slip.context
                 pinned = slip.pinned
+                cfg.apply(settings: slip.settings)
+                cfg.language = slip.language
+                cfg.context = slip.context
             } else {
-                language = store.config.language
-                context = store.config.context
                 focused = true
             }
-            context = store.config.tidied(context)
-            base = now
+            cfg.context = store.config.tidied(cfg.context)
+            draft = cfg
+            budgetText = String(cfg.budget)
+            baseText = text
+            basePinned = pinned
+            baseFields = BedtimeSettings.fields(of: cfg)
             ready = true
         }
     }
 
     /// 只存（右上角「保存」）时由 SaveBar 关页；「用这张讲」存好直接去读那篇。
     private func save(tell: Bool) async -> Bool {
+        if draft.context["book"] && draft.context.bookID.isEmpty {
+            note = "开了「书房」就要选一本书"
+            return false
+        }
         busy = true
         note = nil
         defer { busy = false }
         do {
-            let saved = try await StoryAPI.saveSlip(id: slip?.id, text: text, language: language, context: context, pinned: pinned)
-            base = now
+            let saved = try await StoryAPI.saveSlip(id: slip?.id, text: text, language: draft.language,
+                                                    context: draft.context, pinned: pinned, settings: draft.settings)
+            baseText = text
+            basePinned = pinned
+            baseFields = BedtimeSettings.fields(of: draft)
             if tell {
                 let story = try await StoryAPI.tell(slipID: saved.id)
                 path = [.story(story.id)]
@@ -486,6 +493,7 @@ struct BedtimeContextPicker: View {
     /// 设置页还没存的预算和聊天，带去一起算。
     var budget: Int? = nil
     var chatID: String? = nil
+    var minutes: Int? = nil
     @EnvironmentObject private var store: BedtimeStore
     @State private var preview: StoryPreview?
     @State private var lastPicked: [String] = []
@@ -511,7 +519,7 @@ struct BedtimeContextPicker: View {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
             if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text,
-                                                       budget: budget, chatID: chatID) {
+                                                       budget: budget, chatID: chatID, minutes: minutes) {
                 preview = fresh
             }
         }
@@ -523,7 +531,7 @@ struct BedtimeContextPicker: View {
     }
 
     private var previewKey: String {
-        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")"
+        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")|\(minutes ?? 0)"
     }
 
     private func chipRow(_ key: String, _ name: String) -> some View {

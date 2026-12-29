@@ -29,6 +29,13 @@ def reply(script: str, note: str = "") -> list[dict]:
     return [{"type": "text", "text": f"Here it is.\n```python\n{script}\n```\n{note}"}]
 
 
+def follow_defaults(story_id):
+    """故事讲的时候就记下了自己那套；这里改完默认，让这篇也照新的默认。"""
+    with db.conn() as cx:
+        cx.execute("UPDATE stories SET settings=? WHERE id=?",
+                   (json.dumps(stories.settings_of(stories.config())), story_id))
+
+
 class ReadEngineTest(unittest.TestCase):
     def test_lists_and_reads_inside_the_engine_only(self):
         top = studio.read_engine("")
@@ -255,6 +262,7 @@ class PaintLoopTest(ArtTestBase):
 
     def test_five_rounds_means_three_proofs(self):
         self.client.post("/api/stories/settings", json={"paint_rounds": 5})
+        follow_defaults(self.story["id"])
         self.rounds = [reply(SCRIPT + f"# r{i}") for i in range(5)]
         story = self.paint()
         self.assertEqual([stage for stage, _ in self.runs], ["shape", "proof", "proof", "proof", "final"])
@@ -270,6 +278,7 @@ class PaintLoopTest(ArtTestBase):
 
     def test_story_effort_overrides_the_chat(self):
         self.client.post("/api/stories/settings", json={"effort": "max"})
+        follow_defaults(self.story["id"])
         self.rounds = [reply(SCRIPT)] * 3
         self.paint()
         self.assertEqual(self.seen[0]["reasoning_effort"], "max")
@@ -283,6 +292,7 @@ class PaintLoopTest(ArtTestBase):
             "paint_provider_id": "p", "paint_model_id": "vision-model", "paint_effort": "xhigh"}).json()
         self.assertEqual((d["paint_model_id"], d["paint_effort"]), ("vision-model", "xhigh"))
         self.assertIn("vision-model", [m["model_id"] for m in d["models"]])
+        follow_defaults(self.story["id"])
         self.rounds = [reply(SCRIPT)] * 3
         self.paint()
         self.assertEqual({s["model_id"] for s in self.seen}, {"vision-model"})
@@ -291,6 +301,7 @@ class PaintLoopTest(ArtTestBase):
             "paint_provider_id": "p", "paint_model_id": "not-saved"}).status_code, 400)
         # 改回「跟写故事一样」。
         self.client.post("/api/stories/settings", json={"paint_model_id": "", "paint_effort": ""})
+        follow_defaults(self.story["id"])
         self.seen.clear(); self.runs.clear()
         self.rounds = [reply(SCRIPT)] * 3
         self.paint()
