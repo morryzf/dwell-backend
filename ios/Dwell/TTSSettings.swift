@@ -2,7 +2,22 @@ import AVFoundation
 import SwiftUI
 
 /// 「语音服务」：照网页的 #ttsSheet。两位助手各选各的音色和朗读方式；音色库和 ElevenLabs 连接两位共用。
+/// 改的先留在页面上，右上角「保存」一次存；没改就只有返回。
 struct TTSSettings: View {
+    /// 这页能改的东西：拿来跟存着的比。
+    struct Fields: Equatable {
+        var activeVoiceID = ""
+        var modelID = ""
+        var readMode = "plain"
+        var autoPlay = false
+        var tagKey = ""
+        var tagNote = ""
+        var voices: [Voice] = []
+        var name = "ElevenLabs"
+        var baseURL = "https://api.elevenlabs.io"
+        var token = ""
+    }
+
     struct Voice: Identifiable, Hashable {
         let id: String
         let name: String
@@ -47,7 +62,10 @@ struct TTSSettings: View {
     @State private var tagModels: [TagModel] = []
     @State private var tagKey = ""
     @State private var tagNote = ""
-    @State private var tagsSupported = false
+    /// 服务器说的；旧版服务器不给就是 nil，什么都不说。
+    @State private var serverTagsSupported: Bool?
+    @State private var saved: Fields?
+    @State private var pendingAssistant: String?
     @State private var tagLast = ""
     @State private var tagLastNote = ""
     @StateObject private var preview = PreviewPlayer()
@@ -65,10 +83,26 @@ struct TTSSettings: View {
 
     private var activeVoice: Voice? { voices.first { $0.id == activeVoiceID } }
 
+    private var fields: Fields {
+        Fields(activeVoiceID: activeVoiceID, modelID: modelID, readMode: readMode,
+               autoPlay: autoPlay, tagKey: tagKey, tagNote: tagNote, voices: voices, name: name, baseURL: baseURL,
+               token: token.trimmingCharacters(in: .whitespaces))
+    }
+
+    private var dirty: Bool { saved.map { $0 != fields } ?? false }
+
+    /// 认不认语气标记照现在选的模型算（跟服务器同一条规矩）；没有模型才听服务器的。
+    private var tagsSupported: Bool? {
+        guard !modelID.isEmpty else { return serverTagsSupported }
+        return ["eleven_v4", "eleven_v3"].contains { modelID == $0 || modelID.hasPrefix($0 + "_") }
+    }
+
     var body: some View {
         List {
             Section {
-                Picker("助手", selection: $assistant) {
+                Picker("助手", selection: Binding(get: { assistant }, set: { next in
+                    if dirty { pendingAssistant = next } else { assistant = next }
+                })) {
                     ForEach(store.assistant?.all ?? []) { item in Text(item.name).tag(item.id) }
                 }
                 .pickerStyle(.segmented)
@@ -129,8 +163,6 @@ struct TTSSettings: View {
                     }
                 }
                 .tint(Theme.send)
-                Button("保存 \(assistantName) 的朗读设置") { Task { await saveProfile() } }
-                    .font(.system(size: 15, weight: .semibold))
             }
 
             Section("语气 · 两位共用") {
@@ -145,7 +177,7 @@ struct TTSSettings: View {
                     TextField("", text: $tagNote, axis: .vertical)
                         .lineLimit(2...5)
                 }
-                if !tagsSupported {
+                if tagsSupported == false {
                     Text("现在的语音模型不认语气标记（要 v4 或 v3）")
                         .font(.system(size: 13)).foregroundStyle(Theme.dim)
                 }
@@ -157,15 +189,12 @@ struct TTSSettings: View {
                             .textSelection(.enabled)
                     }
                 }
-                Button("保存语气设置") { Task { await saveTags() } }
-                    .font(.system(size: 15, weight: .semibold))
             }
 
             Section("音色库 · 两位共用") {
                 ForEach(voices) { voice in
                     Button {
                         activeVoiceID = voice.id
-                        Task { await saveProfile() }
                     } label: {
                         HStack {
                             Text(voice.name).foregroundStyle(Theme.text)
@@ -178,7 +207,7 @@ struct TTSSettings: View {
                     .swipeActions {
                         Button("移除", role: .destructive) {
                             voices.removeAll { $0.id == voice.id }
-                            Task { await saveVoices() }
+                            if activeVoiceID == voice.id { activeVoiceID = voices.first?.id ?? "" }
                         }
                     }
                 }
@@ -199,8 +228,6 @@ struct TTSSettings: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("保存连接") { Task { await saveConnection() } }
-                    .font(.system(size: 15, weight: .semibold))
             } header: {
                 HStack {
                     Text("连接 · 两位共用")
@@ -231,13 +258,30 @@ struct TTSSettings: View {
         .modifier(SheetListStyle())
         .navigationTitle("语音服务")
         .navigationBarTitleDisplayMode(.inline)
+        .saveBar(dirty: dirty, save: saveAll)
+        .confirmationDialog("还没保存", isPresented: Binding(get: { pendingAssistant != nil },
+                                                            set: { if !$0 { pendingAssistant = nil } }),
+                            titleVisibility: .visible) {
+            Button("保存") {
+                Task {
+                    let next = pendingAssistant
+                    pendingAssistant = nil
+                    if await saveAll(), let next { assistant = next }
+                }
+            }
+            Button("不保存", role: .destructive) {
+                if let next = pendingAssistant { assistant = next }
+                pendingAssistant = nil
+            }
+            Button("取消", role: .cancel) { pendingAssistant = nil }
+        }
         .onAppear { assistant = store.assistant?.id ?? "cloudy" }
         .task(id: assistant) { await load() }
         .onDisappear { preview.stop() }
         .sheet(isPresented: $showVoiceCatalog) {
             VoiceCatalogSheet(voices: catalogVoices, have: Set(voices.map(\.voiceID)), preview: preview) { picked in
                 voices.append(picked)
-                Task { await saveVoices() }
+                if activeVoiceID.isEmpty { activeVoiceID = picked.id }
             }
         }
     }
@@ -255,7 +299,9 @@ struct TTSSettings: View {
         hasKey = json["has_key"] as? Bool ?? false
         name = json["name"] as? String ?? "ElevenLabs"
         baseURL = json["base_url"] as? String ?? "https://api.elevenlabs.io"
+        token = ""
         readTags(json)
+        saved = fields
         await loadCache()
         if hasKey && models.isEmpty { await loadCatalog() }
     }
@@ -279,26 +325,45 @@ struct TTSSettings: View {
         cacheText = "\(files) 条 · " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
-    private func post(_ body: [String: Any], done: String) async {
+    /// 一次存：只带跟存着的不一样的那几项。连接换了，存好再去拉一遍目录。
+    private func saveAll() async -> Bool {
+        guard let base = saved else { return true }
+        let now = fields
+        var body: [String: Any] = ["assistant": assistant]
+        if now.activeVoiceID != base.activeVoiceID { body["active_voice_id"] = now.activeVoiceID }
+        // 名字跟着模型走（选模型时从目录里带出来），不单算一项改动。
+        if now.modelID != base.modelID {
+            body["model_id"] = now.modelID
+            body["model_name"] = modelName
+        }
+        if now.readMode != base.readMode { body["read_mode"] = now.readMode }
+        if now.autoPlay != base.autoPlay { body["auto_play"] = now.autoPlay }
+        if now.tagKey != base.tagKey {
+            let picked = tagModels.first { $0.id == now.tagKey }
+            body["tag_provider_id"] = picked?.providerID ?? ""
+            body["tag_model_id"] = picked?.modelID ?? ""
+        }
+        if now.tagNote != base.tagNote { body["tag_note"] = now.tagNote.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if now.voices != base.voices { body["voices"] = now.voices.map(\.payload) }
+        let connection = now.name != base.name || now.baseURL != base.baseURL || !now.token.isEmpty
+        if now.name != base.name { body["name"] = now.name }
+        if now.baseURL != base.baseURL { body["base_url"] = now.baseURL }
+        if !now.token.isEmpty { body["token"] = now.token }
         do {
-            var payload = body
-            payload["assistant"] = assistant
-            let json = try await API.shared.request("POST", "api/tts/config", body: payload)
+            let json = try await API.shared.request("POST", "api/tts/config", body: body)
             hasKey = json["has_key"] as? Bool ?? hasKey
             voices = (json["voices"] as? [[String: Any]] ?? []).map(Voice.init(json:))
             activeVoiceID = json["active_voice_id"] as? String ?? activeVoiceID
             readTags(json)
-            message = done
+            token = ""
+            saved = fields
+            message = ""
+            if connection && hasKey { await loadCatalog() }
+            return true
         } catch {
             message = "没存上：" + error.localizedDescription
+            return false
         }
-    }
-
-    private func saveProfile() async {
-        await post([
-            "active_voice_id": activeVoiceID, "model_id": modelID, "model_name": modelName,
-            "read_mode": readMode, "auto_play": autoPlay,
-        ], done: "\(assistantName) 的朗读设置存好了")
     }
 
     private func readTags(_ json: [String: Any]) {
@@ -314,30 +379,9 @@ struct TTSSettings: View {
         tagModels = list
         tagKey = model.isEmpty ? "" : provider + "\n" + model
         tagNote = json["tag_note"] as? String ?? ""
-        tagsSupported = json["tags_supported"] as? Bool ?? false
+        serverTagsSupported = json["tags_supported"] as? Bool
         tagLast = json["tag_last"] as? String ?? ""
         tagLastNote = json["tag_last_note"] as? String ?? ""
-    }
-
-    private func saveTags() async {
-        let picked = tagModels.first { $0.id == tagKey }
-        await post([
-            "tag_provider_id": picked?.providerID ?? "", "tag_model_id": picked?.modelID ?? "",
-            "tag_note": tagNote.trimmingCharacters(in: .whitespacesAndNewlines),
-        ], done: picked.map { "语气用 \($0.modelID)" } ?? "不加语气")
-    }
-
-    private func saveVoices() async {
-        await post(["voices": voices.map(\.payload)], done: "音色库存好了")
-    }
-
-    private func saveConnection() async {
-        var body: [String: Any] = ["name": name, "base_url": baseURL]
-        let next = token.trimmingCharacters(in: .whitespaces)
-        if !next.isEmpty { body["token"] = next }
-        await post(body, done: "连接存好了")
-        token = ""
-        if hasKey { await loadCatalog() }
     }
 }
 

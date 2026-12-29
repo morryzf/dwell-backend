@@ -10094,7 +10094,7 @@ function ttsTagGroup(cfg) {
   return '<div class="group-label">语气 · 两位共用</div><div class="group">'
     + '<label class="grow static"><span>加语气的模型</span><select class="tts-tag-select" id="ttsTagModel">' + options + '</select></label>'
     + '<label class="grow static tts-tag-note"><span>他的声音</span><textarea id="ttsTagNote" rows="2" maxlength="300">' + esc(cfg.tag_note || '') + '</textarea></label>'
-    + (cfg.tags_supported ? '' : '<div class="grow static"><span class="tts-tag-off">现在的语音模型不认语气标记（要 v4 或 v3）</span></div>')
+    + (cfg.tags_supported !== false ? '' : '<div class="grow static"><span class="tts-tag-off">现在的语音模型不认语气标记（要 v4 或 v3）</span></div>')
     + (last ? '<div class="grow static tts-tag-last"><small>上一次</small><span>' + last + '</span></div>' : '')
     + '</div>';
 }
@@ -10103,7 +10103,8 @@ function renderTtsSettings() {
   const draft = ttsDraft, who = draft.who;
   const cfg = {...draft.saved, ...draft.cur};
   cfg.profiles = {...(draft.saved.profiles || {}), [who]: {...((draft.saved.profiles || {})[who] || {}), active_voice_id: draft.cur.active_voice_id}};
-  if (draft.cur.model_id !== draft.base.model_id)
+  // 认不认语气标记照现在选的模型算；服务器旧版不给 tags_supported 时也不乱说「不认」。
+  if (cfg.model_id)
     cfg.tags_supported = ['eleven_v4', 'eleven_v3'].some(n => cfg.model_id === n || cfg.model_id.startsWith(n + '_'));
   const keepTop = body.scrollTop;
   const whoName = TTS_ASSISTANT_NAMES[who] || who;

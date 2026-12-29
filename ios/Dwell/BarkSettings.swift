@@ -3,6 +3,8 @@ import SwiftUI
 /// 「Bark 通知」：免费签名的 app 收不到苹果推送，就借 Bark 响一声。
 /// 他主动找你、去书房读完书……网页能收到的通知，Bark 也会收到；点通知回到 Dwell 那一间。
 struct BarkSettings: View {
+    /// 从心跳页弹出来时左上角的字；推进来的就留空。
+    var closeTitle: String? = nil
     @State private var configured = false
     @State private var keyHint = ""
     @State private var server = ""
@@ -13,6 +15,11 @@ struct BarkSettings: View {
     @State private var message = ""
     @State private var busy = false
     @State private var confirmOff = false
+    /// 存着的「点通知打开 / 提醒方式 / 铃声」，跟页面上的比，看改没改。
+    @State private var saved: [String] = []
+
+    private var pasted: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var dirty: Bool { !pasted.isEmpty || (configured && !saved.isEmpty && saved != [open, level, sound]) }
 
     /// Bark 自带的铃声。
     private static let sounds = [
@@ -50,10 +57,6 @@ struct BarkSettings: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(size: 14).monospaced())
-                Button(configured ? "换成这个" : "保存") {
-                    Task { await save(["address": address.trimmingCharacters(in: .whitespacesAndNewlines)]) }
-                }
-                .disabled(busy || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
                 Text("推送地址")
             } footer: {
@@ -64,14 +67,12 @@ struct BarkSettings: View {
                 Section {
                     Picker("点通知打开", selection: Binding(get: { open }, set: { value in
                         open = value
-                        Task { await save(["open": value]) }
                     })) {
                         Text("Dwell app").tag("app")
                         Text("网页").tag("web")
                     }
                     Picker("提醒方式", selection: Binding(get: { level }, set: { value in
                         level = value
-                        Task { await save(["level": value]) }
                     })) {
                         Text("普通").tag("active")
                         Text("时效性").tag("timeSensitive")
@@ -79,7 +80,6 @@ struct BarkSettings: View {
                     }
                     Picker("铃声", selection: Binding(get: { sound }, set: { value in
                         sound = value
-                        Task { await save(["sound": value]) }
                     })) {
                         ForEach(Self.sounds, id: \.self) { name in
                             Text(name.isEmpty ? "Bark 默认" : name).tag(name)
@@ -110,6 +110,7 @@ struct BarkSettings: View {
         .modifier(SheetListStyle())
         .navigationTitle("Bark 通知")
         .navigationBarTitleDisplayMode(.inline)
+        .saveBar(dirty: dirty, closeTitle: closeTitle, save: saveAll, discard: { address = "" })
         .task { await load() }
         .confirmationDialog("关掉 Bark？", isPresented: $confirmOff, titleVisibility: .visible) {
             Button("关掉", role: .destructive) { Task { await save(["address": ""]) } }
@@ -126,6 +127,20 @@ struct BarkSettings: View {
         level = json["level"] as? String ?? "active"
         sound = json["sound"] as? String ?? ""
         if !Self.sounds.contains(sound) { sound = "" }
+        saved = [open, level, sound]
+    }
+
+    /// 右上角「保存」：贴了新地址就换地址，三个选项改了的一起带上。
+    private func saveAll() async -> Bool {
+        var body: [String: Any] = [:]
+        if !pasted.isEmpty { body["address"] = pasted }
+        if configured && saved.count == 3 {
+            if open != saved[0] { body["open"] = open }
+            if level != saved[1] { body["level"] = level }
+            if sound != saved[2] { body["sound"] = sound }
+        }
+        guard !body.isEmpty else { return true }
+        return await save(body)
     }
 
     private func load() async {
@@ -136,7 +151,8 @@ struct BarkSettings: View {
         }
     }
 
-    private func save(_ body: [String: Any]) async {
+    @discardableResult
+    private func save(_ body: [String: Any]) async -> Bool {
         busy = true
         defer { busy = false }
         var body = body
@@ -151,8 +167,10 @@ struct BarkSettings: View {
                 address = ""
                 message = configured ? "存好了。点「发一条试试」看看手机响不响。" : (wasConfigured ? "Bark 关掉了。" : "")
             }
+            return true
         } catch {
             message = (error as? APIError)?.message ?? "没存上，再试一次"
+            return false
         }
     }
 
