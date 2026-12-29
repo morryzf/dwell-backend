@@ -2205,19 +2205,27 @@ html[data-theme="dark"] .composer {
   @media (prefers-reduced-motion: reduce) {
     .st-star { animation: st-star-glow 5.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
   }
-  .st-pop { position: fixed; z-index: 90; display: flex; align-items: flex-start; gap: 10px; max-width: min(300px, calc(100vw - 32px));
-    padding: 11px 12px 11px 14px; border-radius: 16px; color: var(--text); font-size: 14.5px; line-height: 1.55;
-    background: color-mix(in srgb, var(--card) 72%, transparent); border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
-    box-shadow: 0 10px 30px rgba(60, 40, 50, .14); opacity: 1; transform: scale(1);
+  /* 留言卡：书页的纸，四周一圈描金藤蔓的框（九宫格：四个角原样，只拉长中间那段双线），字放在框里的双线里面。 */
+  .st-pop { --pop-ink: #4A3B33; --pop-gold: #B08A3E; --pop-frame: url('assets/book/note-frame-day.png'); --pop-paper: url('assets/book/paper-day.png');
+    position: fixed; z-index: 90; display: flex; align-items: center; gap: 10px; box-sizing: border-box;
+    min-width: 160px; min-height: 126px; max-width: min(330px, calc(100vw - 24px));
+    padding: 37px 42px; border-radius: 12px; color: var(--pop-ink); font-family: var(--serif); font-size: 15.5px; line-height: 1.6;
+    background: var(--pop-paper) 0 0 / 300px auto;
+    border-style: solid; border-width: 0; border-image: var(--pop-frame) 189 228 fill / 63px 76px / 0 stretch;
+    box-shadow: 0 8px 28px rgba(60, 40, 30, .18); opacity: 1; transform: scale(1);
     transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out); }
   .st-pop.off { opacity: 0; transform: scale(.94); }
   .st-pop.out { opacity: 0; transform: scale(.97); transition-duration: 120ms; }
   .st-pop p { margin: 0; flex: 1; white-space: pre-wrap; }
   .st-pop button { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
-    color: var(--text); background: color-mix(in srgb, var(--accent) 30%, transparent); transition: transform 140ms ease-out; }
+    color: var(--pop-ink); background: color-mix(in srgb, var(--pop-gold) 22%, transparent); transition: transform 140ms ease-out; }
   .st-pop button:active { transform: scale(.94); }
-  @media (prefers-reduced-transparency: reduce) { .st-pop { background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; } }
+  html[data-theme="dark"] .st-pop { --pop-ink: #EADFCE; --pop-gold: #C9A45A; --pop-frame: url('assets/book/note-frame-night.png');
+    --pop-paper: url('assets/book/paper-night.png'); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .st-pop { --pop-ink: #EADFCE; --pop-gold: #C9A45A; --pop-frame: url('assets/book/note-frame-night.png');
+      --pop-paper: url('assets/book/paper-night.png'); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+  }
   .st-spot-tx { white-space: pre-line; font-size: 12.5px; color: var(--dim); letter-spacing: .03em; margin: 0 4px 12px; }
   .st-link { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px;
     text-decoration: underline; cursor: pointer; }
@@ -13296,7 +13304,7 @@ function stNotePop(s, n, star) {
   pop.append(stEl('p', '', n.note), play);
   document.body.appendChild(pop);
   const r = star.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
-  const left = Math.max(16, Math.min(window.innerWidth - 16 - w, r.left + r.width / 2 - w / 2));
+  const left = Math.max(12, Math.min(window.innerWidth - 12 - w, r.left + r.width / 2 - w / 2));
   const below = r.bottom + 8 + h < window.innerHeight - 12;
   pop.style.left = left + 'px';
   pop.style.top = (below ? r.bottom + 8 : r.top - 8 - h) + 'px';
