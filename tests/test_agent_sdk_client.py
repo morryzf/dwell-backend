@@ -226,6 +226,16 @@ class BridgeEventsTest(unittest.TestCase):
             {"type": "agent_session", "session_id": "abc-123"},
         ])
 
+    def test_startup_reports_each_mcp_server(self):
+        rows = ['data: {"type":"startup","ms":30600,"mcp":[{"name":"dwell","status":"connected"},'
+                '{"name":"ombre","status":"failed"},{"status":"pending"}]}']
+
+        events = _run(_collect(bridge_events(_lines(rows))))
+
+        self.assertEqual(events, [
+            {"type": "agent_startup", "mcp": [("dwell", "connected"), ("ombre", "failed")]},
+        ])
+
     def test_skips_blank_lines_and_broken_json(self):
         rows = ["", "data:", "data: {broken", 'data: {"type":"text","text":"在"}']
 

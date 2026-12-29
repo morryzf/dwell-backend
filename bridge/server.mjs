@@ -501,7 +501,18 @@ async function streamTurn(res, prompt, options, includeThinking) {
     }
   };
 
+  const started = Date.now();
   for await (const message of query({ prompt, options })) {
+    // Claude Code 连完 MCP 才报 init：起进程到这里花了多久、每个 MCP 连没连上，
+    // 先于会话 id 送出去，Dwell 写进系统日志（某个 MCP 卡到超时，「启动」就会是 30 秒）。
+    if (message.type === "system" && message.subtype === "init") {
+      writeEvent(res, {
+        type: "startup",
+        ms: Date.now() - started,
+        mcp: (Array.isArray(message.mcp_servers) ? message.mcp_servers : [])
+          .map((server) => ({ name: String(server?.name || ""), status: String(server?.status || "") })),
+      });
+    }
     if (message.session_id) {
       reportSession(message.session_id);
     }
