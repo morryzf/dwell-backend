@@ -122,5 +122,21 @@ async def web_search(query: str) -> str:
             results.append({"title": title[:300], "url": target})
         if len(results) >= 8:
             break
+    if not results:
+        _explain_empty_search(page)
     return json.dumps({"query": query, "results": results}, ensure_ascii=False)
+
+
+def _explain_empty_search(page: str) -> None:
+    """一条结果都没有时分清楚：是真没搜到，还是 DuckDuckGo 没给结果页。
+
+    它把机房的 IP 当成机器人时，立刻回一张验证页（「bots use DuckDuckGo too」），
+    里面没有结果，以前就当成「0 条结果」交回去，模型和日志都看不出是被挡了。
+    """
+    lowered = page.lower()
+    if "no-results" in lowered:
+        return
+    if "anomaly" in lowered or "challenge-form" in lowered or "bots use duckduckgo" in lowered:
+        raise WebToolError("DuckDuckGo 把服务器当成机器人挡了，回的是验证页，没有搜索结果")
+    raise WebToolError("DuckDuckGo 回的页面里没有搜索结果，可能是页面格式变了")
 
