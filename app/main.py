@@ -10315,6 +10315,7 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
     # 各节点第一次出现的时刻，收尾时写进系统日志（见 _reply_phases）。
     phase_marks: dict[str, float] = {}
     rewrites = 0
+    mcp_status: list[tuple[str, str]] = []
     token_usage_keys = (
         "input_tokens", "context_input_tokens", "output_tokens", "total_tokens", "cached_tokens",
         "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens",
@@ -10501,6 +10502,8 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                     phase_marks.setdefault(event["type"], time.perf_counter())
                 elif event["type"] == "agent_started":
                     phase_marks.setdefault("agent", time.perf_counter())
+                elif event["type"] == "agent_startup" and not mcp_status:
+                    mcp_status = list(event.get("mcp") or [])
                 if event["type"] == "thinking":
                     append_stream_thinking(str(event.get("thinking") or ""))
                 elif event["type"] == "text":
@@ -10677,6 +10680,8 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
         phases = _reply_phases(phase_marks, request_started, time.perf_counter())
         if phases:
             cache_log_detail += f" · 用时：{phases}"
+        if mcp_status:
+            cache_log_detail += " · MCP：" + "、".join(f"{name} {status}" for name, status in mcp_status)
         if round_no:
             cache_log_detail += f" · 共 {round_no + 1} 轮"
         if rewrites:

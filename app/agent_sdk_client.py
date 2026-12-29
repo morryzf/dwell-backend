@@ -556,6 +556,15 @@ async def bridge_events(lines):
                 yield {"type": "agent_session", "session_id": sid}
         elif kind == "compacted":
             yield {"type": "agent_compacted"}
+        elif kind == "startup":
+            servers = event.get("mcp") if isinstance(event.get("mcp"), list) else []
+            yield {
+                "type": "agent_startup",
+                "mcp": [
+                    (str(item.get("name") or ""), str(item.get("status") or ""))
+                    for item in servers if isinstance(item, dict) and item.get("name")
+                ],
+            }
         elif kind == "error":
             message = str(event.get("message") or "Claude Agent SDK 调用失败")[:500]
             yield {"type": "bridge_error", "message": message}
