@@ -52,6 +52,7 @@ struct BedtimeSettings: View {
         .saveBar(dirty: dirty, save: saveAll, discard: {})
         .task {
             await store.reload()
+            store.config.context = store.config.tidied(store.config.context)
             draft = store.config
             aloud = notesAloud
             budgetText = String(store.config.budget)

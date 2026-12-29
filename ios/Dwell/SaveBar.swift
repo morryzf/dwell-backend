@@ -94,8 +94,8 @@ struct SaveBar: ViewModifier {
 
 extension View {
     /// 页面自己没有要存的草稿、只有行内卡片时用：卡片改了没存，走之前问。
-    func inlineEditGuard(closeIcon: String? = nil) -> some View {
-        modifier(SaveBar(dirty: false, closeIcon: closeIcon, save: { true }))
+    func inlineEditGuard(closeTitle: String? = nil, closeIcon: String? = nil) -> some View {
+        modifier(SaveBar(dirty: false, closeTitle: closeTitle, closeIcon: closeIcon, save: { true }))
     }
 
     /// 行内编辑卡：改了没存时登记到外面的 SaveBar（离开整页时问）。id 在这一页里不重复就行。

@@ -105,8 +105,20 @@ private struct EditingSkill: Identifiable {
 }
 
 private struct SkillEditor: View {
-    @State var skill: Skill
+    @State private var skill: Skill
+    private let original: Skill
     let onChange: () -> Void
+
+    init(skill: Skill, onChange: @escaping () -> Void) {
+        _skill = State(initialValue: skill)
+        original = skill
+        self.onChange = onChange
+    }
+
+    private var dirty: Bool {
+        skill.name != original.name || skill.whenText != original.whenText
+            || skill.body != original.body || skill.enabled != original.enabled
+    }
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
     @State private var saving = false
@@ -142,20 +154,18 @@ private struct SkillEditor: View {
             }
             .navigationTitle(skill.isNew ? "新建 skill" : "编辑 skill")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存") { Task { await save() } }
-                        .disabled(saving || skill.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
+            .saveBar(dirty: dirty, closeTitle: "取消", closeAfterSave: true, save: save)
             .confirmationDialog("删除「\(skill.name)」？", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("删除", role: .destructive) { Task { await remove() } }
             }
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
+        guard !skill.name.trimmingCharacters(in: .whitespaces).isEmpty else {
+            message = "名字要填"
+            return false
+        }
         saving = true
         defer { saving = false }
         let body: [String: Any] = ["name": skill.name, "when_text": skill.whenText,
@@ -167,9 +177,10 @@ private struct SkillEditor: View {
                 _ = try await API.shared.request("PATCH", "api/skills/\(skill.id)", body: body)
             }
             onChange()
-            dismiss()
+            return true
         } catch {
             message = "没保存上：" + error.localizedDescription
+            return false
         }
     }
 

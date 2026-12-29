@@ -319,6 +319,15 @@ struct StoryConfig {
     }
 
     var storyChat: StoryChat? { chats.first { $0.id == storyChatID } }
+
+    /// 上下文开关里「指令」开着、却一条能用的指令都没挑时，当它关着（跟上下文开关打开时的处理一样），
+    /// 免得一打开页面就像改过了。
+    func tidied(_ context: StoryContext) -> StoryContext {
+        var out = context
+        let ids = context.instructionIDs ?? chatInstructionIDs
+        if out["voice"] && !instructions.contains(where: { ids.contains($0.id) }) { out["voice"] = false }
+        return out
+    }
 }
 
 /// 上下文预览：每块大约多少 tokens、合计。

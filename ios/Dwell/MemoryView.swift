@@ -654,6 +654,34 @@ struct FlowLayout: Layout {
 
 // MARK: - 编辑一张卡
 
+/// 卡片编辑页的顶栏：采用时照旧一直有「采用」；添加 / 编辑走 SaveBar。
+private struct EditorBar: ViewModifier {
+    let adopting: Bool
+    let dirty: Bool
+    let showsCancel: Bool
+    let saveLabel: String
+    let canSave: Bool
+    let adopt: () -> Void
+    let save: () async -> Bool
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        if adopting {
+            content.toolbar {
+                if showsCancel {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saveLabel, action: adopt).fontWeight(.semibold).disabled(!canSave)
+                }
+            }
+        } else {
+            content.saveBar(dirty: dirty, closeTitle: showsCancel ? "取消" : nil, closeAfterSave: true,
+                            saveTitle: saveLabel, save: save)
+        }
+    }
+}
+
 struct MemoryCardEditor: View {
     @State private var card: MemoryCard
     let title: String
@@ -670,11 +698,17 @@ struct MemoryCardEditor: View {
     /// 选的是「新事件…」时，新名字写在这里。
     @State private var newEvent = ""
     @State private var choosingNew = false
+    private let original: MemoryCard
+
+    /// 「先修改再采用」：采用是一件事，按钮一直在；添加、编辑：改了右上角才出现，没存就走会问。
+    private var adopting: Bool { saveLabel == "采用" }
+    private var dirty: Bool { card != original }
 
     init(card: MemoryCard, title: String, saveLabel: String, events: [(name: String, hasMain: Bool)] = [],
          store: MemoryStore, showsCancel: Bool = false,
          onSave: @escaping (MemoryCard, _ demote: Bool) async -> Bool) {
         _card = State(initialValue: card)
+        original = card
         self.title = title
         self.saveLabel = saveLabel
         self.events = events
@@ -692,12 +726,18 @@ struct MemoryCardEditor: View {
 
     private func save(demote: Bool) {
         guard !saving else { return }
-        saving = true
-        Task {
-            let ok = await onSave(card, demote)
-            saving = false
-            if ok { dismiss() }
+        Task { if await saveNow(demote: demote) { dismiss() } }
+    }
+
+    private func saveNow(demote: Bool) async -> Bool {
+        guard !card.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            withAnimation { store.toast = "记忆内容不能空着" }
+            return false
         }
+        saving = true
+        let ok = await onSave(card, demote)
+        saving = false
+        return ok
     }
 
     /// 选了某件事：身份默认沿用原来的；原来没有的，那件事还没主卡就当主卡，有了就当副卡。
@@ -753,18 +793,9 @@ struct MemoryCardEditor: View {
         .background(PaperBackground())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if showsCancel {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(saveLabel) { save(demote: false) }
-                    .fontWeight(.semibold)
-                    .disabled(!canSave)
-            }
-        }
+        .modifier(EditorBar(adopting: adopting, dirty: dirty, showsCancel: showsCancel, saveLabel: saveLabel,
+                            canSave: canSave, adopt: { save(demote: false) },
+                            save: { await saveNow(demote: false) }))
         .tint(Theme.text)
         .overlay(alignment: .bottom) { MemoryToast(store: store) }
         .confirmationDialog("这件事已经有主卡了", isPresented: Binding(get: { store.demoteAsk != nil },
@@ -860,16 +891,18 @@ struct MemoryCardEditor: View {
                 }
             }
 
-            Button { save(demote: false) } label: {
-                HStack {
-                    if saving { ProgressView().tint(.white).controlSize(.small) }
-                    Text(saveLabel)
+            if adopting {
+                Button { save(demote: false) } label: {
+                    HStack {
+                        if saving { ProgressView().tint(.white).controlSize(.small) }
+                        Text(saveLabel)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(MemoryButtonStyle(kind: .primary, large: true))
+                .disabled(!canSave)
+                .padding(.top, 8)
             }
-            .buttonStyle(MemoryButtonStyle(kind: .primary, large: true))
-            .disabled(!canSave)
-            .padding(.top, 8)
         }
     }
 
@@ -931,6 +964,7 @@ struct MemorySourceSheet: View {
     /// 正在对着原文改：输入框里的字。nil 是没在改。
     @State private var draftText: String?
     @State private var saving = false
+    @State private var askDiscard = false
 
     init(store: MemoryStore, card: MemoryCard, isDraft: Bool) {
         _store = ObservedObject(wrappedValue: store)
@@ -976,11 +1010,7 @@ struct MemorySourceSheet: View {
             .background(PaperBackground())
             .navigationTitle("原文")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
+            .inlineEditGuard(closeTitle: "关闭")
             .tint(Theme.text)
             .task { await load(full: false) }
         }
@@ -996,13 +1026,17 @@ struct MemorySourceSheet: View {
                                fontSize: 14.5, grows: true)
                     .frame(minHeight: 110)
                 HStack(spacing: 10) {
-                    Button(saving ? "正在保存…" : "保存") { Task { await save(text) } }
-                        .buttonStyle(MemoryButtonStyle(kind: .primary))
-                        .disabled(saving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("取消") { draftText = nil }
+                    if sourceDirty {
+                        Button(saving ? "正在保存…" : "保存") { Task { _ = await save(text) } }
+                            .buttonStyle(MemoryButtonStyle(kind: .primary))
+                            .disabled(saving)
+                    }
+                    Button("取消") { if sourceDirty { askDiscard = true } else { draftText = nil } }
                         .buttonStyle(MemoryButtonStyle(kind: .quiet))
                 }
+                .discardDialog($askDiscard, save: { Task { _ = await save(draftText ?? "") } }, discard: { draftText = nil })
             }
+            .inlineEdit("source", dirty: sourceDirty, save: { await save(draftText ?? "") })
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MemoryStyle.field))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(MemoryStyle.border, lineWidth: 1))
@@ -1029,9 +1063,15 @@ struct MemorySourceSheet: View {
         }
     }
 
-    private func save(_ text: String) async {
+    /// 改了、而且没删空才算能存。
+    private var sourceDirty: Bool {
+        guard let draftText else { return false }
+        return draftText != content && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func save(_ text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         saving = true
         defer { saving = false }
         var edited = card
@@ -1041,6 +1081,7 @@ struct MemorySourceSheet: View {
             content = trimmed
             draftText = nil
         }
+        return ok
     }
 
     private func load(full: Bool) async {
@@ -1219,6 +1260,13 @@ struct MemoryTimelineSheet: View {
     @State private var appeared = false
     @State private var saving = false
     @State private var showHistory = false
+    @State private var askDiscard = false
+
+    /// 改了、而且至少留一步，「保存」才出现。
+    private var timelineDirty: Bool {
+        editing && nodes != card.timeline
+            && !nodes.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 
     var body: some View {
         NavigationStack {
@@ -1240,15 +1288,20 @@ struct MemoryTimelineSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if editing {
-                        Button("取消") { withAnimation(.easeOut(duration: 0.2)) { editing = false } }
+                        Button("取消") {
+                            if timelineDirty { askDiscard = true } else { withAnimation(.easeOut(duration: 0.2)) { editing = false } }
+                        }
                     } else {
                         Button("历史") { showHistory = true }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if editing {
-                        Button("保存") { Task { await save() } }
-                            .disabled(saving || nodes.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                        if timelineDirty {
+                            Button("保存") { Task { _ = await save() } }
+                                .fontWeight(.semibold)
+                                .disabled(saving)
+                        }
                     } else {
                         Button("编辑") {
                             nodes = card.timeline
@@ -1257,6 +1310,9 @@ struct MemoryTimelineSheet: View {
                     }
                 }
             }
+            .discardDialog($askDiscard, save: { Task { _ = await save() } },
+                           discard: { withAnimation(.easeOut(duration: 0.2)) { editing = false } })
+            .interactiveDismissDisabled(timelineDirty)
             .sheet(isPresented: $showHistory) { MemoryHistorySheet(card: card, store: store) }
             .onAppear {
                 // 一步一步浮出来：每步晚 40 毫秒，0.2 秒，只动透明度和位移。
@@ -1377,13 +1433,13 @@ struct MemoryTimelineSheet: View {
                 set: { text.wrappedValue = Self.format.string(from: $0) })
     }
 
-    private func save() async {
+    private func save() async -> Bool {
         saving = true
         defer { saving = false }
         let kept = nodes.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if let updated = await store.saveTimeline(card, kept) {
-            card = updated
-            withAnimation(.easeOut(duration: 0.2)) { editing = false }
-        }
+        guard let updated = await store.saveTimeline(card, kept) else { return false }
+        card = updated
+        withAnimation(.easeOut(duration: 0.2)) { editing = false }
+        return true
     }
 }

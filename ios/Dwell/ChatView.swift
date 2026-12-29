@@ -1774,15 +1774,20 @@ struct EditMessageSheet: View {
     let message: Message
     let onSave: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    private let original: String
 
     /// parts：要一起改的那几条（他的一整轮回复会拆成好几条），中间空一行连起来。
     init(message: Message, parts: [Message], onSave: @escaping (String) -> Void) {
         self.message = message
         self.onSave = onSave
-        _text = State(initialValue: parts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .joined(separator: "\n\n"))
+        original = parts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n\n")
+        _text = State(initialValue: original)
+    }
+
+    /// 改了、而且没删空，右上角才出现「保存」。
+    private var dirty: Bool {
+        text != original && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -1792,18 +1797,10 @@ struct EditMessageSheet: View {
                 .background(Theme.background)
                 .navigationTitle(message.kind == .me ? "改我说的话" : "改这条回复")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") {
-                            onSave(text)
-                            dismiss()
-                        }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
+                .saveBar(dirty: dirty, closeTitle: "取消", closeAfterSave: true, save: {
+                    onSave(text)
+                    return true
+                })
         }
     }
 }
