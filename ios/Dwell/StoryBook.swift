@@ -2024,47 +2024,49 @@ struct NoteStarMark: View {
 
 /// 点开星星出来的卡片：书页的纸，四周一圈描金藤蔓的框（九宫格：四角原样，只拉长中间的双线），他的留言，右边能听。
 struct NoteBubble: View {
-    /// 框图里四个角占的大小（点）；框里的双线在边上往里约 33 点、27 点，字放在线里面。
-    static let frameInsets = EdgeInsets(top: 63, leading: 76, bottom: 63, trailing: 76)
-    static let maxWidth: CGFloat = 330
+    /// 框图里四个角占的大小（点）。框的双线贴着边，角上的花往里长，字留在花里面。
+    static let frameInsets = EdgeInsets(top: 59.5, leading: 70, bottom: 59.5, trailing: 70)
+    static let maxWidth: CGFloat = 320
 
     let story: Story
     let note: StoryNote
     let zh: Bool
     let dark: Bool
     @ObservedObject private var player = StoryPlayer.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var mine: Bool { player.lone?.story == story.id && player.lone?.index == note.index }
+    private var loading: Bool { mine && player.loneLoading }
+    private var playing: Bool { mine && !player.loneLoading }
+    private var size: CGFloat { zh ? 15.5 : 16.5 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .top, spacing: 5) {
+            // 句首的语音图标：侧着的三道弧，点了念；念的时候三道弧轮流亮，等语音时慢慢闪。
+            Button {
+                player.toggleLone(story, index: note.index)
+            } label: {
+                Image(systemName: "wave.3.right")
+                    .font(.system(size: size - 1, weight: .semibold))
+                    .foregroundStyle(Color(BookStyle.gold(dark)))
+                    .symbolEffect(.variableColor.iterative, isActive: playing && !reduceMotion)
+                    .symbolEffect(.pulse, isActive: loading)
+                    .frame(width: size + 6, height: size * 1.45)
+                    .contentShape(Rectangle().inset(by: -8))
+            }
+            .buttonStyle(SoftPressStyle())
+            .accessibilityLabel(mine ? "停" : "听")
             Text(note.note)
-                .font(Font(BookStyle.body(zh).withSize(zh ? 15.5 : 16.5) as CTFont))
+                .font(Font(BookStyle.body(zh).withSize(size) as CTFont))
                 .lineSpacing(3)
                 .foregroundStyle(Color(BookStyle.ink(dark)))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                player.toggleLone(story, index: note.index)
-            } label: {
-                Group {
-                    if mine && player.loneLoading {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: mine ? "pause.fill" : "play.fill").font(.system(size: 12, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(Color(BookStyle.ink(dark)))
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color(BookStyle.gold(dark)).opacity(dark ? 0.28 : 0.22)))
-            }
-            .buttonStyle(SoftPressStyle())
-            .accessibilityLabel(mine ? "停" : "听")
         }
-        .padding(.vertical, 37)
-        .padding(.horizontal, 42)
-        .frame(minWidth: 160, maxWidth: Self.maxWidth, minHeight: 126, alignment: .leading)
+        .padding(.vertical, 34)
+        .padding(.horizontal, 40)
+        .frame(minWidth: 150, maxWidth: Self.maxWidth, minHeight: 120, alignment: .leading)
         .background {
             Image(dark ? "NoteFrameNight" : "NoteFrameDay")
                 .resizable(capInsets: Self.frameInsets, resizingMode: .stretch)
