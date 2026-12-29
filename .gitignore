@@ -19,3 +19,10 @@ ios/Dwell/Info.plist
 
 # 版头画室：无头 Chrome 装在这里（docs/studio.md）
 studio/chrome/
+
+# 测试中途被打断时留下的临时数据库
+/*.sqlite3
+/*.sqlite3-*
+
+# tools/imagegen.py 画出来的图（挑中的再挪进仓库）
+imagegen-out/
