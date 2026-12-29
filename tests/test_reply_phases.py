@@ -1,4 +1,4 @@
-"""系统日志里一次回复的分段用时。"""
+"""系统日志：一次回复的分段用时、工具调用写什么。"""
 
 import unittest
 
@@ -31,3 +31,17 @@ class ReplyPhasesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolLogDetailTest(unittest.TestCase):
+    def test_a_failed_search_writes_what_went_wrong(self):
+        result = main._tool_error_text(RuntimeError("搜索服务 403"))
+        self.assertEqual(main._tool_log_detail("builtin:search", result, True), "搜索服务 403")
+
+    def test_a_search_writes_how_many_results_not_the_query(self):
+        result = '{"query": "私密的词", "results": [{"title": "a"}, {"title": "b"}]}'
+        detail = main._tool_log_detail("builtin:search", result, False)
+        self.assertEqual(detail, "2 条结果")
+
+    def test_other_tools_write_nothing_when_they_work(self):
+        self.assertEqual(main._tool_log_detail("builtin:fetch", '{"content": "正文"}', False), "")

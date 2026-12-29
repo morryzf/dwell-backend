@@ -2432,8 +2432,40 @@ def _tool_error_text(exc: Exception) -> str:
                       ensure_ascii=False)
 
 
+def _tool_log_detail(server: object, result: str, is_error: bool) -> str:
+    """工具调用在系统日志里写什么：出错写错在哪，搜索写搜到几条。不写搜的词和网页正文。"""
+    try:
+        data = json.loads(result)
+    except (TypeError, ValueError):
+        data = None
+    if is_error:
+        if isinstance(data, dict):
+            texts = [str(part.get("text") or "") for part in data.get("content") or []
+                     if isinstance(part, dict)]
+            message = " ".join(text for text in texts if text).strip()
+            if message:
+                return message[:300]
+        return str(result or "")[:300]
+    if server == "builtin:search" and isinstance(data, dict):
+        return f"{len(data.get('results') or [])} 条结果"
+    return ""
+
+
 async def _run_chat_tool(chat_id: str, name: str, server: object,
                          arguments: dict, message_id: str = "") -> tuple[str, bool]:
+    """执行一次工具调用，并在系统日志里记一笔（工具调用）：哪把工具、多久、成没成。"""
+    started = time.perf_counter()
+    log_id = _start_system_log("tool_call", name, chat_id=chat_id, message_id=message_id)
+    result, is_error = await _run_chat_tool_inner(chat_id, name, server, arguments, message_id)
+    _finish_system_log(
+        log_id, "error" if is_error else "success", started,
+        detail=_tool_log_detail(server, result, is_error),
+    )
+    return result, is_error
+
+
+async def _run_chat_tool_inner(chat_id: str, name: str, server: object,
+                               arguments: dict, message_id: str = "") -> tuple[str, bool]:
     """执行一次聊天工具调用，返回 (结果文本, 是否出错)。
 
     普通聊天和 Claude Agent SDK 回调的 MCP 端点共用这一处，两条路上同一把工具
@@ -11046,6 +11078,11 @@ async def home_mcp_endpoint(request: Request):
     """Claude Code 通过桥接回调这里，用这间聊天的工具。凭每轮签发的通行证进门。"""
     grant = home_mcp.read_grant(home_mcp.bearer(request.headers.get("authorization", "")))
     if not grant or not db.chat_get(grant["chat_id"]):
+        # Claude Code 被挡在门外就一把工具都没有（连网搜索也没了），记一笔才查得到。
+        _finish_system_log(
+            _start_system_log("tool_call", "MCP 连接被拒"), "error", time.perf_counter(),
+            status_code=401, detail="通行证无效或已过期" if not grant else "这间聊天不在了",
+        )
         return JSONResponse({"error": "unauthorized"}, status_code=401)
     chat_id = grant["chat_id"]
     message_id = grant["message_id"]
