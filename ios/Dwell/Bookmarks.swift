@@ -92,6 +92,16 @@ struct BookmarkEditor: View {
     @State private var label: String
     @State private var why: String
     @State private var saving = false
+    @State private var askDiscard = false
+
+    private var dirty: Bool { label != card.label || why != card.why }
+
+    private func saveNow() async -> Bool {
+        saving = true
+        await onSave(label, why)
+        saving = false
+        return true
+    }
 
     init(card: MemoryCard, assistantName: String,
          onSave: @escaping (_ label: String, _ why: String) async -> Void,
@@ -152,19 +162,17 @@ struct BookmarkEditor: View {
                 }
             }
             HStack(spacing: 10) {
-                Button(saving ? "正在保存…" : "保存") {
-                    Task {
-                        saving = true
-                        await onSave(label, why)
-                        saving = false
-                    }
+                if dirty {
+                    Button(saving ? "正在保存…" : "保存") { Task { _ = await saveNow() } }
+                        .buttonStyle(MemoryButtonStyle(kind: .primary))
+                        .disabled(saving)
                 }
-                .buttonStyle(MemoryButtonStyle(kind: .primary))
-                .disabled(saving)
-                Button("取消", action: onCancel)
+                Button("取消") { if dirty { askDiscard = true } else { onCancel() } }
                     .buttonStyle(MemoryButtonStyle(kind: .quiet))
             }
+            .discardDialog($askDiscard, save: { Task { _ = await saveNow() } }, discard: onCancel)
         }
+        .inlineEdit("bookmark-" + card.id, dirty: dirty, save: saveNow)
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(MemoryStyle.card))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(MemoryStyle.border, lineWidth: 1))
@@ -269,6 +277,17 @@ struct BookmarkSuggestionView: View {
     @Environment(\.memoryLocate) private var locate
     @State private var editingLabel = false
     @State private var label: String
+    @State private var askDiscard = false
+
+    private var labelDirty: Bool {
+        editingLabel && label != card.content && !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func saveLabel() async -> Bool {
+        guard await onLabel(label) else { return false }
+        editingLabel = false
+        return true
+    }
 
     init(card: MemoryCard, assistantName: String,
          onLines: @escaping ([Int]) async -> Void,
@@ -305,17 +324,18 @@ struct BookmarkSuggestionView: View {
                         .padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MemoryStyle.field))
                     HStack(spacing: 8) {
-                        Button("保存") {
-                            Task { if await onLabel(label) { editingLabel = false } }
+                        if labelDirty {
+                            Button("保存") { Task { _ = await saveLabel() } }
+                                .buttonStyle(MemoryButtonStyle(kind: .primary))
                         }
-                        .buttonStyle(MemoryButtonStyle(kind: .primary))
-                        .disabled(label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("取消") {
-                            label = card.content
-                            editingLabel = false
+                            if labelDirty { askDiscard = true } else { label = card.content; editingLabel = false }
                         }
                         .buttonStyle(MemoryButtonStyle(kind: .quiet))
                     }
+                    .discardDialog($askDiscard, save: { Task { _ = await saveLabel() } },
+                                   discard: { label = card.content; editingLabel = false })
+                    .inlineEdit("label-" + card.id, dirty: labelDirty, save: saveLabel)
                 }
             } else {
                 Button {

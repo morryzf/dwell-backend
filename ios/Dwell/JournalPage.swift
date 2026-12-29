@@ -31,6 +31,13 @@ struct JournalPage: View {
     @State private var tab: Tab = .diary
     @State private var showDiarySettings = false
     @FocusState private var noteFocused: Bool
+    @State private var discardNoteOf: Quote?
+
+    private func noteDirty(_ item: Quote) -> Bool {
+        editingID == item.id && noteDraft.trimmingCharacters(in: .whitespacesAndNewlines) != item.note
+    }
+
+    private var editingQuote: Quote? { quotes.first { $0.id == editingID } }
 
     enum Tab: Hashable { case diary, quotes }
 
@@ -72,6 +79,14 @@ struct JournalPage: View {
             }
             .buttonStyle(.plain)
         }
+        .inlineEdit("quote-note", dirty: editingQuote.map { noteDirty($0) } ?? false, save: {
+            guard let item = editingQuote else { return true }
+            return await saveNote(item)
+        })
+        .discardDialog(Binding(get: { discardNoteOf != nil }, set: { if !$0 { discardNoteOf = nil } }), save: {
+            if let item = discardNoteOf { Task { _ = await saveNote(item) } }
+        }, discard: { editingID = nil })
+        .inlineEditGuard()
         .refreshable { await load() }
         .task { await load() }
         .sheet(isPresented: $showWeb) {
@@ -155,11 +170,13 @@ struct JournalPage: View {
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.background.opacity(0.6)))
                     HStack(spacing: 14) {
-                        Button("取消") { editingID = nil }
+                        Button("取消") { if noteDirty(item) { discardNoteOf = item } else { editingID = nil } }
                             .foregroundStyle(Theme.dim)
-                        Button("保存") { Task { await saveNote(item) } }
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Theme.accent)
+                        if noteDirty(item) {
+                            Button("保存") { Task { _ = await saveNote(item) } }
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Theme.accent)
+                        }
                     }
                     .font(.system(size: 14))
                     .buttonStyle(.plain)
@@ -215,14 +232,16 @@ struct JournalPage: View {
         loaded = true
     }
 
-    private func saveNote(_ item: Quote) async {
+    private func saveNote(_ item: Quote) async -> Bool {
         let text = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try await API.shared.request("PATCH", "api/quotes/\(item.id)", body: ["note": text])
             if let index = quotes.firstIndex(where: { $0.id == item.id }) { quotes[index].note = text }
             withAnimation(.easeOut(duration: 0.2)) { editingID = nil }
+            return true
         } catch {
             store.flash("没保存上，再试一次")
+            return false
         }
     }
 

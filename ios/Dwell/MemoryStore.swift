@@ -447,7 +447,8 @@ final class MemoryStore: ObservableObject {
         } catch { say(error) }
     }
 
-    func saveSummary(_ text: String, acceptDraft: Bool) async {
+    @discardableResult
+    func saveSummary(_ text: String, acceptDraft: Bool) async -> Bool {
         do {
             summary = MemorySummary(json: try await api.request("PUT", "\(base)/long-context", body: [
                 "overview": text, "accept_draft": acceptDraft,
@@ -455,7 +456,11 @@ final class MemoryStore: ObservableObject {
             toast = acceptDraft ? "摘要已采用" : "摘要已保存"
             // 保存的回包里没有历史，再拿一次，刚替下来的那版才会出现在历史里。
             if let json = try? await api.request("GET", "\(base)/long-context") { summary = MemorySummary(json: json) }
-        } catch { say(error) }
+            return true
+        } catch {
+            say(error)
+            return false
+        }
     }
 
     /// 换回历史里的一版；现在这版也会进历史，不会丢。

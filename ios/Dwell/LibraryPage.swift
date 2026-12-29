@@ -468,8 +468,12 @@ private struct NookSettings: View {
     @State private var loaded = false
     @State private var message = ""
     @State private var waking = false
+    /// 存着的那一份；页面上的跟它不一样，右上角才出现「保存」。
+    @State private var base: [String] = []
 
     private var ready: Bool { !chatID.isEmpty && !modelID.isEmpty }
+    private var plan: [String] { [times.joined(separator: ","), String(tokens), chatID, providerID, modelID] }
+    private var dirty: Bool { loaded && !base.isEmpty && plan != base }
 
     var body: some View {
         ScrollView {
@@ -483,6 +487,7 @@ private struct NookSettings: View {
             .padding(.bottom, 40)
         }
         .nookRoom()
+        .saveBar(dirty: dirty, save: save)
         .task { await load() }
     }
 
@@ -556,8 +561,6 @@ private struct NookSettings: View {
                 }
                 Text("有新留言时，会先单独回信，再另起一次阅读。两次使用不同输入。")
                     .font(.system(size: 12)).foregroundStyle(NookStyle.inkDim).lineSpacing(3)
-                Button("保存阅读安排") { Task { await save() } }
-                    .buttonStyle(NookButtonStyle(primary: true))
             }
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(NookStyle.panel))
@@ -597,12 +600,25 @@ private struct NookSettings: View {
 
     private func apply(_ json: [String: Any]) {
         on = json["on"] as? Bool ?? false
+        // 开关是立刻生效的：安排改了还没存时，它的回话不把页面上的改动盖掉。
+        if dirty {
+            base = Self.planOf(json)
+            return
+        }
         times = json["times"] as? [String] ?? ["20:00"]
         if times.isEmpty { times = ["20:00"] }
         tokens = json["reading_tokens"] as? Int ?? 4000
         chatID = json["chat_id"] as? String ?? ""
         providerID = json["model_provider_id"] as? String ?? ""
         modelID = json["model_id"] as? String ?? ""
+        base = plan
+    }
+
+    private static func planOf(_ json: [String: Any]) -> [String] {
+        var times = json["times"] as? [String] ?? ["20:00"]
+        if times.isEmpty { times = ["20:00"] }
+        return [times.joined(separator: ","), String(json["reading_tokens"] as? Int ?? 4000),
+                json["chat_id"] as? String ?? "", json["model_provider_id"] as? String ?? "", json["model_id"] as? String ?? ""]
     }
 
     private func load() async {
@@ -628,21 +644,25 @@ private struct NookSettings: View {
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
         do {
-            apply(try await API.shared.request("POST", "api/nook/settings", body: [
+            let json = try await API.shared.request("POST", "api/nook/settings", body: [
                 "times": times, "reading_tokens": tokens, "chat_id": chatID,
                 "model_provider_id": providerID, "model_id": modelID,
-            ]))
-            message = "阅读安排存好了"
+            ])
+            base = []
+            apply(json)
+            message = ""
+            return true
         } catch {
             message = "（\((error as? APIError)?.message ?? "没存上")）"
+            return false
         }
     }
 
     private func toggle() async {
         guard ready else {
-            message = "（先选择摘要来源和模型，再保存）"
+            message = "（先选择摘要来源和模型）"
             return
         }
         do {

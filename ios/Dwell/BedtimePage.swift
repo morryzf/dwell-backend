@@ -373,6 +373,18 @@ struct BedtimeSlipEditor: View {
     @State private var note: String?
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
+    /// 打开时的样子；跟它不一样才算改了（新纸条写了字才算）。
+    @State private var base: Snapshot?
+
+    private struct Snapshot: Equatable {
+        var text: String
+        var language: String
+        var context: StoryContext
+        var pinned: Bool
+    }
+
+    private var now: Snapshot { Snapshot(text: text, language: language, context: context, pinned: pinned) }
+    private var dirty: Bool { ready && base != nil && base != now }
 
     var body: some View {
         PageScaffold(title: slip == nil ? "投一张" : "这张纸条", subtitle: "") {
@@ -398,8 +410,7 @@ struct BedtimeSlipEditor: View {
                 Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 12)
             }
             VStack(spacing: 8) {
-                BedtimeButton(title: "保存", kind: .primary, busy: busy) { Task { await save(tell: false) } }
-                BedtimeButton(title: "用这张讲", busy: busy) { Task { await save(tell: true) } }
+                BedtimeButton(title: "用这张讲", kind: .primary, busy: busy) { Task { _ = await save(tell: true) } }
                 HStack(spacing: 8) {
                     BedtimeButton(title: pinned ? "取消置顶" : "置顶") { pinned.toggle() }
                     if slip != nil {
@@ -409,6 +420,7 @@ struct BedtimeSlipEditor: View {
             }
             .padding(.top, 22)
         }
+        .saveBar(dirty: dirty, closeAfterSave: true, save: { await save(tell: false) })
         .confirmationDialog("删掉这张纸条吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删掉", role: .destructive) { Task { await remove() } }
         }
@@ -425,24 +437,28 @@ struct BedtimeSlipEditor: View {
                 context = store.config.context
                 focused = true
             }
+            context = store.config.tidied(context)
+            base = now
             ready = true
         }
     }
 
-    private func save(tell: Bool) async {
+    /// 只存（右上角「保存」）时由 SaveBar 关页；「用这张讲」存好直接去读那篇。
+    private func save(tell: Bool) async -> Bool {
         busy = true
         note = nil
         defer { busy = false }
         do {
             let saved = try await StoryAPI.saveSlip(id: slip?.id, text: text, language: language, context: context, pinned: pinned)
+            base = now
             if tell {
                 let story = try await StoryAPI.tell(slipID: saved.id)
                 path = [.story(story.id)]
-            } else {
-                dismiss()
             }
+            return true
         } catch {
             note = error.localizedDescription
+            return false
         }
     }
 
@@ -467,6 +483,9 @@ struct BedtimeContextPicker: View {
     var text = ""
     /// 预算或聊天换了，外面改这个数让它重算。
     var refresh = 0
+    /// 设置页还没存的预算和聊天，带去一起算。
+    var budget: Int? = nil
+    var chatID: String? = nil
     @EnvironmentObject private var store: BedtimeStore
     @State private var preview: StoryPreview?
     @State private var lastPicked: [String] = []
@@ -491,7 +510,8 @@ struct BedtimeContextPicker: View {
         .task(id: previewKey) {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
-            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text) {
+            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text,
+                                                       budget: budget, chatID: chatID) {
                 preview = fresh
             }
         }
@@ -503,7 +523,7 @@ struct BedtimeContextPicker: View {
     }
 
     private var previewKey: String {
-        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)"
+        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")"
     }
 
     private func chipRow(_ key: String, _ name: String) -> some View {

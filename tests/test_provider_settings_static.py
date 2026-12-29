@@ -28,10 +28,9 @@ class ProviderSettingsStaticTest(unittest.TestCase):
         )
         # 模型供应商是设置的下一级：左上角一直是返回箭头——编辑页回列表，列表页回设置。
         self.assertIn("back.appendChild(icEl('chevL', 16));", self.ui)
-        self.assertIn(
-            "back.onclick = backToList ? loadApi : () => sheets.api.classList.remove('open');",
-            self.ui,
-        )
+        self.assertIn("if (backToList) loadApi(); else sheets.api.classList.remove('open');", self.ui)
+        # 编辑页改了没存，返回前先问
+        self.assertIn("if (!(await sheetMayClose('api'))) return;", self.ui)
         self.assertNotIn('id="apEditor" hidden', self.ui)
 
     def test_provider_editor_does_not_summon_the_keyboard(self):

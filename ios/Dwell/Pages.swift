@@ -9,6 +9,7 @@ struct PageScaffold<Trailing: View, Content: View>: View {
     @ViewBuilder var content: Content
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.pageSave) private var pageSave
 
     var body: some View {
         ScrollView {
@@ -35,7 +36,7 @@ struct PageScaffold<Trailing: View, Content: View>: View {
         .background(PaperBackground())
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
-                Button { dismiss() } label: {
+                Button { if let pageSave { pageSave.leave() } else { dismiss() } } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Theme.text)
@@ -43,7 +44,17 @@ struct PageScaffold<Trailing: View, Content: View>: View {
                 }
                 .accessibilityLabel("返回")
                 Spacer()
+                if let pageSave, pageSave.dirty {
+                    Button(pageSave.title) { pageSave.save() }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.send)
+                        .disabled(pageSave.saving)
+                        .frame(height: 40)
+                        .padding(.horizontal, 6)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.16), value: pageSave?.dirty ?? false)
             .padding(.horizontal, 12)
         }
     }

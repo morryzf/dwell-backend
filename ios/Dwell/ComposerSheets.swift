@@ -340,9 +340,11 @@ struct InstructionEditor: View {
     }
 
     private var canSave: Bool {
-        !saving && !name.trimmingCharacters(in: .whitespaces).isEmpty
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
             && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    private var dirty: Bool { name != (item?.name ?? "") || content != (item?.content ?? "") }
 
     var body: some View {
         List {
@@ -367,13 +369,7 @@ struct InstructionEditor: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(item == nil ? "添加指令" : "编辑指令")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(item == nil ? "添加" : "保存") { Task { await save() } }
-                    .fontWeight(.semibold)
-                    .disabled(!canSave)
-            }
-        }
+        .saveBar(dirty: dirty, closeAfterSave: true, save: save)
         .confirmationDialog("删除「\(name)」？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) { Task { await delete() } }
         } message: {
@@ -381,7 +377,11 @@ struct InstructionEditor: View {
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
+        guard canSave else {
+            message = "名称和内容都要填"
+            return false
+        }
         saving = true
         defer { saving = false }
         do {
@@ -390,9 +390,10 @@ struct InstructionEditor: View {
                 "content": content.trimmingCharacters(in: .whitespacesAndNewlines),
             ])
             await onChange()
-            dismiss()
+            return true
         } catch {
             message = "没存上：" + error.localizedDescription
+            return false
         }
     }
 

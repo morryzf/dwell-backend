@@ -245,12 +245,14 @@ struct CloudyDiarySection: View {
         wake = DiaryWake(json: json["wake"] as? [String: Any])
     }
 
-    private func save(_ change: [String: Any]) async {
+    private func save(_ change: [String: Any]) async -> Bool {
         do {
             let json = try await API.shared.request("PUT", "api/cloudy-diary/wake", body: change)
             wake = DiaryWake(json: json["wake"] as? [String: Any])
+            return true
         } catch {
             store.flash("没保存上：\(error.localizedDescription)")
+            return false
         }
     }
 
@@ -371,13 +373,17 @@ private struct DiaryEntrySheet: View {
 /// 写日记的唤醒：开关、几点、带多少上下文，还有「现在叫他写一篇」。
 private struct DiaryWakeSheet: View {
     let wake: DiaryWake
-    let onSave: ([String: Any]) async -> Void
+    let onSave: ([String: Any]) async -> Bool
     let onRun: () async -> Void
     @State private var on: Bool
     @State private var time: Date
     @State private var tokens: Int
     @State private var running = false
-    @Environment(\.dismiss) private var dismiss
+    /// 存着的开关、几点、多少上下文；改了右上角才出现「保存」，存好留在这页。
+    @State private var base: [String]
+
+    private var now: [String] { [String(on), Self.clock.string(from: time), String(tokens)] }
+    private var dirty: Bool { now != base }
 
     private static let clock: DateFormatter = {
         let formatter = DateFormatter()
@@ -386,15 +392,27 @@ private struct DiaryWakeSheet: View {
         return formatter
     }()
 
-    init(wake: DiaryWake, onSave: @escaping ([String: Any]) async -> Void, onRun: @escaping () async -> Void) {
+    init(wake: DiaryWake, onSave: @escaping ([String: Any]) async -> Bool, onRun: @escaping () async -> Void) {
         self.wake = wake
         self.onSave = onSave
         self.onRun = onRun
         _on = State(initialValue: wake.on)
         _tokens = State(initialValue: wake.tokens)
         let parts = wake.time.split(separator: ":").compactMap { Int($0) }
-        _time = State(initialValue: Calendar.current.date(
-            bySettingHour: parts.first ?? 23, minute: parts.count > 1 ? parts[1] : 30, second: 0, of: Date()) ?? Date())
+        let start = Calendar.current.date(
+            bySettingHour: parts.first ?? 23, minute: parts.count > 1 ? parts[1] : 30, second: 0, of: Date()) ?? Date()
+        _time = State(initialValue: start)
+        _base = State(initialValue: [String(wake.on), Self.clock.string(from: start), String(wake.tokens)])
+    }
+
+    private func saveAll() async -> Bool {
+        var change: [String: Any] = [:]
+        if now[0] != base[0] { change["on"] = on }
+        if now[1] != base[1] { change["time"] = now[1] }
+        if now[2] != base[2] { change["tokens"] = tokens }
+        guard !change.isEmpty, await onSave(change) else { return change.isEmpty }
+        base = now
+        return true
     }
 
     var body: some View {
@@ -402,11 +420,7 @@ private struct DiaryWakeSheet: View {
             Form {
                 Section {
                     Toggle("每天叫他写日记", isOn: $on)
-                        .onChange(of: on) { _, value in Task { await onSave(["on": value]) } }
                     DatePicker("几点", selection: $time, displayedComponents: .hourAndMinute)
-                        .onChange(of: time) { _, value in
-                            Task { await onSave(["time": Self.clock.string(from: value)]) }
-                        }
                 } footer: {
                     Text("到点叫醒他一次，写不写由他。")
                 }
@@ -414,7 +428,6 @@ private struct DiaryWakeSheet: View {
                     Stepper(value: $tokens, in: wake.low...wake.high, step: 2000) {
                         Text("带的上下文 \(tokens / 1000)k tokens")
                     }
-                    .onChange(of: tokens) { _, value in Task { await onSave(["tokens": value]) } }
                 } footer: {
                     Text("今天的聊天一句不落，最近那篇日记也一定带上；剩下的才给更早的聊天。")
                 }
@@ -438,9 +451,7 @@ private struct DiaryWakeSheet: View {
             }
             .navigationTitle("写日记")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("好") { dismiss() } }
-            }
+            .saveBar(dirty: dirty, closeTitle: "关闭", save: saveAll)
         }
     }
 }

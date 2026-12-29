@@ -23,8 +23,7 @@ struct HeartbeatPage: View {
     @State private var message = ""
     @State private var messageBad = false
     @State private var waking = false
-    @State private var saveTask: Task<Void, Never>?
-    /// 服务器上现在存着的节奏；跟它一样就不用存（读进来的那次也不会触发保存）。
+    /// 服务器上现在存着的节奏；页面上的跟它不一样就是改了。
     @State private var savedRhythm: [Int] = []
     @State private var pickingTarget = false
     @State private var showBark = false
@@ -130,16 +129,11 @@ struct HeartbeatPage: View {
         }
         .task { await load() }
         .refreshable { await load() }
-        .onChange(of: rhythm) { _, _ in scheduleSave() }
+        .saveBar(dirty: dirty, save: saveRhythm, discard: {})
         .sheet(isPresented: $pickingTarget) { targetPicker }
         .sheet(isPresented: $showBark, onDismiss: { Task { await load() } }) {
             NavigationStack {
-                BarkSettings()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("好") { showBark = false }
-                        }
-                    }
+                BarkSettings(closeTitle: "关闭")
             }
         }
     }
@@ -240,6 +234,9 @@ struct HeartbeatPage: View {
     private func apply(_ json: [String: Any]) {
         on = json["on"] as? Bool ?? false
         let config = json["config"] as? [String: Any] ?? [:]
+        // 节奏改了还没存时，开关、送到哪间这些立刻生效的回话不把页面上的节奏盖掉。
+        let keep = dirty
+        let kept = rhythm
         dayMinutes = config["day_minutes"] as? Int ?? dayMinutes
         nightMinutes = config["night_minutes"] as? Int ?? nightMinutes
         dayStart = config["day_start"] as? Int ?? dayStart
@@ -253,13 +250,21 @@ struct HeartbeatPage: View {
         webPush = json["push_subscriptions"] as? Int ?? 0
         targetID = (json["target"] as? [String: Any])?["chat_id"] as? String ?? ""
         savedRhythm = rhythm
+        if keep { setRhythm(kept) }
     }
+
+    private func setRhythm(_ values: [Int]) {
+        guard values.count == 5 else { return }
+        dayMinutes = values[0]; nightMinutes = values[1]; dayStart = values[2]; dayEnd = values[3]; dailyLimit = values[4]
+    }
+
+    /// 节奏改了才出现「保存」；开关和「送到」照旧一点就生效。
+    private var dirty: Bool { loaded && !savedRhythm.isEmpty && rhythm != savedRhythm }
 
     private func load() async {
         do {
             let json = try await API.shared.request("GET", "api/heartbeat")
             chats = try await API.shared.chats(scope: "live")
-            saveTask?.cancel()
             apply(json)
             loaded = true
         } catch {
@@ -268,20 +273,13 @@ struct HeartbeatPage: View {
         }
     }
 
-    private func scheduleSave() {
-        guard loaded, rhythm != savedRhythm else { return }
-        saveTask?.cancel()
-        let body: [String: Any] = ["day_minutes": dayMinutes, "night_minutes": nightMinutes,
-                                   "day_start": dayStart, "day_end": dayEnd, "daily_limit": dailyLimit]
-        // 连按加减号时等手停下来再存。
-        saveTask = Task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            guard !Task.isCancelled else { return }
-            await save(body, note: "节奏保存好了")
-        }
+    private func saveRhythm() async -> Bool {
+        await save(["day_minutes": dayMinutes, "night_minutes": nightMinutes,
+                    "day_start": dayStart, "day_end": dayEnd, "daily_limit": dailyLimit], note: "")
     }
 
-    private func save(_ body: [String: Any], note: String) async {
+    @discardableResult
+    private func save(_ body: [String: Any], note: String) async -> Bool {
         var body = body
         body["assistant"] = store.assistant?.id ?? ""
         do {
@@ -289,10 +287,11 @@ struct HeartbeatPage: View {
             apply(json)
             message = note
             messageBad = false
+            return true
         } catch {
             message = "没保存：" + ((error as? APIError)?.message ?? "网络不太好")
             messageBad = true
-            await load()
+            return false
         }
     }
 

@@ -319,6 +319,15 @@ struct StoryConfig {
     }
 
     var storyChat: StoryChat? { chats.first { $0.id == storyChatID } }
+
+    /// 上下文开关里「指令」开着、却一条能用的指令都没挑时，当它关着（跟上下文开关打开时的处理一样），
+    /// 免得一打开页面就像改过了。
+    func tidied(_ context: StoryContext) -> StoryContext {
+        var out = context
+        let ids = context.instructionIDs ?? chatInstructionIDs
+        if out["voice"] && !instructions.contains(where: { ids.contains($0.id) }) { out["voice"] = false }
+        return out
+    }
 }
 
 /// 上下文预览：每块大约多少 tokens、合计。
@@ -452,9 +461,12 @@ enum StoryAPI {
         StoryConfig(json: try await api.request("POST", "api/stories/settings", body: body))
     }
 
-    static func preview(context: StoryContext, language: String, text: String) async throws -> StoryPreview {
-        StoryPreview(json: try await api.request("POST", "api/stories/preview",
-                                                 body: ["context": context.json, "language": language, "text": text]))
+    static func preview(context: StoryContext, language: String, text: String,
+                        budget: Int? = nil, chatID: String? = nil) async throws -> StoryPreview {
+        var body: [String: Any] = ["context": context.json, "language": language, "text": text]
+        if let budget { body["budget"] = budget }
+        if let chatID { body["chat_id"] = chatID }
+        return StoryPreview(json: try await api.request("POST", "api/stories/preview", body: body))
     }
 
     static func studio() async throws -> (ready: Bool, fast: Bool, spots: Bool, missing: [String]) {
