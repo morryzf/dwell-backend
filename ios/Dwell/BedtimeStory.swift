@@ -500,10 +500,8 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func headpiece(_ story: Story) -> some View {
-        BookHeading(text: "Headpiece", top: 0)
-        if story.isPainting {
-            BookMeta(text: "Painting…")
-        } else {
+        BookHeading(text: "Headpiece", top: 0, trailing: story.isPainting ? "Painting…" : "")
+        if !story.isPainting {
             if story.artRevisable {
                 BookTextField(placeholder: "What to change (optional)", text: $wish, lines: 2...6)
                     .padding(.bottom, 12)
@@ -520,10 +518,8 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func spots(_ story: Story) -> some View {
-        BookHeading(text: "Specimens")
-        if story.isDrawingSpots {
-            BookMeta(text: "Drawing…")
-        } else {
+        BookHeading(text: "Specimens", trailing: story.isDrawingSpots ? "Drawing…" : "")
+        if !story.isDrawingSpots {
             let names = story.spots.filter(\.drawn).map(\.name)
             if !names.isEmpty {
                 Text(names.joined(separator: " · ")).font(BookFont.body(16.5)).foregroundStyle(book.colors.dim)
@@ -538,10 +534,8 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func notes(_ story: Story) -> some View {
-        BookHeading(text: "Marginalia")
-        if story.isWritingNotes {
-            BookMeta(text: "Writing…")
-        } else {
+        BookHeading(text: "Marginalia", trailing: story.isWritingNotes ? "Writing…" : "")
+        if !story.isWritingNotes {
             if !story.notes.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(story.notes, id: \.index) { item in
@@ -599,7 +593,7 @@ struct BedtimeStorySettings: View {
         if !chips.isEmpty || total > 0 || story.minutes > 0 {
             BookHeading(text: "As Told")
             if !chips.isEmpty {
-                BookField(label: "Context") {
+                BookField(label: "Context", stacked: true) {
                     Text(chips.map { key in
                         let recent = key == "recent" ? recentText(story.report) : ""
                         return StoryText.chipName(key) + (recent.isEmpty ? "" : " (\(recent))")
