@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """给 Dwell 做美化素材用的生图小工具：Claude 在云端会话或本机 Claude Code 里直接调。
 
-    python3 tools/imagegen.py models jiushi                # 这家有哪些像是能出图的模型
+    python3 tools/imagegen.py models jumeng                # 这家有哪些像是能出图的模型
     python3 tools/imagegen.py draw openrouter google/gemini-3.1-flash-image "gold vine ..." -n 2
     python3 tools/imagegen.py draw jumeng gpt-image-1 "..." --ref sketch.png
     python3 tools/imagegen.py cutout out.png --color B08A3E -o vine-day.png
@@ -13,7 +13,8 @@
 
 密钥：
 - 云端会话里存在环境的「网络密钥」里，代理在请求时自己带上，脚本这边只放一个占位值。
-- 本机用时设环境变量：JIUSHI_API_KEY、JUMENG_API_KEY、OPENROUTER_API_KEY。
+- 本机用时设环境变量：JUMENG_API_KEY、OPENROUTER_API_KEY。
+- jumeng 的 GPT 出图要不到透明底（会压成黑底），画白底再用 cutout 去底。
 密钥不写进仓库、不打印。
 
 画出来的图默认放在 imagegen-out/（不进仓库），旁边一个同名 .json 记着服务、模型、提示词。
@@ -33,7 +34,6 @@ from pathlib import Path
 import requests
 
 PROVIDERS = {
-    "jiushi": {"base": "https://api-1.jiushi.xin/v1", "env": "JIUSHI_API_KEY", "api": "images"},
     "jumeng": {"base": "https://api.jumengai.net/v1", "env": "JUMENG_API_KEY", "api": "images"},
     "openrouter": {"base": "https://openrouter.ai/api/v1", "env": "OPENROUTER_API_KEY", "api": "chat"},
 }

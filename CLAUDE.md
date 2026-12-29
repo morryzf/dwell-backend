@@ -5,7 +5,7 @@
 - iOS app: SwiftUI in `ios/` (see `ios/README.md`). Built on GitHub Actions; the owner sideloads it.
 - Deploy: a Tencent Cloud server, updated by running `./deploy.sh` there. Pushing doesn't deploy.
 - Bedtime-story headpieces: `studio/` (the impasto painting engine, run in a bubblewrap sandbox by `app/studio.py`). One-time server setup is in `docs/studio.md`.
-- Images for UI polish (ornaments, vines, textures): `tools/imagegen.py` calls jiushi, jumeng or OpenRouter image models (`models`, `draw`, `cutout` to make a flat background transparent and recolor to the Theme gold). Cloud sessions need the `dwell-backend` environment, whose network secrets hold the keys; locally, set `JIUSHI_API_KEY` / `JUMENG_API_KEY` / `OPENROUTER_API_KEY`. Output goes to `imagegen-out/` (ignored); move picked assets into the repo.
+- Images for UI polish (ornaments, vines, textures): `tools/imagegen.py` calls jumeng (preferred) or OpenRouter image models (`models`, `draw`, `cutout` to make a flat background transparent and recolor to the Theme gold). Cloud sessions need the `dwell-backend` environment, whose network secrets hold the keys; locally, set `JUMENG_API_KEY` / `OPENROUTER_API_KEY`. jumeng's GPT images ignore transparent backgrounds, so draw on white and use `cutout`. Output goes to `imagegen-out/` (ignored); move picked assets into the repo.
 - `docs/todo.md` lists what the owner and Claude have agreed to do later or still need to confirm. Read it at the start of a session; update it when something is done or newly agreed.
 
 ## iOS constraints

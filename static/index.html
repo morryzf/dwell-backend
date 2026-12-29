@@ -2207,19 +2207,31 @@ html[data-theme="dark"] .composer {
   }
   /* 留言卡：书页的纸，四周一圈描金藤蔓的框（九宫格：四个角原样，只拉长中间那段双线），字放在框里的双线里面。 */
   .st-pop { --pop-ink: #4A3B33; --pop-gold: #B08A3E; --pop-frame: url('assets/book/note-frame-day.png'); --pop-paper: url('assets/book/paper-day.png');
-    position: fixed; z-index: 90; display: flex; align-items: center; gap: 10px; box-sizing: border-box;
-    min-width: 160px; min-height: 126px; max-width: min(330px, calc(100vw - 24px));
-    padding: 37px 42px; border-radius: 12px; color: var(--pop-ink); font-family: var(--serif); font-size: 15.5px; line-height: 1.6;
+    position: fixed; z-index: 90; display: flex; align-items: center; box-sizing: border-box;
+    min-width: 150px; min-height: 120px; max-width: min(320px, calc(100vw - 24px));
+    padding: 34px 40px; border-radius: 12px; color: var(--pop-ink); font-family: var(--serif); font-size: 15.5px; line-height: 1.6;
     background: var(--pop-paper) 0 0 / 300px auto;
-    border-style: solid; border-width: 0; border-image: var(--pop-frame) 189 228 fill / 63px 76px / 0 stretch;
+    border-style: solid; border-width: 0; border-image: var(--pop-frame) 179 210 fill / 60px 70px / 0 stretch;
     box-shadow: 0 8px 28px rgba(60, 40, 30, .18); opacity: 1; transform: scale(1);
     transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out); }
   .st-pop.off { opacity: 0; transform: scale(.94); }
   .st-pop.out { opacity: 0; transform: scale(.97); transition-duration: 120ms; }
   .st-pop p { margin: 0; flex: 1; white-space: pre-wrap; }
-  .st-pop button { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 12px;
-    color: var(--pop-ink); background: color-mix(in srgb, var(--pop-gold) 22%, transparent); transition: transform 140ms ease-out; }
-  .st-pop button:active { transform: scale(.94); }
+  /* 句首的语音图标：侧着的三道弧，点了念；念的时候三道弧轮流亮，等语音时整个慢慢闪。 */
+  .st-voice { display: inline-block; vertical-align: -.2em; width: 1.25em; height: 1.25em; margin: -.3em .3em -.3em -.15em;
+    padding: .3em .15em; box-sizing: content-box; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    transition: transform 140ms ease-out; }
+  .st-voice:active { transform: scale(.9); }
+  .st-voice svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .st-voice path, .st-voice circle { stroke: var(--pop-gold); stroke-width: 1.9; stroke-linecap: round; fill: none; }
+  .st-voice circle { fill: var(--pop-gold); stroke: none; }
+  .st-voice.playing .w1 { animation: st-wave 1.2s steps(1) infinite; }
+  .st-voice.playing .w2 { animation: st-wave 1.2s steps(1) infinite .4s; }
+  .st-voice.playing .w3 { animation: st-wave 1.2s steps(1) infinite .8s; }
+  .st-voice.loading svg { animation: st-wait 1s ease-in-out infinite; }
+  @keyframes st-wave { 0% { opacity: 1; } 66.6% { opacity: .25; } }
+  @keyframes st-wait { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .st-voice.playing path { animation: none; } }
   html[data-theme="dark"] .st-pop { --pop-ink: #EADFCE; --pop-gold: #C9A45A; --pop-frame: url('assets/book/note-frame-night.png');
     --pop-paper: url('assets/book/paper-night.png'); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
   @media (prefers-color-scheme: dark) {
@@ -13300,8 +13312,12 @@ function stNotePop(s, n, star) {
   stNotePopClose();
   if (again) return;
   const pop = stEl('div', 'st-pop off'); pop._n = n.index;
-  const play = stEl('button', '', '▶'); play.type = 'button'; play.setAttribute('aria-label', '听');
-  pop.append(stEl('p', '', n.note), play);
+  const play = stEl('span', 'st-voice'); play.setAttribute('role', 'button'); play.setAttribute('aria-label', '听');
+  play.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.6" cy="10" r="1.7"/>'
+    + '<path class="w1" d="M7.6 6.9a4.4 4.4 0 0 1 0 6.2"/><path class="w2" d="M10.3 4.3a8.1 8.1 0 0 1 0 11.4"/>'
+    + '<path class="w3" d="M13 1.8a11.8 11.8 0 0 1 0 16.4"/></svg>';
+  const text = stEl('p'); text.append(play, n.note);
+  pop.append(text);
   document.body.appendChild(pop);
   const r = star.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
   const left = Math.max(12, Math.min(window.innerWidth - 12 - w, r.left + r.width / 2 - w / 2));
@@ -13315,19 +13331,19 @@ function stNotePop(s, n, star) {
     e.stopPropagation();
     if (!stNoteAudio) {
       stNoteAudio = new Audio();
-      stNoteAudio.onended = stNoteAudio.onpause = () => { if (stPopEl) stPopEl.querySelector('button').textContent = '▶'; };
+      stNoteAudio.onended = stNoteAudio.onpause = () => { if (stPopEl) stPopEl.querySelector('.st-voice').classList.remove('playing', 'loading'); };
     }
     if (!stNoteAudio.paused) { stNoteAudio.pause(); return; }
     if (stPlayer.playing) stPlayerPause();
-    play.textContent = '…';
+    play.classList.add('loading');
     try {
       const url = await stNoteUrl(s.id, n.index);
       if (stPopEl !== pop) return;
       if (stNoteAudio.src !== url) stNoteAudio.src = url;
       stNoteAudio.currentTime = 0;
       await stNoteAudio.play();
-      play.textContent = '❚❚';
-    } catch (err) { play.textContent = '▶'; note0(err.message); }
+      play.classList.remove('loading'); play.classList.add('playing');
+    } catch (err) { play.classList.remove('loading', 'playing'); note0(err.message); }
   };
 }
 document.addEventListener('pointerdown', e => { if (stPopEl && !stPopEl.contains(e.target) && !e.target.closest('.st-star')) stNotePopClose(); });
