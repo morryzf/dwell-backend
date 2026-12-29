@@ -7,6 +7,7 @@
 // 历史怎么铺平、system 怎么拼，都由 Python 那边（app/agent_sdk_client.py）决定。
 
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 
@@ -66,6 +67,58 @@ function loadMcpServers() {
 }
 
 const MCP_SERVERS = loadMcpServers();
+
+// —— 环境里配的 MCP 先探一下 ——
+//
+// Claude Code 要等每个 MCP 都连上（或超时）才开始回复。淘宝那个 MCP 连的是她
+// 电脑上的 Edge，电脑一关，每句话都要白等到超时（实测 12–30 秒）。所以每轮先
+// 敲一下它的端口：敲不开这轮就不带它。只做 TCP 连接，不发 MCP 请求，不会在
+// 那边开出会话来。结果记一会儿，电脑开着时也不必每句都敲。
+const PROBE_TIMEOUT_MS = Math.max(200, Number(process.env.MCP_PROBE_TIMEOUT_MS || 1500));
+const PROBE_CACHE_MS = 30 * 1000;
+const probeCache = new Map();
+
+function probePort(url) {
+  let target;
+  try {
+    target = new URL(url);
+  } catch {
+    return Promise.resolve(false);
+  }
+  const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+  const host = target.hostname.replace(/^\[|\]$/g, "");
+  return new Promise((resolve) => {
+    const socket = connect({ host, port });
+    const done = (ok) => { socket.destroy(); resolve(ok); };
+    socket.setTimeout(PROBE_TIMEOUT_MS, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
+async function reachable(url) {
+  const hit = probeCache.get(url);
+  if (hit && Date.now() - hit.at < PROBE_CACHE_MS) return hit.ok;
+  const ok = await probePort(url);
+  probeCache.set(url, { ok, at: Date.now() });
+  return ok;
+}
+
+// 返回 [这轮带上的, 敲不开跳过的名字]。stdio 这类没有地址的照旧带上。
+async function liveMcpServers(servers) {
+  const entries = Object.entries(servers);
+  const checks = await Promise.all(entries.map(([, config]) => {
+    const url = typeof config?.url === "string" ? config.url : "";
+    return url ? reachable(url) : Promise.resolve(true);
+  }));
+  const live = {};
+  const skipped = [];
+  entries.forEach(([name, config], index) => {
+    if (checks[index]) live[name] = config;
+    else skipped.push(name);
+  });
+  return [live, skipped];
+}
 
 // Dwell 每轮可以带上自己的 MCP（家里的待办、日记、日历），由 Claude Code 回调
 // Dwell。只收远程的 http / sse：stdio 会在这台机器上起进程，不能让一个请求决定。
@@ -397,8 +450,12 @@ async function runChat(res, request) {
   if (resume) {
     options.resume = resume;
   }
-  // 同名时以这一轮带来的为准：通行证每轮都换。
-  const mcpServers = { ...MCP_SERVERS, ...requestMcpServers(request.mcp_servers) };
+  // 同名时以这一轮带来的为准：通行证每轮都换。Dwell 自己那个不用探：它就在这台机器上。
+  const fromRequest = requestMcpServers(request.mcp_servers);
+  const [liveConfigured, skipped] = await liveMcpServers(
+    Object.fromEntries(Object.entries(MCP_SERVERS).filter(([name]) => !(name in fromRequest))),
+  );
+  const mcpServers = { ...liveConfigured, ...fromRequest };
   if (Object.keys(mcpServers).length) {
     options.mcpServers = mcpServers;
   }
@@ -459,7 +516,7 @@ async function runChat(res, request) {
   }
 
   try {
-    await streamTurn(res, turnInput(prompt, images), options, includeThinking);
+    await streamTurn(res, turnInput(prompt, images), options, includeThinking, skipped);
   } catch (error) {
     if (timedOut) {
       throw new Error(`这一轮超过 ${Math.round(TURN_TIMEOUT_MS / 1000)} 秒没跑完，已中止`);
@@ -488,7 +545,7 @@ function turnInput(prompt, images) {
   })();
 }
 
-async function streamTurn(res, prompt, options, includeThinking) {
+async function streamTurn(res, prompt, options, includeThinking, skipped = []) {
   let sawResultUsage = false;
   let sentSession = "";
 
@@ -510,7 +567,8 @@ async function streamTurn(res, prompt, options, includeThinking) {
         type: "startup",
         ms: Date.now() - started,
         mcp: (Array.isArray(message.mcp_servers) ? message.mcp_servers : [])
-          .map((server) => ({ name: String(server?.name || ""), status: String(server?.status || "") })),
+          .map((server) => ({ name: String(server?.name || ""), status: String(server?.status || "") }))
+          .concat(skipped.map((name) => ({ name, status: "offline, skipped" }))),
       });
     }
     if (message.session_id) {

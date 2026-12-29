@@ -110,6 +110,7 @@ sudo systemctl daemon-reload
 
 | 现象 | 怎么办 |
 |---|---|
+| 电脑没开时回复会不会变慢 | 不会。桥接每轮先敲一下电脑的端口，敲不开这轮就不带淘宝，系统日志的 chat_reply 里写「taobao offline, skipped」。电脑开好后最多 30 秒就会重新带上 |
 | Cloudy 说浏览器连不上 | 电脑上那个 PowerShell 窗口是不是关了；ZeroTier 托盘图标是不是在线 |
 | 浏览器连接报 `Access is only allowed at …` | 在电脑那条命令后面加上 `--allowed-hosts <电脑IP>:8931` |
 | Cloudy 说「服务器上没装 alipay-bot」 | 第四步的 `ALIPAY_BOT_PATH` 没写，或者路径不对 |

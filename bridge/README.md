@@ -75,6 +75,7 @@ curl -s localhost:8787/health
 | `BUILTIN_TOOLS` | 空 | 给模型哪些内置工具。留空＝一件都不给；`preset`＝全套；或逗号分隔的名字 |
 | `MCP_SERVERS_JSON` | 空 | MCP 配置（内联 JSON） |
 | `MCP_SERVERS_FILE` | 空 | MCP 配置（文件路径），`MCP_SERVERS_JSON` 优先 |
+| `MCP_PROBE_TIMEOUT_MS` | `1500` | 每轮先敲一下上面配的 MCP 的端口，这么久敲不开就这轮不带它（结果记 30 秒）。Claude Code 要等每个 MCP 连上或超时才开始回复，电脑关着时淘宝那个会让每句白等十几到三十秒 |
 
 **`CLAUDE_CODE_OAUTH_TOKEN` 要在环境里。** 服务会把 `ANTHROPIC_API_KEY` 和
 `ANTHROPIC_AUTH_TOKEN` 从子进程环境里删掉——留着它们就会走 API 计费而不是订阅额度。
