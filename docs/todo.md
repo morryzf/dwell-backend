@@ -5,8 +5,6 @@ Morry 和 Claude 聊出来、还没做或还要再确认的事。做完的划掉
 
 ## 正在商量
 
-- 设置里加「服务器」一页（2026-12-28 做了，等 Morry 在服务器上装一次再试）：显示现在跑的提交、GitHub 上还有几个没部署，点「部署」让 systemd 的 dwell-deploy 单元跑 `./deploy.sh`（不在 Dwell 自己的进程里，重启 Dwell 不会把它停掉），日志存 data/deploy.log，部署中页面等 Dwell 重启回来再显示成没成功。只认登录的 cookie，AI 侧的令牌点不了。要在服务器上跑一次 `sudo deploy/install-deploy-button.sh`（装单元和两条 sudo 规则：启动这个单元、重启 dwell-bridge dwell）。部署的是服务器所在的分支（main）。
-
 - Skills（他按需打开的做法说明）：先做 Morry 自己写的纯文字 skill，第一批是「难过时怎么安慰她」「生气时怎么办」。（2026-11-20）
   - 以后再说：让 Cloudy 自己写、自己改 skill（改了要她确认，跟记忆一样）。
   - 以后再说：skill 带附件（长资料、表格）。目前看都是文字，先不做。
