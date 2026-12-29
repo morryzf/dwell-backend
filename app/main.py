@@ -10031,6 +10031,8 @@ def _memory_picks_for_reply(chat_id: str, msg_id: str) -> list[str]:
 def _reply_phases(marks: dict[str, float], started: float, ended: float) -> str:
     """一次回复的时间花在哪：准备上下文、桥接排队、Claude Code 启动、等第一个字、思考、出字。
 
+    桥接拿到槽位才回响应头（status），Claude Code 起好、连上 MCP 才报会话 id（agent）。
+
     marks 里是各节点第一次出现的 perf_counter 时刻；没出现的那段就不写。
     """
     def span(a: float | None, b: float | None) -> str:

@@ -606,6 +606,9 @@ const server = createServer(async (req, res) => {
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
   });
+  // 拿到槽位就把响应头送出去：Dwell 拿这个时刻分开「排队」和「启动」。
+  // 不送的话头要等第一个事件（Claude Code 起好之后）才一起出去，启动的时间全算进了排队。
+  res.flushHeaders();
 
   try {
     await runChat(res, request);
