@@ -50,7 +50,7 @@ extension View {
     func bookScheme() -> some View { modifier(BookScheme()) }
 }
 
-/// 页面自己的 body 里（还在 BookPage 外面）要书的颜色时用：`private var book = BookTone()`，`book.colors.dim`。
+/// 页面自己的 body 里（还在 BookPage 外面）要书的颜色时用：`var book = BookTone()`（别写 private，不然页面的初始化也跟着变成私有），`book.colors.dim`。
 struct BookTone: DynamicProperty {
     @AppStorage(ReadingSettingsSheet.appearanceKey) private var appearance = "system"
     @Environment(\.colorScheme) private var system

@@ -361,7 +361,7 @@ struct BedtimeStorySettings: View {
     @State private var pickBody = "tags"
     @State private var pickNote = "tags"
     @State private var dropping: StoryReading?
-    private var book = BookTone()
+    var book = BookTone()
 
     var body: some View {
         BookPage(title: story.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "This Story", subtitle: "This Story") {
