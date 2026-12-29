@@ -2174,11 +2174,22 @@ html[data-theme="dark"] .composer {
   .st-spot figcaption { font-size: 11.5px; line-height: 1.5; color: var(--dim); text-align: center; font-style: italic;
     letter-spacing: .02em; white-space: nowrap; margin-top: 2px; }
   /* 留言：句尾一颗星星，隔几秒原地跳一下转一圈；点开从星星长出一张半透明卡片 */
-  .st-star { display: inline-block; text-indent: 0; font-size: .8em; line-height: 1; padding: .2em .14em; margin: -.2em 0 -.2em .06em;
-    vertical-align: .1em; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  /* 星星是画的：描金的四角星，里面填首字方框那种粉（夜里是暗粉、亮一点的金），跟书上的金线一套。 */
+  .st-star { --st-gold: #B08A3E; --st-fill: #E9CFD6;
+    display: inline-block; text-indent: 0; font-size: 1em; line-height: 1; padding: .2em .12em; margin: -.2em 0 -.2em .04em;
+    vertical-align: -.02em; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
     transform-origin: 50% 58%; animation: st-star-hop 5.6s var(--ease-out) infinite; animation-delay: var(--d, 0s);
     transition: filter 200ms ease; }
   .st-star:active { filter: brightness(1.15); }
+  .st-star svg, .st-star-mark svg { display: block; width: 100%; height: 100%; }
+  .st-star svg { width: 1em; height: 1em; }
+  .st-star path, .st-star-mark path { fill: var(--st-fill); stroke: var(--st-gold); stroke-width: 1.4; stroke-linejoin: round; }
+  .st-star-mark { --st-gold: #B08A3E; --st-fill: #E9CFD6; display: inline-block; width: .95em; height: .95em;
+    vertical-align: -.1em; margin-right: .35em; }
+  html[data-theme="dark"] .st-star, html[data-theme="dark"] .st-star-mark { --st-gold: #C9A45A; --st-fill: #5A3F49; }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .st-star, html:not([data-theme="light"]) .st-star-mark { --st-gold: #C9A45A; --st-fill: #5A3F49; }
+  }
   .st-star.speaking { animation: st-star-glow 1.6s ease-in-out infinite; }
   @keyframes st-star-hop {
     0%, 84% { transform: translateY(0) rotate(0deg); }
@@ -2189,7 +2200,7 @@ html[data-theme="dark"] .composer {
   }
   @keyframes st-star-glow {
     0%, 100% { opacity: .7; filter: drop-shadow(0 0 0 transparent); }
-    50% { opacity: 1; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 80%, transparent)); }
+    50% { opacity: 1; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--st-gold) 80%, transparent)); }
   }
   @media (prefers-reduced-motion: reduce) {
     .st-star { animation: st-star-glow 5.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
@@ -13236,13 +13247,15 @@ function stSpots(s) {
 /* ---- 留言：故事写完他挑两三处句尾停下来说一两句 ---- */
 const ST_NOTE_ACTIVE = ['queued', 'writing'];
 const stNotesAloud = () => localStorage.getItem('stNotesAloud') !== '0';
+// 留言的星星：四角星，边是往里收的弧线。颜色在 CSS 里（.st-star path）。
+const ST_STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4C12.8 8.6 15.4 11.2 21.6 12C15.4 12.8 12.8 15.4 12 21.6C11.2 15.4 8.6 12.8 2.4 12C8.6 11.2 11.2 8.6 12 2.4Z"/></svg>';
 function stStars(s, read) {
   (s.notes || []).forEach((n, k) => {
     const p = read.children[n.para];
     const text = p && p.firstChild;
     if (!text || text.nodeType !== 3 || n.at > text.length) return;
     const tail = n.at < text.length ? text.splitText(n.at) : null;
-    const star = stEl('span', 'st-star', '✨');
+    const star = stEl('span', 'st-star'); star.innerHTML = ST_STAR_SVG;
     star.dataset.n = n.index; star.setAttribute('role', 'button'); star.setAttribute('aria-label', '留言');
     star.style.setProperty('--d', (k * 1.7) + 's');
     star.onclick = e => { e.stopPropagation(); stNotePop(s, n, star); };
@@ -13429,7 +13442,16 @@ async function stStoryMenu(id) {
     if (ST_NOTE_ACTIVE.includes(s.notes_status)) {
       stBody.appendChild(stEl('div', 'st-note', '在写'));
     } else {
-      if ((s.notes || []).length) stBody.appendChild(stEl('div', 'st-note', s.notes.map(n => '✨ ' + n.note).join('\n')));
+      if ((s.notes || []).length) {
+        const list = stEl('div', 'st-note');
+        s.notes.forEach(n => {
+          const line = stEl('div');
+          const mark = stEl('span', 'st-star-mark'); mark.innerHTML = ST_STAR_SVG;
+          line.append(mark, document.createTextNode(n.note));
+          list.appendChild(line);
+        });
+        stBody.appendChild(list);
+      }
       const row = stEl('div', 'st-actions'); row.style.marginTop = '10px';
       const again = stEl('button', '', (s.notes || []).length ? '重写留言' : '写留言'); again.type = 'button';
       again.onclick = async () => {

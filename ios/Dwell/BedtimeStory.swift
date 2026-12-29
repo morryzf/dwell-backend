@@ -543,7 +543,12 @@ struct BedtimeStorySettings: View {
         } else {
             if !story.notes.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(story.notes, id: \.index) { item in Text("✨ " + item.note) }
+                    ForEach(story.notes, id: \.index) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            NoteStarMark().alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                            Text(item.note)
+                        }
+                    }
                 }
                 .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
             } else if !story.notesError.isEmpty {
