@@ -1267,7 +1267,7 @@ final class StoryPageController: UIViewController {
             guard let number = value as? Int else { return }
             let rect = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil),
                                            in: container)
-            let star = BookStar(zh: zh, delay: Double(order) * 1.7)
+            let star = BookStar(zh: zh, dark: dark, delay: Double(order) * 1.7)
             order += 1
             star.center = CGPoint(x: rect.midX, y: rect.midY)
             star.speaking = number == speaking
@@ -1862,9 +1862,10 @@ final class BookStar: UIView {
     var onTap: (() -> Void)?
     var speaking = false { didSet { if speaking != oldValue { applySpeaking() } } }
 
-    private let label = UILabel()
+    private let label: StarGlyph
     private let delay: Double
-    static func size(_ zh: Bool) -> CGFloat { zh ? 15 : 14.5 }
+    private let dark: Bool
+    static func size(_ zh: Bool) -> CGFloat { zh ? 17 : 16.5 }
 
     /// 正文里给星星留的位置：一个透明的小方块（星星本身是盖在上面的 view，才能动）。
     static func mark(_ index: Int, zh: Bool, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
@@ -1880,12 +1881,11 @@ final class BookStar: UIView {
         return mark
     }
 
-    init(zh: Bool, delay: Double) {
+    init(zh: Bool, dark: Bool, delay: Double) {
         self.delay = delay
+        self.dark = dark
+        label = StarGlyph(side: Self.size(zh), dark: dark)
         super.init(frame: CGRect(x: 0, y: 0, width: 34, height: 34))
-        label.text = "✨"
-        label.font = .systemFont(ofSize: Self.size(zh) - 1)
-        label.textAlignment = .center
         label.frame = bounds
         label.isUserInteractionEnabled = false
         addSubview(label)
@@ -1947,7 +1947,7 @@ final class BookStar: UIView {
         label.layer.removeAnimation(forKey: "speak")
         layer.shadowOpacity = 0
         guard speaking else { return }
-        layer.shadowColor = UIColor(Theme.accent).cgColor
+        layer.shadowColor = BookStyle.gold(dark).cgColor
         layer.shadowRadius = 7
         layer.shadowOffset = .zero
         let pulse = CABasicAnimation(keyPath: "shadowOpacity")
@@ -1958,6 +1958,67 @@ final class BookStar: UIView {
         pulse.repeatCount = .infinity
         layer.shadowOpacity = 0.55
         layer.add(pulse, forKey: "speak")
+    }
+}
+
+/// 星星本身：描金的四角星（边是往里收的弧线），里面填首字方框那种粉；夜里是暗粉、亮一点的金。
+final class StarGlyph: UIView {
+    private let side: CGFloat
+    private let dark: Bool
+
+    init(side: CGFloat, dark: Bool) {
+        self.side = side
+        self.dark = dark
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 24×24 的格子里画，跟网页那颗是同一条路径。
+    static func path(in rect: CGRect) -> UIBezierPath {
+        let k = rect.width / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        let path = UIBezierPath()
+        path.move(to: p(12, 2.4))
+        path.addCurve(to: p(21.6, 12), controlPoint1: p(12.8, 8.6), controlPoint2: p(15.4, 11.2))
+        path.addCurve(to: p(12, 21.6), controlPoint1: p(15.4, 12.8), controlPoint2: p(12.8, 15.4))
+        path.addCurve(to: p(2.4, 12), controlPoint1: p(11.2, 15.4), controlPoint2: p(8.6, 12.8))
+        path.addCurve(to: p(12, 2.4), controlPoint1: p(8.6, 11.2), controlPoint2: p(11.2, 8.6))
+        path.close()
+        return path
+    }
+
+    override func draw(_ rect: CGRect) {
+        let box = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        let path = Self.path(in: box)
+        path.lineWidth = max(1, side / 24 * 1.4)
+        path.lineJoinStyle = .round
+        BookStyle.capFill(dark).setFill()
+        path.fill()
+        BookStyle.gold(dark).setStroke()
+        path.stroke()
+    }
+}
+
+/// 本篇设置里留言前面那颗：跟书里的同一颗星星，跟着 app 的明暗。
+struct NoteStarMark: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        Image(uiImage: UIGraphicsImageRenderer(size: CGSize(width: 15, height: 15)).image { _ in
+            let path = StarGlyph.path(in: CGRect(x: 0.75, y: 0.75, width: 13.5, height: 13.5))
+            path.lineWidth = 1
+            path.lineJoinStyle = .round
+            BookStyle.capFill(dark).setFill()
+            path.fill()
+            BookStyle.gold(dark).setStroke()
+            path.stroke()
+        })
     }
 }
 
