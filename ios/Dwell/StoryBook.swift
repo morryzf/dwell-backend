@@ -976,7 +976,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             self?.view.setNeedsLayout()
         }))
         sheet.overrideUserInterfaceStyle = traitCollection.userInterfaceStyle
-        sheet.view.backgroundColor = UIColor(Theme.background)
+        sheet.view.backgroundColor = BookStyle.paper(traitCollection.userInterfaceStyle == .dark)
         if let controller = sheet.sheetPresentationController {
             controller.detents = [.medium(), .large()]
             controller.prefersGrabberVisible = true
@@ -986,7 +986,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
 
     private func updateChrome() {
         let left = max(0, pages.count - 1 - current)
-        topBar.rootView = BookTopBar(remaining: left == 0 ? "最后一页" : "还剩 \(left) 页",
+        topBar.rootView = BookTopBar(remaining: left == 0 ? "Last page" : left == 1 ? "1 page left" : "\(left) pages left",
                                      onClose: { [weak self] in self?.onClose?() })
     }
 
@@ -1353,7 +1353,7 @@ final class StoryPageController: UIViewController {
             art.alpha = header.imageDimmed ? 0.55 : 1
             let ratio = image.size.width > 0 ? image.size.height / image.size.width : 0.4
             art.heightAnchor.constraint(equalToConstant: min(170, width * ratio)).isActive = true
-            art.accessibilityLabel = "版头"
+            art.accessibilityLabel = "Headpiece"
             stack.addArrangedSubview(art)
         }
         if !header.caption.isEmpty {
@@ -1523,7 +1523,7 @@ struct BookTopBar: View {
                         .background(BookGlass(shape: Circle()))
                 }
                 .buttonStyle(SoftPressStyle())
-                .accessibilityLabel("关闭")
+                .accessibilityLabel("Close")
             }
             .padding(.horizontal, 16)
         }
@@ -1554,7 +1554,7 @@ struct BookMenuButton: View {
                 .background(BookGlass(shape: Circle()))
         }
         .buttonStyle(SoftPressStyle())
-        .accessibilityLabel(open ? "收起菜单" : "菜单")
+        .accessibilityLabel(open ? "Close menu" : "Menu")
     }
 }
 
@@ -1569,12 +1569,12 @@ struct BookMenuRows: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            row("本篇设置", icon: "book.closed", action: onStory)
-            row("阅读设置", icon: "textformat.size", action: onReading)
+            row("This Story", icon: "book.closed", action: onStory)
+            row("Reading", icon: "textformat.size", action: onReading)
             // 两个随手按的：日 / 夜，屏幕常亮。
             HStack(spacing: 8) {
-                quick(dark ? "moon.fill" : "sun.max", on: false, label: dark ? "换成白天" : "换成夜里", action: onDark)
-                quick(awake ? "lightbulb.fill" : "lightbulb", on: awake, label: awake ? "关掉屏幕常亮" : "屏幕常亮", action: onAwake)
+                quick(dark ? "moon.fill" : "sun.max", on: false, label: dark ? "Day" : "Night", action: onDark)
+                quick(awake ? "lightbulb.fill" : "lightbulb", on: awake, label: awake ? "Let screen sleep" : "Keep screen on", action: onAwake)
             }
         }
     }
@@ -1626,64 +1626,57 @@ struct ReadingSettingsSheet: View {
     let zh: Bool
     let onChange: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
+
+    private static let glassNames = ["Off", "Faint", "Light", "Medium", "Heavy"]
+
     var body: some View {
+        let c = scheme.book
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("阅读设置")
-                    .font(.system(size: 20, design: .serif))
-                    .foregroundStyle(Theme.text)
-                    .padding(.bottom, 14)
-                label("英文字体")
-                Picker("英文字体", selection: $fontEn) {
-                    Text("Garamond").tag("garamond")
-                    Text("Iowan").tag("iowan")
-                    Text("Charter").tag("charter")
+                Text("Reading")
+                    .font(BookFont.title(28))
+                    .frame(maxWidth: .infinity)
+                BookDivider().padding(.top, 14).padding(.bottom, 22)
+                BookField(label: "English type") {
+                    BookChoices(options: [("garamond", "Garamond"), ("iowan", "Iowan"), ("charter", "Charter")],
+                                selected: fontEn) { fontEn = $0 }
                 }
-                .pickerStyle(.segmented)
-                label("中文字体")
-                Picker("中文字体", selection: $fontZh) {
-                    Text("宋体").tag("song")
-                    Text("楷体").tag("kai")
-                    Text("苹方").tag("pingfang")
+                BookField(label: "Chinese type") {
+                    BookChoices(options: [("song", "Song"), ("kai", "Kai"), ("pingfang", "PingFang")],
+                                selected: fontZh) { fontZh = $0 }
                 }
-                .pickerStyle(.segmented)
-                label("字号")
-                HStack(spacing: 12) {
-                    Text("A").font(.system(size: 13))
-                    Slider(value: Binding(get: { Double(size) }, set: { value in
-                        let step = Int(value.rounded())
-                        guard step != size else { return }
-                        size = step
-                        UserDefaults.standard.set(step, forKey: ReadingFont.sizeKey(zh))
-                        onChange()
-                    }), in: -3...5, step: 1)
-                    Text("A").font(.system(size: 20))
+                BookField(label: "Size") {
+                    HStack(spacing: 12) {
+                        Text("A").font(BookFont.body(14))
+                        Slider(value: Binding(get: { Double(size) }, set: { value in
+                            let step = Int(value.rounded())
+                            guard step != size else { return }
+                            size = step
+                            UserDefaults.standard.set(step, forKey: ReadingFont.sizeKey(zh))
+                            onChange()
+                        }), in: -3...5, step: 1)
+                        Text("A").font(BookFont.body(22))
+                    }
                 }
-                label("行距")
-                Picker("行距", selection: $spacing) {
-                    Text("紧凑").tag(0)
-                    Text("适中").tag(1)
-                    Text("宽松").tag(2)
+                BookField(label: "Line spacing") {
+                    BookChoices(options: [(0, "Tight"), (1, "Medium"), (2, "Loose")], selected: spacing) { spacing = $0 }
                 }
-                .pickerStyle(.segmented)
-                label("按钮")
-                Picker("按钮", selection: $glass) {
-                    ForEach(BookGlassLevel.options, id: \.0) { option in Text(option.1).tag(option.0) }
+                BookField(label: "Button glass") {
+                    BookPicker(options: BookGlassLevel.options.map { ($0.0, Self.glassNames[min($0.0, 4)]) },
+                               selected: glass) { glass = $0 }
                 }
-                .pickerStyle(.segmented)
-                Toggle("书脊阴影", isOn: $gutter).padding(.top, 18).padding(.bottom, 10)
-                Divider()
-                Toggle("四周阴影", isOn: $vignette).padding(.vertical, 10)
-                Divider()
-                Toggle("读到留言时念出来", isOn: $notesAloud).padding(.vertical, 10)
+                BookTickRow(title: "Gutter shadow", on: gutter) { gutter.toggle() }
+                BookTickRow(title: "Edge shadow", on: vignette) { vignette.toggle() }
+                BookTickRow(title: "Read marginalia aloud", on: notesAloud) { notesAloud.toggle() }
             }
-            .font(.system(size: 16))
-            .foregroundStyle(Theme.text)
-            .tint(Theme.accent)
-            .padding(.horizontal, 24)
-            .padding(.top, 26)
-            .padding(.bottom, 20)
+            .foregroundStyle(c.ink)
+            .tint(c.gold)
+            .padding(.horizontal, 30)
+            .padding(.top, 30)
+            .padding(.bottom, 24)
         }
+        .background(BookPaper().ignoresSafeArea())
         .onChange(of: gutter) { onChange() }
         .onChange(of: vignette) { onChange() }
         .onAppear { size = UserDefaults.standard.integer(forKey: ReadingFont.sizeKey(zh)) }
@@ -1695,14 +1688,6 @@ struct ReadingSettingsSheet: View {
     private func fontChanged() {
         size = UserDefaults.standard.integer(forKey: ReadingFont.sizeKey(zh))
         onChange()
-    }
-
-    private func label(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.dim)
-            .padding(.top, 16)
-            .padding(.bottom, 8)
     }
 }
 
@@ -1738,7 +1723,7 @@ struct ReadingBallOrb: View {
                 .contentShape(Circle())
         }
         .buttonStyle(SoftPressStyle())
-        .accessibilityLabel(model.expanded ? "收起朗读" : "朗读")
+        .accessibilityLabel(model.expanded ? "Hide player" : "Read aloud")
     }
 }
 
@@ -1777,7 +1762,7 @@ struct ReadingBallPanel: View {
                     .background(Circle().fill(Theme.text))
             }
             .buttonStyle(SoftPressStyle())
-            .accessibilityLabel(current && player.playing ? "暂停" : "朗读")
+            .accessibilityLabel(current && player.playing ? "Pause" : "Read aloud")
             VStack(alignment: .leading, spacing: 7) {
                 Text(lineText)
                     .font(.system(size: 12.5).monospacedDigit())
@@ -1805,11 +1790,11 @@ struct ReadingBallPanel: View {
     }
 
     private var lineText: String {
-        guard current, let story = model.story else { return "朗读" }
-        if player.loading && player.chunks == 0 { return "在念…" }
+        guard current, let story = model.story else { return "Read aloud" }
+        if player.loading && player.chunks == 0 { return "Reading…" }
         let count = story.paragraphs.count
-        if player.para >= 0 && count > 0 { return "读到第 \(player.para + 1) / \(count) 段" }
-        return player.chunks > 1 ? "第 \(player.index + 1) / \(player.chunks) 部分" : "朗读"
+        if player.para >= 0 && count > 0 { return "Paragraph \(player.para + 1) / \(count)" }
+        return player.chunks > 1 ? "Part \(player.index + 1) / \(player.chunks)" : "Read aloud"
     }
 }
 
@@ -1890,7 +1875,7 @@ final class BookStar: UIView {
         label.isUserInteractionEnabled = false
         addSubview(label)
         isAccessibilityElement = true
-        accessibilityLabel = "留言"
+        accessibilityLabel = "Marginalia"
         accessibilityTraits = .button
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
     }
@@ -2056,7 +2041,7 @@ struct NoteBubble: View {
                     .contentShape(Rectangle().inset(by: -8))
             }
             .buttonStyle(SoftPressStyle())
-            .accessibilityLabel(mine ? "停" : "听")
+            .accessibilityLabel(mine ? "Stop" : "Listen")
             Text(note.note)
                 .font(Font(BookStyle.body(zh).withSize(size) as CTFont))
                 .lineSpacing(3)

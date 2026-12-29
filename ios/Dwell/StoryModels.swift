@@ -5,25 +5,27 @@ import Foundation
 enum StoryText {
     /// 上下文板块，顺序跟网页一样。
     static let chips: [(key: String, name: String)] = [
-        ("voice", "指令"), ("summary", "摘要"), ("recent", "聊天记录"),
-        ("memory", "记忆卡"), ("book", "书房"), ("previous", "连载"),
+        ("voice", "Instructions"), ("summary", "Summary"), ("recent", "Chat log"),
+        ("memory", "Memory cards"), ("book", "Study"), ("previous", "Serial"),
     ]
-    static let languages: [(key: String, name: String)] = [("zh", "中文"), ("en", "English")]
-    static let tones: [(key: String, name: String)] = [("tags", "加语气"), ("soft", "只保持轻声"), ("none", "不加")]
+    static let languages: [(key: String, name: String)] = [("zh", "Chinese"), ("en", "English")]
+    static let tones: [(key: String, name: String)] = [("tags", "Expressive"), ("soft", "Soft"), ("none", "Plain")]
     static let efforts: [(key: String, name: String)] = [
         ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra"), ("max", "Max"),
     ]
-    static let status = ["queued": "排队中", "outlining": "正在构思", "writing": "正在写", "error": "没写成"]
-    static let artStage = ["shape": "外形", "proof": "试看稿", "final": "成稿"]
+    static let status = ["queued": "Queued", "outlining": "Outlining", "writing": "Writing", "error": "Didn't finish"]
+    static let artStage = ["shape": "shape", "proof": "proof", "final": "final"]
 
     static func chipName(_ key: String) -> String { chips.first { $0.key == key }?.name ?? key }
     static func language(_ key: String) -> String { languages.first { $0.key == key }?.name ?? key }
     static func effort(_ key: String) -> String { efforts.first { $0.key == key }?.name ?? (key.isEmpty ? "High" : key) }
+    static func tone(_ key: String) -> String { tones.first { $0.key == key }?.name ?? key }
 
     static func date(_ ts: Double) -> String {
         let d = Date(timeIntervalSince1970: ts)
         let c = HomeClock.calendar
-        return "\(c.component(.month, from: d))月\(c.component(.day, from: d))日"
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return months[c.component(.month, from: d) - 1] + " \(c.component(.day, from: d))"
     }
 }
 
@@ -177,13 +179,13 @@ struct Story: Identifiable, Equatable {
     /// 小物件画着的时候，书的第一页图下面那一行（跟版头的那行接在一起）。
     var spotsProgressText: String {
         switch spotsStatus {
-        case "queued": return "小物件排着队…"
-        case "picking": return "他在挑要画的小物件…"
+        case "queued": return "Specimens queued…"
+        case "picking": return "Choosing specimens…"
         case "drawing":
             if let now = spots.firstIndex(where: { $0.status == "drawing" }) {
-                return "他在画小物件 · \(spots[now].name)（\(now + 1) / \(spots.count)）"
+                return "Drawing specimens · \(spots[now].name) (\(now + 1) / \(spots.count))"
             }
-            return "他在画小物件…"
+            return "Drawing specimens…"
         default: return ""
         }
     }
@@ -390,7 +392,7 @@ struct StoryConfig {
         taggerReady = json["tagger_ready"] as? Bool ?? true
         take(lists: json)
         chats = (json["chats"] as? [[String: Any]] ?? []).map {
-            StoryChat(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "对话",
+            StoryChat(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "Chat",
                       archived: $0["archived"] as? Bool ?? false, modelID: $0["model_id"] as? String ?? "",
                       effort: $0["effort"] as? String ?? "")
         }

@@ -15,10 +15,10 @@ struct CapitalStyle: Codable, Equatable {
     var vine = false
 
     static let frames: [(String, String)] = [
-        ("pink", "粉底"), ("blue", "蓝底"), ("acanthus", "卷草"), ("panel", "衬底"), ("none", "无框"),
+        ("pink", "Pink"), ("blue", "Blue"), ("acanthus", "Acanthus"), ("panel", "Panel"), ("none", "None"),
     ]
-    static let letters: [(String, String)] = [("fell", "Fell"), ("gothic", "哥特")]
-    static let sizes: [(Int, String)] = [(2, "两行"), (3, "三行"), (4, "四行")]
+    static let letters: [(String, String)] = [("fell", "Fell"), ("gothic", "Gothic")]
+    static let sizes: [(Int, String)] = [(2, "2 lines"), (3, "3 lines"), (4, "4 lines")]
 }
 
 /// 每篇故事选的首字样式，存在 UserDefaults 里。书和本篇设置都看这一份，改了书马上重排。
@@ -286,21 +286,16 @@ struct CapitalPicker: View {
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .padding(.vertical, 6)
                 .accessibilityHidden(true)
-            row("底框") {
-                BedtimeChips(options: CapitalStyle.frames, selected: style.frame) { value in update { $0.frame = value } }
+            BookField(label: "Frame") {
+                BookPicker(options: CapitalStyle.frames, selected: style.frame) { value in update { $0.frame = value } }
             }
-            row("字") {
-                BedtimeChips(options: CapitalStyle.letters, selected: style.letter) { value in update { $0.letter = value } }
+            BookField(label: "Letter") {
+                BookChoices(options: CapitalStyle.letters, selected: style.letter) { value in update { $0.letter = value } }
             }
-            row("大小") {
-                BedtimeChips(options: CapitalStyle.sizes, selected: style.lines) { value in update { $0.lines = value } }
+            BookField(label: "Size") {
+                BookChoices(options: CapitalStyle.sizes, selected: style.lines) { value in update { $0.lines = value } }
             }
-            Toggle("藤蔓", isOn: Binding(get: { style.vine }, set: { on in update { $0.vine = on } }))
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.text)
-                .tint(Theme.send)
-                .padding(.horizontal, 4)
-                .padding(.top, 14)
+            BookTickRow(title: "Vine", on: style.vine) { update { $0.vine.toggle() } }
         }
     }
 
@@ -308,14 +303,6 @@ struct CapitalPicker: View {
         var style = styles.style(storyID)
         change(&style)
         styles.set(storyID, style)
-    }
-
-    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 13)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
-            content()
-        }
-        .padding(.top, 12)
     }
 }
 

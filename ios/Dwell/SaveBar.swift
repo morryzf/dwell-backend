@@ -14,6 +14,8 @@ struct SaveBar: ViewModifier {
     var closeIcon: String? = nil
     var closeAfterSave = false
     var saveTitle = "保存"
+    /// 睡前故事那几页用英文：离开时问的那句和按钮也换成英文。
+    var english = false
     let save: () async -> Bool
     var discard: () -> Void = {}
 
@@ -37,7 +39,9 @@ struct SaveBar: ViewModifier {
             .navigationBarBackButtonHidden(hideBack)
             .interactiveDismissDisabled(anyDirty)
             .toolbar { bar }
-            .confirmationDialog("还没保存", isPresented: $asking, titleVisibility: .visible) { askButtons }
+            .confirmationDialog(english ? "Unsaved changes" : "还没保存", isPresented: $asking, titleVisibility: .visible) {
+                askButtons
+            }
     }
 
     private func saveTapped() {
@@ -46,8 +50,8 @@ struct SaveBar: ViewModifier {
 
     @ViewBuilder private var askButtons: some View {
         Button(saveTitle) { Task { await saveAllThenClose() } }
-        Button("不保存", role: .destructive) { discard(); dismiss() }
-        Button("取消", role: .cancel) {}
+        Button(english ? "Discard" : "不保存", role: .destructive) { discard(); dismiss() }
+        Button(english ? "Cancel" : "取消", role: .cancel) {}
     }
 
     @ToolbarContentBuilder private var bar: some ToolbarContent {
@@ -125,9 +129,10 @@ extension View {
     }
 
     func saveBar(dirty: Bool, closeTitle: String? = nil, closeAfterSave: Bool = false, saveTitle: String = "保存",
+                 english: Bool = false,
                  save: @escaping () async -> Bool, discard: @escaping () -> Void = {}) -> some View {
         modifier(SaveBar(dirty: dirty, closeTitle: closeTitle, closeAfterSave: closeAfterSave,
-                         saveTitle: saveTitle, save: save, discard: discard))
+                         saveTitle: saveTitle, english: english, save: save, discard: discard))
     }
 }
 
