@@ -1,9 +1,82 @@
 import SwiftUI
 
-/// 默认设置：用哪间聊天、effort、听多久、上下文预算、语言、上下文；版头的稿数、模型、effort；
-/// 小物件开不开、看图改几轮、模型、effort；留言；朗读的音色和语气。
-/// 新纸条先照这一套填，箱子空了的时候也照它。改的先记在 draft 里，右上角「保存」一次存。
+/// 设置分成四章，默认设置、纸条都按这四章排：目录一页，点进去改一章。
+enum BedtimeChapter: Int, CaseIterable, Identifiable, Hashable {
+    case telling = 1, pictures, marginalia, reading
+
+    var id: Int { rawValue }
+    var numeral: String { ["I", "II", "III", "IV"][rawValue - 1] }
+    var title: String { ["The Telling", "Pictures", "Marginalia", "Reading Aloud"][rawValue - 1] }
+
+    /// 这一章管的那几项（默认设置里一章只存自己的这几项）。
+    var keys: [String] {
+        switch self {
+        case .telling: return ["chat_id", "effort", "minutes", "budget", "language", "context"]
+        case .pictures: return ["paint_rounds", "paint_provider_id", "paint_model_id", "paint_effort",
+                                "spots_on", "spot_rounds", "spot_provider_id", "spot_model_id", "spot_effort"]
+        case .marginalia: return ["notes_on"]
+        case .reading: return ["voice", "body_tone", "note_tone"]
+        }
+    }
+
+    /// 目录里章名下面那一行：现在选的是什么。aloud 只有默认设置有。
+    func summary(_ c: StoryConfig, aloud: Bool? = nil) -> String {
+        switch self {
+        case .telling:
+            return [BedtimeSettingsForm.chatName(c), c.effort.isEmpty ? "As chat" : StoryText.effort(c.effort),
+                    "\(c.minutes) min", StoryText.language(c.language)].joined(separator: " · ")
+        case .pictures:
+            return "Headpiece in \(c.paintRounds) drafts · specimens " + (c.spotsOn ? "on" : "off")
+        case .marginalia:
+            guard c.notesOn else { return "Not written" }
+            return aloud == true ? "Written · read aloud" : "Written"
+        case .reading:
+            return [BedtimeVoicePicker.voiceName(c.voice, voices: c.voices, follow: c.followVoiceName),
+                    StoryText.tone(c.bodyTone).lowercased() + " narration",
+                    StoryText.tone(c.noteTone).lowercased() + " marginalia"].joined(separator: " · ")
+        }
+    }
+}
+
+// MARK: - 默认设置：目录
+
+/// 默认设置：一页目录，四章。新纸条先照这一套填，箱子空了的时候也照它。
 struct BedtimeSettings: View {
+    @EnvironmentObject private var store: BedtimeStore
+    @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
+    @State private var open: BedtimeChapter?
+    @State private var failed = false
+
+    static func fields(of c: StoryConfig) -> [String: Any] {
+        c.settings.merging(["language": c.language, "context": c.context.json]) { a, _ in a }
+    }
+
+    var body: some View {
+        BookPage(title: "Defaults", ornament: .headband) {
+            if store.loaded {
+                ForEach(BedtimeChapter.allCases) { chapter in
+                    BookChapterRow(numeral: chapter.numeral, title: chapter.title,
+                                   summary: chapter.summary(store.config, aloud: notesAloud),
+                                   last: chapter == .reading) { open = chapter }
+                }
+            } else {
+                BookMeta(text: failed ? "Couldn't load" : "…")
+            }
+        }
+        .navigationDestination(item: $open) { chapter in
+            BedtimeSettingsChapter(chapter: chapter)
+                .toolbar(.hidden, for: .navigationBar)
+        }
+        .task {
+            await store.reload()
+            failed = !store.loaded
+        }
+    }
+}
+
+/// 默认设置的一章：改的先记在 draft 里，最下面 Save 只存这一章的那几项。
+struct BedtimeSettingsChapter: View {
+    let chapter: BedtimeChapter
     @EnvironmentObject private var store: BedtimeStore
     @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
     @State private var draft = StoryConfig()
@@ -14,60 +87,49 @@ struct BedtimeSettings: View {
     @State private var refresh = 0
     @State private var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])?
 
-    private static let keys = StoryConfig.settingKeys + ["language", "context"]
-
-    static func fields(of c: StoryConfig) -> [String: Any] {
-        c.settings.merging(["language": c.language, "context": c.context.json]) { a, _ in a }
-    }
-
-    /// 跟存着的不一样的那几项。
+    /// 这一章里跟存着的不一样的那几项。
     private var changes: [String: Any] {
-        let now = Self.fields(of: draft), saved = Self.fields(of: store.config)
+        let now = BedtimeSettings.fields(of: draft), saved = BedtimeSettings.fields(of: store.config)
         var out: [String: Any] = [:]
-        for key in Self.keys where !NSDictionary(dictionary: [key: now[key]!]).isEqual(to: [key: saved[key]!]) {
+        for key in chapter.keys where !NSDictionary(dictionary: [key: now[key]!]).isEqual(to: [key: saved[key]!]) {
             out[key] = now[key]
         }
         return out
     }
 
-    private var dirty: Bool { ready && (!changes.isEmpty || aloud != notesAloud) }
+    private var dirty: Bool { ready && (!changes.isEmpty || (chapter == .marginalia && aloud != notesAloud)) }
 
     var body: some View {
-        PageScaffold(title: "默认设置", subtitle: "") {
+        BookPage(title: chapter.title, subtitle: "Chapter \(chapter.numeral) of the Defaults") {
             if ready {
-                if let note {
-                    Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 8)
-                }
-                BedtimeSettingsForm(draft: $draft, budgetText: $budgetText, refresh: refresh, aloud: $aloud,
-                                    studio: studio)
-            } else {
-                Text(note ?? "…").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.top, 20)
+                if let note { BookMeta(text: note, warn: true).padding(.bottom, 14) }
+                BedtimeSettingsForm(chapter: chapter, draft: $draft, budgetText: $budgetText, refresh: refresh,
+                                    aloud: $aloud, studio: studio)
             }
         }
-        .saveBar(dirty: dirty, save: saveAll, discard: {})
+        .saveBar(dirty: dirty, saveTitle: "Save", english: true, save: save)
         .task {
-            await store.reload()
+            guard !ready else { return }
             store.config.context = store.config.tidied(store.config.context)
             draft = store.config
             aloud = notesAloud
             budgetText = String(store.config.budget)
             ready = store.loaded
-            if !ready { note = "没打开" }
-            studio = try? await StoryAPI.studio()
+            if chapter == .pictures { studio = try? await StoryAPI.studio() }
         }
     }
 
-    private func saveAll() async -> Bool {
+    private func save() async -> Bool {
         let patch = changes
         if draft.context["book"] && draft.context.bookID.isEmpty {
-            note = "开了「书房」就要选一本书"
+            note = "Pick a book for the Study"
             return false
         }
         do {
             if !patch.isEmpty {
                 store.config = try await StoryAPI.saveSettings(patch)
             }
-            notesAloud = aloud
+            if chapter == .marginalia { notesAloud = aloud }
             draft = store.config
             budgetText = String(store.config.budget)
             note = nil
@@ -80,200 +142,158 @@ struct BedtimeSettings: View {
     }
 }
 
-/// 一整套设置的表：默认设置页和纸条共用。值在 draft 里，改了记回 draft；列表（聊天、模型、音色）也在 draft 里。
-/// aloud 给了才有「读到时念出来」（存在这台设备上，只在默认设置里）；studio 给了版头下面写画室装没装好。
+// MARK: - 一章的表
+
+/// 一章的表：默认设置和纸条共用。值在 draft 里，改了记回 draft；列表（聊天、模型、音色）也在 draft 里。
+/// aloud 给了才有「Read aloud」（存在这台设备上，只在默认设置里）；studio 给了 Headpiece 下面写画室装没装好。
 /// text 是纸条上写的字，算上下文要用。
 struct BedtimeSettingsForm: View {
+    let chapter: BedtimeChapter
     @Binding var draft: StoryConfig
     @Binding var budgetText: String
     var refresh = 0
     var aloud: Binding<Bool>? = nil
     var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])? = nil
     var text = ""
-    @FocusState private var budgetFocused: Bool
+    @Environment(\.colorScheme) private var scheme
 
     private var cfg: StoryConfig { draft }
 
     var body: some View {
-        content
+        switch chapter {
+        case .telling: telling
+        case .pictures: pictures
+        case .marginalia: marginalia
+        case .reading:
+            BedtimeVoicePicker(voices: cfg.voices, followName: cfg.followVoiceName, tagsSupported: cfg.tagsSupported,
+                               taggerReady: cfg.taggerReady, voice: $draft.voice, bodyTone: $draft.bodyTone,
+                               noteTone: $draft.noteTone)
+        }
     }
 
-    @ViewBuilder private var content: some View {
-        PageSection(text: "聊天")
-        Menu {
-            let current = cfg.chats.first { $0.id == cfg.currentChatID }
-            Button("当前聊天" + (current.map { " · " + $0.name } ?? "")) { setChat("") }
-            ForEach(cfg.chats) { chat in
-                Button(chat.name + (chat.archived ? "（已归档）" : "")) { setChat(chat.id) }
+    // MARK: I. The Telling
+
+    @ViewBuilder private var telling: some View {
+        BookField(label: "Chat") {
+            BookMenu(value: Self.chatName(cfg)) {
+                let current = cfg.chats.first { $0.id == cfg.currentChatID }
+                Button("Current chat" + (current.map { " · " + $0.name } ?? "")) { setChat("") }
+                ForEach(cfg.chats) { chat in
+                    Button(chat.name + (chat.archived ? " (archived)" : "")) { setChat(chat.id) }
+                }
             }
-        } label: {
-            selectLabel(chatLabel)
-        }
-        if let chat = cfg.storyChat {
-            Text((chat.modelID.isEmpty ? "还没选模型" : chat.modelID) + " · " + StoryText.effort(cfg.effort.isEmpty ? chat.effort : cfg.effort))
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 4)
-                .padding(.top, 8)
-        }
-
-        PageSection(text: "Effort")
-        BedtimeChips(options: [("", "跟着聊天" + (cfg.storyChat.map { "（\(StoryText.effort($0.effort))）" } ?? ""))]
-                        + StoryText.efforts.map { ($0.key, $0.name) },
-                     selected: cfg.effort) { id in draft.effort = id }
-
-        PageSection(text: "听多久")
-        BedtimeChips(options: minuteChoices.map { ($0, "\($0) 分钟") }, selected: cfg.minutes) { m in
-            draft.minutes = m
-        }
-        Text(lengthText)
-            .font(.system(size: 12.5).monospacedDigit())
-            .foregroundStyle(Theme.dim)
-            .padding(.horizontal, 4)
-            .padding(.top, 8)
-
-        PageSection(text: "上下文预算")
-        PageRow {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("每篇上限").foregroundStyle(Theme.text)
-                Text("\(cfg.budgetRange.first ?? 0)–\(cfg.budgetRange.last ?? 0) tokens")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim)
+            if let chat = cfg.storyChat {
+                BookMeta(text: (chat.modelID.isEmpty ? "no model yet" : chat.modelID) + " · "
+                         + StoryText.effort(cfg.effort.isEmpty ? chat.effort : cfg.effort))
             }
+        }
+        BookField(label: "Effort") {
+            BookPicker(options: [("", "As chat")] + StoryText.efforts.map { ($0.key, $0.name) }, selected: cfg.effort,
+                       note: cfg.effort.isEmpty ? cfg.storyChat.map { "(\(StoryText.effort($0.effort)))" } ?? "" : "") {
+                draft.effort = $0
+            }
+        }
+        BookField(label: "Length") {
+            BookPicker(options: minuteChoices.map { ($0, "\($0) minutes") }, selected: cfg.minutes) { draft.minutes = $0 }
+            BookMeta(text: lengthText)
+        }
+        BookField(label: "Language") {
+            BookChoices(options: StoryText.languages.map { ($0.key, $0.name) }, selected: cfg.language) {
+                draft.language = $0
+            }
+        }
+        BookField(label: "Context") {
+            budgetRow
+            BedtimeContextPicker(context: $draft.context, language: cfg.language, text: text, refresh: refresh,
+                                 budget: draft.budget, chatID: draft.chatID, minutes: draft.minutes)
+        }
+    }
+
+    private var budgetRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Budget").font(BookFont.body(17.5))
             Spacer()
             TextField("", text: $budgetText)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
-                .font(.system(size: 15).monospacedDigit())
-                .frame(width: 100)
-                .focused($budgetFocused)
+                .font(BookFont.body(17.5).monospacedDigit())
+                .fixedSize()
+                .padding(.horizontal, 4)
+                .penUnderline(gap: 5)
                 .onChange(of: budgetText) { _, text in
                     if let value = Int(text.filter(\.isNumber)) { draft.budget = value }
                 }
+            Text("tokens").font(BookFont.italic(14.5)).foregroundStyle(scheme.book.meta)
         }
-
-        PageSection(text: "语言")
-        BedtimeChips(options: StoryText.languages.map { ($0.key, $0.name) }, selected: cfg.language) { lang in
-            draft.language = lang
-        }
-
-        PageSection(text: "上下文")
-        BedtimeContextPicker(context: $draft.context, language: cfg.language, text: text, refresh: refresh,
-                             budget: draft.budget, chatID: draft.chatID, minutes: draft.minutes)
-
-        headpieceGroup
-        spotGroup
-        voiceGroup
+        .padding(.vertical, 6)
     }
 
-    @ViewBuilder private var headpieceGroup: some View {
-        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
-        Text("版头")
-            .font(.system(size: 20, weight: .regular, design: .serif))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 4)
-            .padding(.top, 18)
+    // MARK: II. Pictures
+
+    @ViewBuilder private var pictures: some View {
+        BookHeading(text: "Headpiece", top: 0)
         if let studio {
             if studio.ready {
-                Text("画室装好了" + (studio.fast ? "" : " · 没有 C 滤镜") + (studio.spots ? "" : " · 没有 specimen"))
-                    .font(.system(size: 13)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.top, 4)
+                BookMeta(text: "Studio ready" + (studio.fast ? "" : " · no C filter") + (studio.spots ? "" : " · no specimen"))
+                    .padding(.bottom, 16)
             } else {
-                Text("画室没装好，缺：\n" + studio.missing.map { "· " + $0 }.joined(separator: "\n"))
-                    .font(.system(size: 13)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.top, 4)
+                BookMeta(text: "Studio missing: " + studio.missing.joined(separator: ", "), warn: true)
+                    .padding(.bottom, 16)
             }
         }
+        BookField(label: "Drafts") {
+            let low = cfg.paintRoundsRange.first ?? 3, high = cfg.paintRoundsRange.last ?? 6
+            BookPicker(options: Array(low...max(low, high)).map { ($0, "\($0) drafts") }, selected: cfg.paintRounds) {
+                draft.paintRounds = $0
+            }
+            BookMeta(text: cfg.paintRounds <= 3 ? "shape → proof → final" : "shape → proof ×\(cfg.paintRounds - 2) → final")
+        }
+        modelFields("paint", modelID: cfg.paintModelID, effort: cfg.paintEffort)
 
-        PageSection(text: "稿数")
-        let low = cfg.paintRoundsRange.first ?? 3, high = cfg.paintRoundsRange.last ?? 6
-        BedtimeChips(options: Array(low...max(low, high)).map { ($0, "\($0) 稿") }, selected: cfg.paintRounds) { n in
-            draft.paintRounds = n
+        BookHeading(text: "Specimens")
+        BookTickRow(title: "Draw when written", on: cfg.spotsOn) { draft.spotsOn.toggle() }
+            .padding(.bottom, 16)
+        BookField(label: "Revisions") {
+            let low = cfg.spotRoundsRange.first ?? 0, high = cfg.spotRoundsRange.last ?? 3
+            BookPicker(options: Array(low...max(low, high)).map { ($0, $0 == 0 ? "None" : $0 == 1 ? "1 round" : "\($0) rounds") },
+                       selected: cfg.spotRounds) { draft.spotRounds = $0 }
         }
-        Text(cfg.paintRounds <= 3 ? "外形 → 试看稿 → 成稿" : "外形 → 试看稿 ×\(cfg.paintRounds - 2) → 成稿")
-            .font(.system(size: 12.5))
-            .foregroundStyle(Theme.dim)
-            .padding(.horizontal, 4)
-            .padding(.top, 8)
-
-        PageSection(text: "模型")
-        modelPicker("paint", modelID: cfg.paintModelID, effort: cfg.paintEffort)
-    }
-
-    @ViewBuilder private var spotGroup: some View {
-        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
-        Text("小物件")
-            .font(.system(size: 20, weight: .regular, design: .serif))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 4)
-            .padding(.top, 18)
-        PageGroup {
-            PageRow {
-                Toggle("写完就画", isOn: $draft.spotsOn)
-                .tint(Theme.send)
-                .foregroundStyle(Theme.text)
-            }
-        }
-        .padding(.top, 12)
-        PageSection(text: "看图改几轮")
-        let low = cfg.spotRoundsRange.first ?? 0, high = cfg.spotRoundsRange.last ?? 3
-        BedtimeChips(options: Array(low...max(low, high)).map { ($0, $0 == 0 ? "不改" : "\($0) 轮") },
-                     selected: cfg.spotRounds) { n in draft.spotRounds = n }
-        PageSection(text: "模型")
-        modelPicker("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
-        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
-        Text("留言")
-            .font(.system(size: 20, weight: .regular, design: .serif))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 4)
-            .padding(.top, 18)
-        PageGroup {
-            PageRow {
-                Toggle("写完就写留言", isOn: $draft.notesOn)
-                .tint(Theme.send)
-                .foregroundStyle(Theme.text)
-            }
-            if let aloud {
-                PageRow {
-                    Toggle("读到时念出来", isOn: aloud)
-                        .tint(Theme.send)
-                        .foregroundStyle(Theme.text)
-                }
-            }
-        }
-        .padding(.top, 12)
+        modelFields("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
     }
 
     /// 画版头 / 小物件各自的模型和 effort；空着是跟写故事一样。prefix 是 paint 或 spot。
-    @ViewBuilder private func modelPicker(_ prefix: String, modelID: String, effort: String) -> some View {
-        let same = "跟写故事一样" + (cfg.storyChat.map { $0.modelID.isEmpty ? "" : "（\($0.modelID)）" } ?? "")
-        Menu {
-            Button(same) { setModel(prefix, provider: "", model: "") }
-            ForEach(providers, id: \.self) { provider in
-                Section(cfg.models.first { $0.providerID == provider }?.providerName ?? "") {
-                    ForEach(cfg.models.filter { $0.providerID == provider }) { model in
-                        Button(model.modelID) { setModel(prefix, provider: model.providerID, model: model.modelID) }
+    @ViewBuilder private func modelFields(_ prefix: String, modelID: String, effort: String) -> some View {
+        let same = "As story"
+        let storyModel = cfg.storyChat.map { $0.modelID.isEmpty ? "" : "(\($0.modelID))" } ?? ""
+        BookField(label: "Model") {
+            BookMenu(value: modelID.isEmpty ? same : modelID, note: modelID.isEmpty ? storyModel : "") {
+                Button(same + (storyModel.isEmpty ? "" : " " + storyModel)) { setModel(prefix, provider: "", model: "") }
+                ForEach(providers, id: \.self) { provider in
+                    Section(cfg.models.first { $0.providerID == provider }?.providerName ?? "") {
+                        ForEach(cfg.models.filter { $0.providerID == provider }) { model in
+                            Button(model.modelID) { setModel(prefix, provider: model.providerID, model: model.modelID) }
+                        }
                     }
                 }
             }
-        } label: {
-            selectLabel(modelID.isEmpty ? same : modelID)
         }
-        BedtimeChips(options: [("", "跟着写故事的")] + StoryText.efforts.map { ($0.key, $0.name) },
-                     selected: effort) { id in
-            if prefix == "paint" { draft.paintEffort = id } else { draft.spotEffort = id }
+        BookField(label: "Effort") {
+            BookPicker(options: [("", same)] + StoryText.efforts.map { ($0.key, $0.name) }, selected: effort) { id in
+                if prefix == "paint" { draft.paintEffort = id } else { draft.spotEffort = id }
+            }
         }
-            .padding(.top, 10)
     }
 
-    @ViewBuilder private var voiceGroup: some View {
-        Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
-        Text("朗读")
-            .font(.system(size: 20, weight: .regular, design: .serif))
-            .foregroundStyle(Theme.text)
-            .padding(.horizontal, 4)
-            .padding(.top, 18)
-        BedtimeVoicePicker(voices: cfg.voices, followName: cfg.followVoiceName, tagsSupported: cfg.tagsSupported,
-                           taggerReady: cfg.taggerReady, voice: $draft.voice, bodyTone: $draft.bodyTone,
-                           noteTone: $draft.noteTone)
+    // MARK: III. Marginalia
+
+    @ViewBuilder private var marginalia: some View {
+        BookTickRow(title: "Write when done", on: cfg.notesOn) { draft.notesOn.toggle() }
+        if let aloud {
+            BookTickRow(title: "Read aloud", on: aloud.wrappedValue) { aloud.wrappedValue.toggle() }
+        }
     }
+
+    // MARK: 小工具
 
     private var minuteChoices: [Int] {
         var out = [10, 15, 20, 25, 30]
@@ -287,31 +307,16 @@ struct BedtimeSettingsForm: View {
         return seen
     }
 
-    private var chatLabel: String {
-        if cfg.chatID.isEmpty {
-            let current = cfg.chats.first { $0.id == cfg.currentChatID }
-            return "当前聊天" + (current.map { " · " + $0.name } ?? "")
-        }
-        return cfg.chats.first { $0.id == cfg.chatID }?.name ?? "已删掉的聊天"
+    static func chatName(_ c: StoryConfig) -> String {
+        if c.chatID.isEmpty { return "Current chat" }
+        return c.chats.first { $0.id == c.chatID }?.name ?? "Deleted chat"
     }
 
     private var lengthText: String {
         let m = Double(cfg.minutes)
         let zh = Int(((cfg.pace["zh"] ?? 200) * m / 100).rounded()) * 100
         let en = Int(((cfg.pace["en"] ?? 133) * m / 100).rounded()) * 100
-        return "中文约 \(zh) 字 · English about \(en) words"
-    }
-
-    private func selectLabel(_ text: String) -> some View {
-        HStack {
-            Text(text).foregroundStyle(Theme.text).lineLimit(1)
-            Spacer()
-            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
-        }
-        .font(.system(size: 15))
-        .padding(.horizontal, 15)
-        .padding(.vertical, 13)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
+        return "about \(zh.formatted()) Chinese characters · \(en.formatted()) English words"
     }
 
     private func setChat(_ id: String) {
@@ -325,8 +330,10 @@ struct BedtimeSettingsForm: View {
     }
 }
 
+// MARK: - 朗读
+
 /// 朗读：音色（跟着语音服务，或音色库里固定一个）、正文和留言各加哪档语气。
-/// 默认设置、纸条、本篇设置里「再念一份」都用它。
+/// 默认设置、纸条、本篇设置里「Read another」都用它。
 struct BedtimeVoicePicker: View {
     let voices: [StoryVoice]
     let followName: String
@@ -336,46 +343,153 @@ struct BedtimeVoicePicker: View {
     @Binding var bodyTone: String
     @Binding var noteTone: String
 
-    var body: some View {
-        PageSection(text: "音色")
-        Menu {
-            Button(followLabel) { voice = "" }
-            ForEach(voices) { item in
-                Button(item.name) { voice = item.id }
-            }
-        } label: {
-            HStack {
-                Text(voiceLabel).foregroundStyle(Theme.text).lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
-            }
-            .font(.system(size: 15))
-            .padding(.horizontal, 15)
-            .padding(.vertical, 13)
-            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
-        }
-        tone("正文语气", $bodyTone)
-        tone("留言语气", $noteTone)
+    static func voiceName(_ voice: String, voices: [StoryVoice], follow: String) -> String {
+        if voice.isEmpty { return follow.isEmpty ? "Voice service" : follow }
+        return voices.first { $0.id == voice }?.name ?? "Missing voice"
     }
 
-    private var followLabel: String { "跟着语音服务" + (followName.isEmpty ? "" : "（\(followName)）") }
-
-    private var voiceLabel: String {
-        if voice.isEmpty { return followLabel }
-        return voices.first { $0.id == voice }?.name ?? "已不在音色库里"
+    var body: some View {
+        BookField(label: "Voice") {
+            BookMenu(value: voice.isEmpty ? "As voice service" : Self.voiceName(voice, voices: voices, follow: followName),
+                     note: voice.isEmpty && !followName.isEmpty ? "(\(followName))" : "") {
+                Button("As voice service" + (followName.isEmpty ? "" : " (\(followName))")) { voice = "" }
+                ForEach(voices) { item in
+                    Button(item.name) { voice = item.id }
+                }
+            }
+        }
+        tone("Narration", $bodyTone)
+        tone("Marginalia", $noteTone)
     }
 
     @ViewBuilder private func tone(_ title: String, _ value: Binding<String>) -> some View {
-        PageSection(text: title)
-        BedtimeChips(options: StoryText.tones.map { ($0.key, $0.name) }, selected: value.wrappedValue) { value.wrappedValue = $0 }
-        let hint = !tagsSupported ? "语音模型不认标签，原文照念"
-            : value.wrappedValue == "tags" && !taggerReady ? "没选加语气的小模型，按只保持轻声念" : ""
-        if !hint.isEmpty {
-            Text(hint)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 4)
+        BookField(label: title) {
+            BookChoices(options: StoryText.tones.map { ($0.key, $0.name) }, selected: value.wrappedValue) {
+                value.wrappedValue = $0
+            }
+            let hint = !tagsSupported ? "voice model ignores tags · read as written"
+                : value.wrappedValue == "tags" && !taggerReady ? "no tagger model · read softly" : ""
+            if !hint.isEmpty { BookMeta(text: hint) }
+        }
+    }
+}
+
+// MARK: - 上下文
+
+/// 带哪些上下文：每块一行，右边大约多少 tokens，带上的最右一个钢笔勾；指令一条一行缩进一级；
+/// 书房勾上要挑一本书；最下面一道线，写合计。
+struct BedtimeContextPicker: View {
+    @Binding var context: StoryContext
+    let language: String
+    var text = ""
+    /// 预算或聊天换了，外面改这个数让它重算。
+    var refresh = 0
+    /// 设置页还没存的预算和聊天，带去一起算。
+    var budget: Int? = nil
+    var chatID: String? = nil
+    var minutes: Int? = nil
+    @EnvironmentObject private var store: BedtimeStore
+    @Environment(\.colorScheme) private var scheme
+    @State private var preview: StoryPreview?
+    @State private var lastPicked: [String] = []
+
+    private var instructions: [StoryInstruction] { store.config.instructions }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(StoryText.chips, id: \.key) { chip in
+                BookTickRow(title: chip.name, detail: valueText(chip.key), on: context[chip.key]) {
+                    set(chip.key, !context[chip.key])
+                }
+                if chip.key == "voice" { instructionRows }
+                if chip.key == "book" && context["book"] { bookPicker }
+            }
+            PenLine().padding(.top, 8)
+            Text(totalText)
+                .font(BookFont.italic(14.5).monospacedDigit())
+                .foregroundStyle(preview?.ok == false ? scheme.book.warn : scheme.book.meta)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, 8)
         }
+        .task(id: previewKey) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text,
+                                                       budget: budget, chatID: chatID, minutes: minutes) {
+                preview = fresh
+            }
+        }
+        .onAppear {
+            lastPicked = picked()
+            if lastPicked.isEmpty { lastPicked = valid(store.config.chatInstructionIDs) }
+            if context["voice"] && picked().isEmpty { context["voice"] = false }
+        }
+    }
+
+    private var previewKey: String {
+        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")|\(minutes ?? 0)"
+    }
+
+    @ViewBuilder private var instructionRows: some View {
+        if instructions.isEmpty {
+            BookMeta(text: "no instructions yet").padding(.leading, 18).padding(.bottom, 6)
+        }
+        ForEach(instructions) { item in
+            BookTickRow(title: item.name, on: context["voice"] && picked().contains(item.id), child: true) { flip(item.id) }
+        }
+    }
+
+    private var bookPicker: some View {
+        let book = store.config.books.first { $0.id == context.bookID }
+        return BookMenu(value: book.map { "《\($0.title)》" } ?? (store.config.books.isEmpty ? "No books in the Study" : "Pick a book")) {
+            ForEach(store.config.books) { book in
+                Button("《\(book.title)》" + (book.author.isEmpty ? "" : " " + book.author)) { context.bookID = book.id }
+            }
+        }
+        .padding(.leading, 18)
+        .padding(.bottom, 8)
+    }
+
+    private func valid(_ ids: [String]) -> [String] {
+        instructions.map(\.id).filter { ids.contains($0) }
+    }
+
+    private func picked() -> [String] {
+        valid(context.instructionIDs ?? store.config.chatInstructionIDs)
+    }
+
+    private func set(_ key: String, _ on: Bool) {
+        if key == "voice" {
+            if on {
+                if lastPicked.isEmpty { lastPicked = instructions.map(\.id) }
+                context.instructionIDs = lastPicked
+                context["voice"] = !lastPicked.isEmpty
+            } else {
+                context["voice"] = false
+            }
+            return
+        }
+        context[key] = on
+    }
+
+    private func flip(_ id: String) {
+        let now = context["voice"] ? picked() : []
+        let next = now.contains(id) ? now.filter { $0 != id } : valid(now + [id])
+        context.instructionIDs = next
+        context["voice"] = !next.isEmpty
+        if !next.isEmpty { lastPicked = next }
+    }
+
+    private func valueText(_ key: String) -> String {
+        guard context[key], let preview, let n = preview.parts[key] else { return "" }
+        var out = "≈ " + n.formatted()
+        if key == "recent" && preview.recentTotal > 0 { out += " · \(preview.recentKept)/\(preview.recentTotal)" }
+        return out
+    }
+
+    private var totalText: String {
+        guard let preview else { return " " }
+        if !preview.ok { return preview.detail.isEmpty ? "can't estimate" : preview.detail }
+        return "≈ \(preview.total.formatted()) of \(preview.budget.formatted()) tokens"
     }
 }

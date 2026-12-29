@@ -57,32 +57,6 @@ struct BedtimePage: View {
 
 // MARK: - 共用的小东西
 
-/// 网页的 .chip：一排可以选一个的小胶囊。
-struct BedtimeChips<ID: Hashable>: View {
-    /// （值, 显示的字）
-    let options: [(ID, String)]
-    let selected: ID
-    let pick: (ID) -> Void
-
-    var body: some View {
-        FlowLayout(spacing: 8) {
-            ForEach(options.indices, id: \.self) { i in
-                let on = options[i].0 == selected
-                Button { pick(options[i].0) } label: {
-                    Text(options[i].1)
-                        .font(.system(size: 14))
-                        .foregroundStyle(on ? Theme.background : Theme.text)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(on ? Theme.text : Theme.bubble))
-                        .overlay(Capsule().stroke(on ? .clear : Theme.bubbleBorder, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-}
-
 /// 网页的 .st-actions 按钮：整行宽的圆角块。
 struct BedtimeButton: View {
     enum Kind { case primary, plain, danger }
@@ -142,7 +116,7 @@ struct BedtimeCornerButton: View {
                 .frame(width: 40, height: 40)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("设置")
+        .accessibilityLabel("Defaults")
     }
 }
 
@@ -157,13 +131,13 @@ struct BedtimeShelf: View {
     @State private var note: String?
 
     var body: some View {
-        PageScaffold(title: "睡前故事",
-                     subtitle: home.slips > 0 ? "投稿箱里还有 \(home.slips) 张" : "投稿箱空了，他会自己挑") {
+        PageScaffold(title: "Bedtime",
+                     subtitle: home.slips > 0 ? (home.slips == 1 ? "1 slip in the box" : "\(home.slips) slips in the box") : "Box empty · his own pick") {
             BedtimeCornerButton { path.append(.settings) }
         } content: {
             tellButton.padding(.top, 14)
             if home.active == nil, let next = home.nextSlip {
-                Text("下一张：" + next.text)
+                Text("Next: " + next.text)
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.dim)
                     .lineLimit(2)
@@ -174,13 +148,13 @@ struct BedtimeShelf: View {
                 Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 8)
             }
 
-            PageSection(text: "投稿箱")
+            PageSection(text: "Slip Box")
             PageGroup {
                 Button { path.append(.box) } label: {
                     PageRow {
-                        Text("投稿箱").foregroundStyle(Theme.text)
+                        Text("Slip Box").foregroundStyle(Theme.text)
                         Spacer()
-                        Text("\(home.slips) 张").foregroundStyle(Theme.dim)
+                        Text("\(home.slips)").foregroundStyle(Theme.dim)
                         Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.dim)
                     }
                 }
@@ -189,16 +163,16 @@ struct BedtimeShelf: View {
                 Button { path.append(.slip(nil)) } label: {
                     PageRow {
                         Image(systemName: "plus").foregroundStyle(Theme.dim)
-                        Text("投一张").foregroundStyle(Theme.dim)
+                        Text("Add a slip").foregroundStyle(Theme.dim)
                         Spacer()
                     }
                 }
                 .buttonStyle(.plain)
             }
 
-            PageSection(text: "讲过的")
+            PageSection(text: "Told")
             if home.items.isEmpty {
-                Text(loaded ? "还没有讲过故事" : (failed ?? "翻开故事书…"))
+                Text(loaded ? "No stories yet" : (failed ?? "Opening…"))
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.dim)
                     .padding(.horizontal, 4)
@@ -228,7 +202,7 @@ struct BedtimeShelf: View {
             if let active = home.active { path.append(.story(active.id)); return }
             Task { await tell() }
         } label: {
-            Text(home.active.map { (StoryText.status[$0.status] ?? "正在写") + "…" } ?? (telling ? "叫他来了…" : "讲一个"))
+            Text(home.active.map { (StoryText.status[$0.status] ?? "Writing") + "…" } ?? (telling ? "Calling him…" : "Tell one"))
                 .font(.system(size: 17, weight: .regular, design: .serif))
                 .foregroundStyle(Theme.background)
                 .frame(maxWidth: .infinity)
@@ -242,7 +216,7 @@ struct BedtimeShelf: View {
     private func row(_ item: Story) -> some View {
         PageRow {
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title.isEmpty ? (item.status == "error" ? "没写成的一篇" : "还没有标题") : item.title)
+                Text(item.title.isEmpty ? (item.status == "error" ? "Unfinished" : "Untitled") : item.title)
                     .foregroundStyle(Theme.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -295,12 +269,12 @@ struct BedtimeBox: View {
     @State private var failed: String?
 
     var body: some View {
-        PageScaffold(title: "投稿箱", subtitle: "\(slips.count) 张") {
+        PageScaffold(title: "Slip Box", subtitle: slips.count == 1 ? "1 slip" : "\(slips.count) slips") {
             PageGroup {
                 Button { path.append(.slip(nil)) } label: {
                     PageRow {
                         Image(systemName: "plus").foregroundStyle(Theme.dim)
-                        Text("投一张").foregroundStyle(Theme.dim)
+                        Text("Add a slip").foregroundStyle(Theme.dim)
                         Spacer()
                     }
                 }
@@ -329,9 +303,9 @@ struct BedtimeBox: View {
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     BedtimeTag(text: StoryText.language(slip.language))
-                    if slip.pinned { BedtimeTag(text: "置顶") }
+                    if slip.pinned { BedtimeTag(text: "Pinned") }
                     let chips = StoryText.chips.filter { slip.context[$0.key] }.map(\.name)
-                    Text(chips.isEmpty ? "什么都不带" : chips.joined(separator: " · "))
+                    Text(chips.isEmpty ? "No context" : chips.joined(separator: " · "))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
                         .lineLimit(1)
@@ -373,6 +347,7 @@ struct BedtimeSlipEditor: View {
     @State private var busy = false
     @State private var note: String?
     @State private var confirmDelete = false
+    @State private var open: BedtimeChapter?
     @FocusState private var focused: Bool
     /// 打开时的样子；跟它不一样才算改了（新纸条写了字才算）。
     @State private var baseText = ""
@@ -387,38 +362,44 @@ struct BedtimeSlipEditor: View {
     }
 
     var body: some View {
-        PageScaffold(title: slip == nil ? "投一张" : "这张纸条", subtitle: "") {
-            TextField("想听什么", text: $text, axis: .vertical)
-                .lineLimit(3...8)
-                .font(.system(size: 16))
-                .foregroundStyle(Theme.text)
-                .focused($focused)
-                .padding(.horizontal, 15)
-                .padding(.vertical, 13)
-                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
-                .padding(.top, 10)
+        BookPage(title: slip == nil ? "New Slip" : "Slip", autoSave: false) {
+            BookTextField(placeholder: "What to tell", text: $text, lines: 3...8, focus: $focused)
+            BookTickRow(title: "Pinned", on: pinned) { pinned.toggle() }
+                .padding(.top, 14)
 
             if ready {
-                BedtimeSettingsForm(draft: $draft, budgetText: $budgetText, text: text)
-            }
-
-            if let note {
-                Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 12)
-            }
-            VStack(spacing: 8) {
-                BedtimeButton(title: "用这张讲", kind: .primary, busy: busy) { Task { _ = await save(tell: true) } }
-                HStack(spacing: 8) {
-                    BedtimeButton(title: pinned ? "取消置顶" : "置顶") { pinned.toggle() }
-                    if slip != nil {
-                        BedtimeButton(title: "删掉", kind: .danger) { confirmDelete = true }
+                VStack(spacing: 0) {
+                    ForEach(BedtimeChapter.allCases) { chapter in
+                        BookChapterRow(numeral: chapter.numeral, title: chapter.title, summary: chapter.summary(draft),
+                                       last: chapter == .reading) { open = chapter }
                     }
                 }
+                .padding(.top, 18)
             }
-            .padding(.top, 28)
+
+            if let note { BookMeta(text: note, warn: true).padding(.top, 12) }
+            VStack(spacing: 12) {
+                BookButton(title: "Tell this one", kind: .primary, busy: busy) { Task { _ = await save(tell: true) } }
+                BookSaveButton(kind: .plain)
+                if slip != nil {
+                    BookButton(title: "Delete this slip", kind: .danger) { confirmDelete = true }
+                }
+            }
+            .frame(width: 240)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 30)
+            .animation(.easeOut(duration: 0.18), value: dirty)
         }
-        .saveBar(dirty: dirty, closeAfterSave: true, save: { await save(tell: false) })
-        .confirmationDialog("删掉这张纸条吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删掉", role: .destructive) { Task { await remove() } }
+        .navigationDestination(item: $open) { chapter in
+            BookPage(title: chapter.title, subtitle: "Chapter \(chapter.numeral) of this Slip") {
+                BedtimeSettingsForm(chapter: chapter, draft: $draft, budgetText: $budgetText, text: text)
+            }
+            .environment(\.pageSave, nil)
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .saveBar(dirty: dirty, closeAfterSave: true, saveTitle: "Save", english: true, save: { await save(tell: false) })
+        .confirmationDialog("Delete this slip?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await remove() } }
         }
         .task {
             guard !ready else { return }
@@ -446,7 +427,7 @@ struct BedtimeSlipEditor: View {
     /// 只存（右上角「保存」）时由 SaveBar 关页；「用这张讲」存好直接去读那篇。
     private func save(tell: Bool) async -> Bool {
         if draft.context["book"] && draft.context.bookID.isEmpty {
-            note = "开了「书房」就要选一本书"
+            note = "Pick a book for the Study"
             return false
         }
         busy = true
@@ -477,172 +458,6 @@ struct BedtimeSlipEditor: View {
         } catch {
             note = error.localizedDescription
         }
-    }
-}
-
-// MARK: - 上下文开关
-
-/// 网页的 stContextPicker：每块一行开关，后面写大约多少 tokens；指令一条一行、右边打勾；
-/// 书房开着要挑一本书；下面一行合计。
-struct BedtimeContextPicker: View {
-    @Binding var context: StoryContext
-    let language: String
-    var text = ""
-    /// 预算或聊天换了，外面改这个数让它重算。
-    var refresh = 0
-    /// 设置页还没存的预算和聊天，带去一起算。
-    var budget: Int? = nil
-    var chatID: String? = nil
-    var minutes: Int? = nil
-    @EnvironmentObject private var store: BedtimeStore
-    @State private var preview: StoryPreview?
-    @State private var lastPicked: [String] = []
-
-    private var instructions: [StoryInstruction] { store.config.instructions }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PageGroup {
-                ForEach(Array(StoryText.chips.enumerated()), id: \.element.key) { index, chip in
-                    if index > 0 { PageDivider() }
-                    chipRow(chip.key, chip.name)
-                    if chip.key == "voice" { instructionRows }
-                    if chip.key == "book" && context["book"] { bookPicker }
-                }
-            }
-            Text(totalText)
-                .font(.system(size: 12.5).monospacedDigit())
-                .foregroundStyle(preview?.ok == false ? Color(hex: 0xC0392B) : Theme.dim)
-                .padding(.horizontal, 4)
-        }
-        .task(id: previewKey) {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard !Task.isCancelled else { return }
-            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text,
-                                                       budget: budget, chatID: chatID, minutes: minutes) {
-                preview = fresh
-            }
-        }
-        .onAppear {
-            lastPicked = picked()
-            if lastPicked.isEmpty { lastPicked = valid(store.config.chatInstructionIDs) }
-            if context["voice"] && picked().isEmpty { context["voice"] = false }
-        }
-    }
-
-    private var previewKey: String {
-        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")|\(minutes ?? 0)"
-    }
-
-    private func chipRow(_ key: String, _ name: String) -> some View {
-        PageRow {
-            Toggle(isOn: Binding(get: { context[key] }, set: { set(key, $0) })) {
-                HStack {
-                    Text(name).foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(valueText(key)).font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.dim)
-                }
-            }
-            .tint(Theme.send)
-        }
-    }
-
-    @ViewBuilder private var instructionRows: some View {
-        if instructions.isEmpty {
-            Text("指令库里还没有指令")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.dim)
-                .padding(.horizontal, 15)
-                .padding(.bottom, 10)
-        }
-        ForEach(instructions) { item in
-            let on = context["voice"] && picked().contains(item.id)
-            Button { flip(item.id) } label: {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).font(.system(size: 14.5)).foregroundStyle(Theme.text)
-                        if !item.preview.isEmpty {
-                            Text(item.preview).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .opacity(on ? 1 : 0)
-                        .animation(.easeOut(duration: 0.16), value: on)
-                }
-                .padding(.leading, 30)
-                .padding(.trailing, 15)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(on ? .isSelected : [])
-        }
-    }
-
-    private var bookPicker: some View {
-        Menu {
-            ForEach(store.config.books) { book in
-                Button("《\(book.title)》" + (book.author.isEmpty ? "" : " " + book.author)) { context.bookID = book.id }
-            }
-        } label: {
-            HStack {
-                let book = store.config.books.first { $0.id == context.bookID }
-                Text(book.map { "《\($0.title)》" } ?? (store.config.books.isEmpty ? "书房里还没有书" : "选一本书"))
-                    .foregroundStyle(book == nil ? Theme.dim : Theme.text)
-                Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(Theme.dim)
-            }
-            .font(.system(size: 14))
-            .padding(.leading, 30)
-            .padding(.trailing, 15)
-            .padding(.bottom, 10)
-        }
-    }
-
-    private func valid(_ ids: [String]) -> [String] {
-        instructions.map(\.id).filter { ids.contains($0) }
-    }
-
-    private func picked() -> [String] {
-        valid(context.instructionIDs ?? store.config.chatInstructionIDs)
-    }
-
-    private func set(_ key: String, _ on: Bool) {
-        if key == "voice" {
-            if on {
-                if lastPicked.isEmpty { lastPicked = instructions.map(\.id) }
-                context.instructionIDs = lastPicked
-                context["voice"] = !lastPicked.isEmpty
-            } else {
-                context["voice"] = false
-            }
-            return
-        }
-        context[key] = on
-    }
-
-    private func flip(_ id: String) {
-        let now = context["voice"] ? picked() : []
-        let next = now.contains(id) ? now.filter { $0 != id } : valid(now + [id])
-        context.instructionIDs = next
-        context["voice"] = !next.isEmpty
-        if !next.isEmpty { lastPicked = next }
-    }
-
-    private func valueText(_ key: String) -> String {
-        guard context[key], let preview, let n = preview.parts[key] else { return "" }
-        var out = "约 " + n.formatted()
-        if key == "recent" && preview.recentTotal > 0 { out += " · \(preview.recentKept)/\(preview.recentTotal) 条" }
-        return out
-    }
-
-    private var totalText: String {
-        guard let preview else { return " " }
-        if !preview.ok { return preview.detail.isEmpty ? "算不出来" : preview.detail }
-        return "合计约 \(preview.total.formatted()) / \(preview.budget.formatted()) tokens"
     }
 }
 

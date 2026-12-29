@@ -36,8 +36,8 @@ struct BedtimeStoryView: View {
                 scroll
             }
         }
-        .alert("没放出来", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
-            Button("好", role: .cancel) {}
+        .alert("Couldn't play", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
+            Button("OK", role: .cancel) {}
         } message: {
             Text(player.error ?? "")
         }
@@ -87,7 +87,7 @@ struct BedtimeStoryView: View {
         let showImage = story.artVersion > 0 && (story.isPainting || story.artStatus == "done")
         var caption = story.isPainting ? story.artProgressText : (story.artStatus == "done" ? story.artNote : "")
         if !story.artError.isEmpty {
-            caption += (caption.isEmpty ? "" : "\n") + (story.artStatus == "error" ? "版头没画成：" : "") + story.artError
+            caption += (caption.isEmpty ? "" : "\n") + (story.artStatus == "error" ? "Headpiece failed: " : "") + story.artError
         }
         if story.isDrawingSpots {
             caption += (caption.isEmpty ? "" : "\n") + story.spotsProgressText
@@ -96,9 +96,9 @@ struct BedtimeStoryView: View {
             image: showImage ? bookImage : nil,
             imageDimmed: story.isPainting,
             caption: caption,
-            title: story.title.isEmpty ? "没有标题" : story.title,
+            title: story.title.isEmpty ? "Untitled" : story.title,
             subtitle: subtitle(story),
-            slip: story.slipText.isEmpty ? "箱子空了，这篇是他自己挑的" : "纸条：" + story.slipText)
+            slip: story.slipText.isEmpty ? "His own pick" : "Slip: " + story.slipText)
     }
 
     /// 画好、图也拿到了的那几件，交给书去排。
@@ -128,7 +128,7 @@ struct BedtimeStoryView: View {
                     .foregroundStyle(Theme.text)
                     .frame(width: 40, height: 40)
             }
-            .accessibilityLabel("返回")
+            .accessibilityLabel("Back")
             Spacer()
             BedtimeCornerButton { path.append(.storySettings(storyID)) }
         }
@@ -142,21 +142,21 @@ struct BedtimeStoryView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let story {
                     BedtimeHeadpiece(story: story)
-                    Text(story.title.isEmpty ? (story.isBusy ? "正在构思…" : "没写成的一篇") : story.title)
+                    Text(story.title.isEmpty ? (story.isBusy ? "Outlining…" : "Unfinished") : story.title)
                         .font(.system(size: 26, weight: .regular, design: .serif))
                         .foregroundStyle(Theme.text)
                     Text(subtitle(story))
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 2)
-                    Text(story.slipText.isEmpty ? "箱子空了，这篇是他自己挑的" : "纸条：" + story.slipText)
+                    Text(story.slipText.isEmpty ? "His own pick" : "Slip: " + story.slipText)
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 12)
                     if story.status == "error" { errorBlock(story) }
                     bodyText(story).padding(.top, 22)
                 } else {
-                    Text(failed ?? "翻到这一页…")
+                    Text(failed ?? "Opening…")
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.dim)
                         .padding(.top, 40)
@@ -188,10 +188,10 @@ struct BedtimeStoryView: View {
 
     private func errorBlock(_ story: Story) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(story.error.isEmpty ? "没写成" : story.error)
+            Text(story.error.isEmpty ? "Didn't finish" : story.error)
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.dim)
-            BedtimeButton(title: "再讲一次", kind: .primary, busy: retrying) {
+            BedtimeButton(title: "Tell it again", kind: .primary, busy: retrying) {
                 Task {
                     retrying = true
                     defer { retrying = false }
@@ -212,7 +212,7 @@ struct BedtimeStoryView: View {
     @ViewBuilder private func bodyText(_ story: Story) -> some View {
         let paragraphs = story.paragraphs
         if paragraphs.isEmpty && story.isBusy {
-            Text(story.status == "queued" ? "他来了…" : "他在想这个故事讲什么、怎么收尾…")
+            Text(story.status == "queued" ? "On his way…" : "Thinking it through…")
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.dim)
         } else {
@@ -278,7 +278,7 @@ struct BedtimeHeadpiece: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 170)
-                .accessibilityLabel(story.headpiece.isEmpty ? "版头" : story.headpiece)
+                .accessibilityLabel(story.headpiece.isEmpty ? "Headpiece" : story.headpiece)
             } else if story.isPainting {
                 Color.clear.frame(height: 40)
             }
@@ -291,7 +291,7 @@ struct BedtimeHeadpiece: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !story.artError.isEmpty {
-                caption((story.artStatus == "error" ? "版头没画成：" : "") + story.artError)
+                caption((story.artStatus == "error" ? "Headpiece failed: " : "") + story.artError)
             }
         }
         .padding(.bottom, story.artVersion > 0 || story.isPainting || !story.artError.isEmpty ? 14 : 0)
@@ -334,13 +334,13 @@ struct BedtimeHeadpiece: View {
 extension Story {
     /// 版头画着的时候，图下面那一行。
     var artProgressText: String {
-        if artStatus == "queued" { return "版头排着队…" }
-        if artStage == "reload" { return "他在看现在这张…" }
-        if artRounds == 1 { return "他在改版头…" }
+        if artStatus == "queued" { return "Headpiece queued…" }
+        if artStage == "reload" { return "Looking at the current one…" }
+        if artRounds == 1 { return "Revising the headpiece…" }
         if let stage = StoryText.artStage[artStage], artRound > 0 {
-            return "他在画版头 · 第 \(artRound) / \(max(artRounds, 3)) 稿：\(stage)"
+            return "Painting the headpiece · draft \(artRound) / \(max(artRounds, 3)): \(stage)"
         }
-        return "他在画版头…"
+        return "Painting the headpiece…"
     }
 }
 
@@ -361,9 +361,10 @@ struct BedtimeStorySettings: View {
     @State private var pickBody = "tags"
     @State private var pickNote = "tags"
     @State private var dropping: StoryReading?
+    private var book = BookTone()
 
     var body: some View {
-        PageScaffold(title: story?.title.isEmpty == false ? story!.title : "这一篇", subtitle: "") {
+        BookPage(title: story.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "This Story", subtitle: "This Story") {
             if let story {
                 if story.status == "done" {
                     headpiece(story)
@@ -373,25 +374,23 @@ struct BedtimeStorySettings: View {
                 }
                 // 首字只给英文故事选（中文照旧是粉底方框）。
                 if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
-                    PageSection(text: "首字")
+                    BookHeading(text: "Initial")
                     CapitalPicker(storyID: storyID, letter: String(first))
                 }
                 facts(story)
-                if let note {
-                    Text(note).font(.system(size: 13)).foregroundStyle(Color(hex: 0xC0392B)).padding(.top, 12)
-                }
-                BedtimeButton(title: "删掉这篇", kind: .danger) { confirmDelete = true }
+                if let note { BookMeta(text: note, warn: true).padding(.top, 14) }
+                BookButton(title: "Delete this story", kind: .danger) { confirmDelete = true }
                     .padding(.top, 38)
             } else {
-                Text(note ?? "…").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.top, 20)
+                BookMeta(text: note ?? "…", warn: note != nil)
             }
         }
-        .confirmationDialog("删掉这篇故事吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删掉", role: .destructive) { Task { await remove() } }
+        .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await remove() } }
         }
-        .confirmationDialog("删掉这份朗读吗？", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
+        .confirmationDialog("Delete this reading?", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
                             titleVisibility: .visible, presenting: dropping) { item in
-            Button("删掉", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 Task { await readingAction { try await StoryAPI.deleteReading(storyID, reading: item.id) } }
             }
         }
@@ -401,73 +400,78 @@ struct BedtimeStorySettings: View {
         }
     }
 
+    /// 一段里的几个按钮：居中，一样宽。
+    private func actions<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 10) { content() }
+            .frame(width: 250)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
+    }
+
     // MARK: 朗读
 
     /// 这篇的几份朗读：点一份就播那份；再念一份可以另选音色和语气，旧的留着。
     @ViewBuilder private var readingSection: some View {
         if let readings {
-            PageSection(text: "朗读")
+            BookHeading(text: "Reading Aloud")
             if !readings.items.isEmpty {
-                PageGroup {
+                VStack(spacing: 0) {
                     ForEach(Array(readings.items.reversed().enumerated()), id: \.element.id) { index, item in
-                        if index > 0 { PageDivider() }
                         readingRow(item)
+                        if index < readings.items.count - 1 { PenLine() }
                     }
                 }
+                .padding(.bottom, 22)
             }
             BedtimeVoicePicker(voices: readings.voices, followName: readings.followVoiceName,
                                tagsSupported: readings.tagsSupported, taggerReady: readings.taggerReady,
                                voice: $pickVoice, bodyTone: $pickBody, noteTone: $pickNote)
-            BedtimeButton(title: readings.items.isEmpty ? "按这样念" : "再念一份", busy: busy) {
-                Task {
-                    await readingAction {
-                        try await StoryAPI.addReading(storyID, voice: pickVoice, bodyTone: pickBody, noteTone: pickNote)
+            actions {
+                BookButton(title: readings.items.isEmpty ? "Read it like this" : "Read another", busy: busy) {
+                    Task {
+                        await readingAction {
+                            try await StoryAPI.addReading(storyID, voice: pickVoice, bodyTone: pickBody, noteTone: pickNote)
+                        }
                     }
                 }
             }
-            .padding(.top, 10)
         }
     }
 
     private func readingRow(_ item: StoryReading) -> some View {
-        PageRow {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.known ? (item.voiceName.isEmpty ? "音色" : item.voiceName) + " · "
-                        + (item.modelName.isEmpty ? item.modelID : item.modelName) : "设置不详")
-                    .foregroundStyle(Theme.text)
-                Text(readingDetail(item))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.dim)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(item.known ? (item.voiceName.isEmpty ? "Voice" : item.voiceName) + " · "
+                        + (item.modelName.isEmpty ? item.modelID : item.modelName) : "Unknown settings")
+                    .font(BookFont.body(17))
+                BookMeta(text: readingDetail(item)).padding(.top, -3)
             }
             Spacer(minLength: 8)
-            if item.active {
-                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.send)
-            }
-            Button("删掉") { dropping = item }
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.dim)
+            PenTick(on: item.active)
+            Button("Delete") { dropping = item }
+                .font(BookFont.italic(14.5))
+                .foregroundStyle(book.colors.dim)
                 .buttonStyle(.plain)
-                .padding(.leading, 6)
+                .padding(.leading, 4)
         }
+        .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture {
             guard !item.active else { return }
             Task { await readingAction { try await StoryAPI.useReading(storyID, reading: item.id) } }
         }
+        .accessibilityAddTraits(item.active ? .isSelected : [])
     }
 
     private func readingDetail(_ item: StoryReading) -> String {
         var bits: [String] = []
         if item.known {
-            bits.append("正文" + item.bodyToneName)
-            bits.append("留言" + item.noteToneName)
+            bits.append(StoryText.tone(item.bodyTone).lowercased() + " narration")
+            bits.append(StoryText.tone(item.noteTone).lowercased() + " marginalia")
             if !item.tagModelName.isEmpty { bits.append(item.tagModelName) }
         }
-        let day = Date(timeIntervalSince1970: item.made)
-        let parts = Calendar.current.dateComponents([.month, .day], from: day)
-        bits.append(String(format: "%d-%02d", parts.month ?? 0, parts.day ?? 0))
-        bits.append(item.done >= item.chunks ? "念完了" : "念好 \(item.done)/\(item.chunks) 段")
+        bits.append(StoryText.date(item.made))
+        bits.append(item.done >= item.chunks ? "complete" : "\(item.done)/\(item.chunks) parts")
         return bits.joined(separator: " · ")
     }
 
@@ -496,24 +500,19 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func headpiece(_ story: Story) -> some View {
-        PageSection(text: "版头")
+        BookHeading(text: "Headpiece", top: 0)
         if story.isPainting {
-            Text("在画").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+            BookMeta(text: "Painting…")
         } else {
-            VStack(spacing: 8) {
+            if story.artRevisable {
+                BookTextField(placeholder: "What to change (optional)", text: $wish, lines: 2...6)
+                    .padding(.bottom, 12)
+            }
+            actions {
                 if story.artRevisable {
-                    TextField("想改哪里（可以不写）", text: $wish, axis: .vertical)
-                        .lineLimit(2...6)
-                        .font(.system(size: 16))
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 13)
-                        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
-                    BedtimeButton(title: "继续修改", kind: .primary, busy: busy) {
-                        Task { await paint(revise: true) }
-                    }
+                    BookButton(title: "Keep revising", kind: .primary, busy: busy) { Task { await paint(revise: true) } }
                 }
-                BedtimeButton(title: story.artStatus.isEmpty ? "画一张版头" : "重画版头", busy: busy) {
+                BookButton(title: story.artStatus.isEmpty ? "Paint a headpiece" : "Repaint", busy: busy) {
                     Task { await paint(revise: false) }
                 }
             }
@@ -521,46 +520,49 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func spots(_ story: Story) -> some View {
-        PageSection(text: "小物件")
+        BookHeading(text: "Specimens")
         if story.isDrawingSpots {
-            Text("在画").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+            BookMeta(text: "Drawing…")
         } else {
             let names = story.spots.filter(\.drawn).map(\.name)
             if !names.isEmpty {
-                Text(names.joined(separator: " · "))
-                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+                Text(names.joined(separator: " · ")).font(BookFont.body(16.5)).foregroundStyle(book.colors.dim)
+                    .padding(.bottom, 10)
             }
-            BedtimeButton(title: story.spotsStatus.isEmpty ? "画小物件" : "重画小物件", busy: busy) {
-                Task { await redrawSpots() }
+            actions {
+                BookButton(title: story.spotsStatus.isEmpty ? "Draw specimens" : "Redraw", busy: busy) {
+                    Task { await redrawSpots() }
+                }
             }
         }
     }
 
     @ViewBuilder private func notes(_ story: Story) -> some View {
-        PageSection(text: "留言")
+        BookHeading(text: "Marginalia")
         if story.isWritingNotes {
-            Text("在写").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4)
+            BookMeta(text: "Writing…")
         } else {
             if !story.notes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(story.notes, id: \.index) { item in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
                             NoteStarMark().alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                             Text(item.note)
                         }
                     }
                 }
-                .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+                .font(BookFont.body(16.5)).foregroundStyle(book.colors.dim).padding(.bottom, 10)
             } else if !story.notesError.isEmpty {
-                Text(story.notesError)
-                    .font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.horizontal, 4).padding(.bottom, 8)
+                BookMeta(text: story.notesError, warn: true).padding(.bottom, 10)
             }
-            BedtimeButton(title: story.notes.isEmpty ? "写留言" : "重写留言", busy: busy) {
-                Task { await notesAction { try await StoryAPI.rewriteNotes(storyID) } }
-            }
-            if !story.notes.isEmpty {
-                BedtimeButton(title: "不要留言", busy: busy) {
-                    Task { await notesAction { try await StoryAPI.clearNotes(storyID) } }
+            actions {
+                BookButton(title: story.notes.isEmpty ? "Write marginalia" : "Rewrite", busy: busy) {
+                    Task { await notesAction { try await StoryAPI.rewriteNotes(storyID) } }
+                }
+                if !story.notes.isEmpty {
+                    BookButton(title: "No marginalia", busy: busy) {
+                        Task { await notesAction { try await StoryAPI.clearNotes(storyID) } }
+                    }
                 }
             }
         }
@@ -592,42 +594,26 @@ struct BedtimeStorySettings: View {
 
     @ViewBuilder private func facts(_ story: Story) -> some View {
         let chips = story.report["chips"] as? [String] ?? []
-        if !chips.isEmpty {
-            PageSection(text: "上下文")
-            PageGroup {
-                ForEach(Array(chips.enumerated()), id: \.offset) { index, key in
-                    if index > 0 { PageDivider() }
-                    PageRow {
-                        Text(StoryText.chipName(key)).foregroundStyle(Theme.text)
-                        Spacer()
-                        Text(key == "recent" ? recentText(story.report) : "")
-                            .font(.system(size: 14).monospacedDigit())
-                            .foregroundStyle(Theme.dim)
-                    }
-                }
-            }
-        }
         let total = (story.report["total"] as? NSNumber)?.intValue ?? 0
         let budget = (story.report["budget"] as? NSNumber)?.intValue ?? 0
-        if total > 0 || story.minutes > 0 {
-            PageSection(text: "写的时候")
-            PageGroup {
-                if total > 0 {
-                    PageRow {
-                        Text("Tokens").foregroundStyle(Theme.text)
-                        Spacer()
-                        Text("\(total.formatted()) / \(budget.formatted())")
-                            .font(.system(size: 14).monospacedDigit()).foregroundStyle(Theme.dim)
-                    }
+        if !chips.isEmpty || total > 0 || story.minutes > 0 {
+            BookHeading(text: "As Told")
+            if !chips.isEmpty {
+                BookField(label: "Context") {
+                    Text(chips.map { key in
+                        let recent = key == "recent" ? recentText(story.report) : ""
+                        return StoryText.chipName(key) + (recent.isEmpty ? "" : " (\(recent))")
+                    }.joined(separator: " · "))
+                    .font(BookFont.body(17))
                 }
-                if total > 0 && story.minutes > 0 { PageDivider() }
-                if story.minutes > 0 {
-                    PageRow {
-                        Text("听多久").foregroundStyle(Theme.text)
-                        Spacer()
-                        Text("\(story.minutes) 分钟").font(.system(size: 14)).foregroundStyle(Theme.dim)
-                    }
+            }
+            if total > 0 {
+                BookField(label: "Tokens") {
+                    Text("\(total.formatted()) of \(budget.formatted())").font(BookFont.body(17).monospacedDigit())
                 }
+            }
+            if story.minutes > 0 {
+                BookField(label: "Length") { Text("\(story.minutes) minutes").font(BookFont.body(17)) }
             }
         }
     }
@@ -636,7 +622,7 @@ struct BedtimeStorySettings: View {
         guard report["recent_total"] != nil else { return "" }
         let kept = (report["recent_kept"] as? NSNumber)?.intValue ?? 0
         let dropped = (report["recent_dropped"] as? NSNumber)?.intValue ?? 0
-        return "\(kept) 条" + (dropped > 0 ? " · 省掉 \(dropped)" : "")
+        return "\(kept)" + (dropped > 0 ? ", \(dropped) left out" : "")
     }
 
     private func paint(revise: Bool) async {

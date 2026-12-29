@@ -75,7 +75,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !isCurrent(story.id) || parts.isEmpty {
             stop()
             storyID = story.id
-            title = story.title.isEmpty ? "睡前故事" : story.title
+            title = story.title.isEmpty ? "Bedtime" : story.title
             loading = true
             playing = true
             do {
@@ -369,7 +369,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = player.currentTime
         }
         if chunks > 1 {
-            info[MPMediaItemPropertyAlbumTitle] = "第 \(index + 1) / \(chunks) 部分"
+            info[MPMediaItemPropertyAlbumTitle] = "Part \(index + 1) / \(chunks)"
         }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
