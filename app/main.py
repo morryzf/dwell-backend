@@ -5632,6 +5632,14 @@ def _story_models() -> dict:
                        for item in db.provider_model_list() if item["provider_id"] in providers]}
 
 
+def _story_voice_lists() -> dict:
+    """设置页选音色用：音色库，和「跟着语音服务」现在是哪个；语音模型认不认标签、选没选加语气的小模型。"""
+    cfg = _tts_config(db.DEFAULT_ASSISTANT)
+    follow = next((v["name"] for v in cfg["voices"] if v["id"] == cfg.get("active_voice_id")), "")
+    return {"voices": [{"id": v["id"], "name": v["name"]} for v in cfg["voices"]], "follow_voice_name": follow,
+            "tags_supported": _tts_tags_supported(cfg), "tagger_ready": bool(_tts_tagger()["tag_model_id"])}
+
+
 def _story_chats() -> dict:
     """设置页选聊天用：Cloudy 的每间聊天（名字、模型、effort），和「当前那间」是哪间。"""
     current = _get_or_create_current_chat(db.DEFAULT_ASSISTANT)
@@ -5953,14 +5961,14 @@ async def stories_home():
 @app.get("/api/stories/settings", dependencies=authed)
 async def stories_settings_get():
     return {"ok": True, **stories.config(), "books": _story_books(), **_story_instructions(), **_story_chats(),
-            **_story_models()}
+            **_story_models(), **_story_voice_lists()}
 
 
 @app.post("/api/stories/settings", dependencies=authed)
 async def stories_settings_set(request: Request):
     try:
         return {"ok": True, **stories.set_config(await _read_json(request)), "books": _story_books(),
-                **_story_instructions(), **_story_chats(), **_story_models()}
+                **_story_instructions(), **_story_chats(), **_story_models(), **_story_voice_lists()}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
