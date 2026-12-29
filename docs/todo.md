@@ -38,7 +38,8 @@ Morry 和 Claude 聊出来、还没做或还要再确认的事。做完的划掉
   - 以后再说：版头「一笔一笔画出来」的回放。
   - 试画过一张《平安夜》：这个容器 4 核上成稿约 1 分钟、3 分钟 CPU；服务器 2 核估计 2–4 分钟。要装 numpy/scipy、Node + sharp、无头 Chromium。
 
-- 生图（2026-12-29）：`tools/imagegen.py` 让 Claude 直接调 jiushi、jumeng、OpenRouter 的出图模型，给首字藤蔓、花边这些做素材（画好去底、换成书里的金色再用）。云端环境 dwell-backend 已放行三个地址；等 Morry 在环境设置的「网络密钥」里填好三家的密钥，再试第一张。
+- 生图（2026-12-29）：`tools/imagegen.py` 让 Claude 直接调 jiushi、jumeng、OpenRouter 的出图模型，给首字藤蔓、花边这些做素材（画好去底、换成书里的金色再用）。云端环境 dwell-backend 已放行三个地址；密钥填好了（jiushi 那把还是 401，没细查）。比过 Gemini 3.0 Pro 和 GPT image 2.6：Gemini 的金色旧、线细、藤蔓舒展，跟书更搭，素材以后先用 jumeng 的 Gemini（Morry 想先花 jumeng 的余额，OpenRouter 留给聊天）。
+  - 留言卡换成描金藤蔓框（2026-12-29，Gemini 画的，Morry 在两版里挑了第一张，嫌第二张太花）：书页的纸做底，框按九宫格拉伸（四角原样，只拉长中间的双线），夜里用照白天那张改的「灯下描金」版（金亮一点、描边浅金、花叶压暗）。网页用 border-image，app 用 resizable(capInsets:)；素材在 `static/assets/book/` 和 `NoteFrameDay/Night.imageset`。网页部署后能看，app 等下次编译。
 
 ## 以后可能做
 

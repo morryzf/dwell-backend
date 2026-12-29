@@ -632,7 +632,7 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         if note >= 0 { closeNote() }
     }
 
-    /// 点星星：从星星那里长出一张半透明卡片，写着留言，能听。
+    /// 点星星：从星星那里长出一张描金框的卡片，写着留言，能听。
     private func showNote(_ number: Int, at windowRect: CGRect) {
         closeNote(animated: false)
         guard let story, let note = notes.first(where: { $0.index == number }) else { return }
@@ -644,9 +644,9 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
         addChild(host)
         view.addSubview(host.view)
         host.didMove(toParent: self)
-        let width = min(300, view.bounds.width - 32)
+        let width = min(NoteBubble.maxWidth, view.bounds.width - 24)
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-        let x = min(max(16, rect.midX - size.width / 2), view.bounds.width - 16 - size.width)
+        let x = min(max(12, rect.midX - size.width / 2), view.bounds.width - 12 - size.width)
         let below = rect.maxY + 8 + size.height < view.bounds.height - max(insets.bottom, 14) - 12
         let y = below ? rect.maxY + 8 : rect.minY - 8 - size.height
         host.view.layer.anchorPoint = CGPoint(x: min(max((rect.midX - x) / max(size.width, 1), 0), 1), y: below ? 0 : 1)
@@ -2022,8 +2022,12 @@ struct NoteStarMark: View {
     }
 }
 
-/// 点开星星出来的卡片：他的留言，右边能听。
+/// 点开星星出来的卡片：书页的纸，四周一圈描金藤蔓的框（九宫格：四角原样，只拉长中间的双线），他的留言，右边能听。
 struct NoteBubble: View {
+    /// 框图里四个角占的大小（点）；框里的双线在边上往里约 33 点、27 点，字放在线里面。
+    static let frameInsets = EdgeInsets(top: 63, leading: 76, bottom: 63, trailing: 76)
+    static let maxWidth: CGFloat = 330
+
     let story: Story
     let note: StoryNote
     let zh: Bool
@@ -2033,8 +2037,8 @@ struct NoteBubble: View {
     private var mine: Bool { player.lone?.story == story.id && player.lone?.index == note.index }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        HStack(alignment: .top, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        HStack(alignment: .center, spacing: 10) {
             Text(note.note)
                 .font(Font(BookStyle.body(zh).withSize(zh ? 15.5 : 16.5) as CTFont))
                 .lineSpacing(3)
@@ -2053,16 +2057,25 @@ struct NoteBubble: View {
                 }
                 .foregroundStyle(Color(BookStyle.ink(dark)))
                 .frame(width: 30, height: 30)
-                .background(Circle().fill(Theme.accent.opacity(dark ? 0.35 : 0.3)))
+                .background(Circle().fill(Color(BookStyle.gold(dark)).opacity(dark ? 0.28 : 0.22)))
             }
             .buttonStyle(SoftPressStyle())
             .accessibilityLabel(mine ? "停" : "听")
         }
-        .padding(.vertical, 11)
-        .padding(.leading, 14)
-        .padding(.trailing, 11)
-        .frame(maxWidth: 300, alignment: .leading)
-        .background(shape.fill(Color(BookStyle.paper(dark)).opacity(0.45)))
-        .background(BookGlass(shape: shape))
+        .padding(.vertical, 37)
+        .padding(.horizontal, 42)
+        .frame(minWidth: 160, maxWidth: Self.maxWidth, minHeight: 126, alignment: .leading)
+        .background {
+            Image(dark ? "NoteFrameNight" : "NoteFrameDay")
+                .resizable(capInsets: Self.frameInsets, resizingMode: .stretch)
+        }
+        .background {
+            // 跟书页同一张纸，平铺（UIColor 的图案色在 SwiftUI 里不一定画得出来）。
+            Image(dark ? "PaperNight" : "PaperDay")
+                .resizable(resizingMode: .tile)
+                .clipShape(shape)
+        }
+        .compositingGroup()
+        .shadow(color: .black.opacity(dark ? 0.4 : 0.16), radius: 14, y: 6)
     }
 }
