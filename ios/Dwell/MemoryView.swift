@@ -665,7 +665,7 @@ private struct EditorBar: ViewModifier {
     let save: () async -> Bool
     @Environment(\.dismiss) private var dismiss
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         if adopting {
             content.toolbar {
                 if showsCancel {

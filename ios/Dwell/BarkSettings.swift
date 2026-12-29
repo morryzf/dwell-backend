@@ -5,6 +5,10 @@ import SwiftUI
 struct BarkSettings: View {
     /// 从心跳页弹出来时左上角的字；推进来的就留空。
     var closeTitle: String? = nil
+
+    init(closeTitle: String? = nil) {
+        self.closeTitle = closeTitle
+    }
     @State private var configured = false
     @State private var keyHint = ""
     @State private var server = ""

@@ -602,7 +602,7 @@ private struct NookSettings: View {
         on = json["on"] as? Bool ?? false
         // 开关是立刻生效的：安排改了还没存时，它的回话不把页面上的改动盖掉。
         if dirty {
-            base = Self.plan(of: json)
+            base = Self.planOf(json)
             return
         }
         times = json["times"] as? [String] ?? ["20:00"]
@@ -614,7 +614,7 @@ private struct NookSettings: View {
         base = plan
     }
 
-    private static func plan(of json: [String: Any]) -> [String] {
+    private static func planOf(_ json: [String: Any]) -> [String] {
         var times = json["times"] as? [String] ?? ["20:00"]
         if times.isEmpty { times = ["20:00"] }
         return [times.joined(separator: ","), String(json["reading_tokens"] as? Int ?? 4000),
