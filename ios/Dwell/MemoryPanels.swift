@@ -6,6 +6,16 @@ struct MemorySummaryPanel: View {
 
     @State private var editing = false
     @State private var draftText = ""
+    @State private var editText = ""
+    @State private var askDiscard = false
+
+    private var editDirty: Bool { editing && editText != summary.overview }
+
+    private func saveEdit() async -> Bool {
+        guard await store.saveSummary(editText, acceptDraft: false) else { return false }
+        editing = false
+        return true
+    }
 
     private var summary: MemorySummary { store.summary }
 
@@ -48,21 +58,19 @@ struct MemorySummaryPanel: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if editing {
                         // 编辑时给足高度：摘要动辄好几百字，框太矮就只能一小截一小截地翻。
-                        StableTextView(text: $draftText, grows: true)
+                        StableTextView(text: $editText, grows: true)
                             .frame(minHeight: 520)
                             .padding(8)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MemoryStyle.field))
                         HStack(spacing: 10) {
-                            Button("保存") {
-                                Task {
-                                    await store.saveSummary(draftText, acceptDraft: false)
-                                    editing = false
-                                }
+                            if editDirty {
+                                Button("保存") { Task { _ = await saveEdit() } }
+                                    .buttonStyle(MemoryButtonStyle(kind: .primary))
                             }
-                            .buttonStyle(MemoryButtonStyle(kind: .primary))
-                            Button("取消") { editing = false }
+                            Button("取消") { if editDirty { askDiscard = true } else { editing = false } }
                                 .buttonStyle(MemoryButtonStyle(kind: .quiet))
                         }
+                        .discardDialog($askDiscard, save: { Task { _ = await saveEdit() } }, discard: { editing = false })
                     } else if !summary.overview.isEmpty {
                         Text(summary.overview)
                             .font(.system(size: 13.5))
@@ -70,7 +78,7 @@ struct MemorySummaryPanel: View {
                             .foregroundStyle(Theme.bubbleText)
                             .textSelection(.enabled)
                         Button("编辑") {
-                            draftText = summary.overview
+                            editText = summary.overview
                             editing = true
                         }
                         .buttonStyle(MemoryButtonStyle(kind: .normal))
@@ -144,12 +152,13 @@ struct MemorySummaryPanel: View {
             .buttonStyle(MemoryButtonStyle(kind: .primary, large: true))
             .disabled(summary.isBusy || summary.hasDraft)
         }
+        .inlineEdit("summary", dirty: editDirty, save: saveEdit)
     }
 
     /// 还没有自己的摘要时：自己写一份。聊得少的窗口、或者想自己定调的时候用。
     private var writeOwnButton: some View {
         Button("自己写一份") {
-            draftText = summary.overview.isEmpty ? summary.sharedOverview : summary.overview
+            editText = summary.overview.isEmpty ? summary.sharedOverview : summary.overview
             editing = true
         }
         .buttonStyle(MemoryButtonStyle(kind: .normal))

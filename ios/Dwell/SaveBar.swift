@@ -10,6 +10,8 @@ import SwiftUI
 struct SaveBar: ViewModifier {
     let dirty: Bool
     var closeTitle: String? = nil
+    /// 左上角用图标（比如 xmark）而不是字；给了就跟 closeTitle 一样一直由这里管。
+    var closeIcon: String? = nil
     var closeAfterSave = false
     var saveTitle = "保存"
     let save: () async -> Bool
@@ -17,21 +19,32 @@ struct SaveBar: ViewModifier {
 
     @State private var saving = false
     @State private var asking = false
+    /// 页面里摊开改了没存的行内卡片（记忆卡、原文……）：它们的「保存」在卡上，走的时候也要问。
+    @State private var inline = InlineEdits()
     @Environment(\.dismiss) private var dismiss
+
+    private var anyDirty: Bool { dirty || !inline.saves.isEmpty }
 
     func body(content: Content) -> some View {
         content
             // 自己画顶栏的页（PageScaffold）从这里拿：返回走 leave，改了右上角放「保存」。
             .environment(\.pageSave, PageSave(dirty: dirty, saving: saving, title: saveTitle, leave: leave,
                                               save: { Task { await saveNow(thenClose: closeAfterSave) } }))
-            .navigationBarBackButtonHidden(dirty || closeTitle != nil)
-            .interactiveDismissDisabled(dirty)
+            .onPreferenceChange(InlineEditsKey.self) { inline = $0 }
+            .transformPreference(InlineEditsKey.self) { $0 = InlineEdits() }
+            .navigationBarBackButtonHidden(anyDirty || closeTitle != nil || closeIcon != nil)
+            .interactiveDismissDisabled(anyDirty)
             .toolbar {
-                if let closeTitle {
+                if let closeIcon {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { leave() } label: { Image(systemName: closeIcon) }
+                            .accessibilityLabel("关闭")
+                    }
+                } else if let closeTitle {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(closeTitle) { leave() }
                     }
-                } else if dirty {
+                } else if anyDirty {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { leave() } label: {
                             HStack(spacing: 3) {
@@ -50,14 +63,24 @@ struct SaveBar: ViewModifier {
                 }
             }
             .confirmationDialog("还没保存", isPresented: $asking, titleVisibility: .visible) {
-                Button(saveTitle) { Task { await saveNow(thenClose: true) } }
+                Button(saveTitle) { Task { await saveAllThenClose() } }
                 Button("不保存", role: .destructive) { discard(); dismiss() }
                 Button("取消", role: .cancel) {}
             }
     }
 
     private func leave() {
-        if dirty { asking = true } else { dismiss() }
+        if anyDirty { asking = true } else { dismiss() }
+    }
+
+    private func saveAllThenClose() async {
+        guard !saving else { return }
+        saving = true
+        var ok = true
+        if dirty { ok = await save() }
+        for card in inline.saves.values where ok { ok = await card() }
+        saving = false
+        if ok { dismiss() }
     }
 
     private func saveNow(thenClose: Bool) async {
@@ -70,10 +93,29 @@ struct SaveBar: ViewModifier {
 }
 
 extension View {
+    /// 页面自己没有要存的草稿、只有行内卡片时用：卡片改了没存，走之前问。
+    func inlineEditGuard(closeIcon: String? = nil) -> some View {
+        modifier(SaveBar(dirty: false, closeIcon: closeIcon, save: { true }))
+    }
+
+    /// 行内编辑卡：改了没存时登记到外面的 SaveBar（离开整页时问）。id 在这一页里不重复就行。
+    func inlineEdit(_ id: String, dirty: Bool, save: @escaping () async -> Bool) -> some View {
+        preference(key: InlineEditsKey.self, value: dirty ? InlineEdits(saves: [id: save]) : InlineEdits())
+    }
+
+    /// 行内卡片的「取消」：改过就先问「保存 / 不保存 / 取消」。
+    func discardDialog(_ isPresented: Binding<Bool>, save: @escaping () -> Void, discard: @escaping () -> Void) -> some View {
+        confirmationDialog("还没保存", isPresented: isPresented, titleVisibility: .visible) {
+            Button("保存", action: save)
+            Button("不保存", role: .destructive, action: discard)
+            Button("取消", role: .cancel) {}
+        }
+    }
+
     func saveBar(dirty: Bool, closeTitle: String? = nil, closeAfterSave: Bool = false, saveTitle: String = "保存",
                  save: @escaping () async -> Bool, discard: @escaping () -> Void = {}) -> some View {
-        modifier(SaveBar(dirty: dirty, closeTitle: closeTitle, closeAfterSave: closeAfterSave, saveTitle: saveTitle,
-                         save: save, discard: discard))
+        modifier(SaveBar(dirty: dirty, closeTitle: closeTitle, closeAfterSave: closeAfterSave,
+                         saveTitle: saveTitle, save: save, discard: discard))
     }
 }
 
@@ -94,5 +136,18 @@ extension EnvironmentValues {
     var pageSave: PageSave? {
         get { self[PageSaveKey.self] }
         set { self[PageSaveKey.self] = newValue }
+    }
+}
+
+struct InlineEdits: Equatable {
+    var saves: [String: () async -> Bool] = [:]
+
+    static func == (a: InlineEdits, b: InlineEdits) -> Bool { Set(a.saves.keys) == Set(b.saves.keys) }
+}
+
+struct InlineEditsKey: PreferenceKey {
+    static let defaultValue = InlineEdits()
+    static func reduce(value: inout InlineEdits, nextValue: () -> InlineEdits) {
+        value.saves.merge(nextValue().saves) { first, _ in first }
     }
 }

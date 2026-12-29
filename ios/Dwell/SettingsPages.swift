@@ -109,6 +109,11 @@ struct ProviderEditor: View {
     @State private var saving = false
     @State private var confirmDelete = false
 
+    private var dirty: Bool {
+        name != (provider?.name ?? "") || baseURL != (provider?.baseURL ?? "")
+            || type != (provider?.type ?? "generic") || !token.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     var body: some View {
         List {
             Section {
@@ -130,10 +135,6 @@ struct ProviderEditor: View {
                 Text("这里只决定怎样连接供应商；缓存时长在每间聊天的模型选择里设置。")
             }
             Section {
-                Button(saving ? "正在安全保存…" : "保存供应商") { Task { await save() } }
-                    .font(.system(size: 16, weight: .semibold))
-                    .disabled(saving || name.trimmingCharacters(in: .whitespaces).isEmpty
-                              || baseURL.trimmingCharacters(in: .whitespaces).isEmpty)
                 if provider != nil {
                     Button("删除供应商", role: .destructive) { confirmDelete = true }
                 }
@@ -144,6 +145,7 @@ struct ProviderEditor: View {
         .modifier(SheetListStyle())
         .navigationTitle(provider?.name ?? "添加供应商")
         .navigationBarTitleDisplayMode(.inline)
+        .saveBar(dirty: dirty, closeAfterSave: true, save: save)
         .onAppear {
             name = provider?.name ?? ""
             baseURL = provider?.baseURL ?? ""
@@ -157,7 +159,11 @@ struct ProviderEditor: View {
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty || baseURL.trimmingCharacters(in: .whitespaces).isEmpty {
+            message = "名称和接口地址都要填"
+            return false
+        }
         saving = true
         defer { saving = false }
         var body: [String: Any] = [
@@ -170,9 +176,10 @@ struct ProviderEditor: View {
         do {
             _ = try await API.shared.request("POST", "api/providers", body: body)
             onChange()
-            dismiss()
+            return true
         } catch {
             message = "没存上：" + error.localizedDescription
+            return false
         }
     }
 
@@ -267,6 +274,12 @@ struct MCPEditor: View {
     @State private var message = ""
     @State private var busy = false
     @State private var confirmDelete = false
+    /// 存着的名称、地址、传输方式；存好留在这页测试，所以存完把它换成现在的。
+    @State private var base: [String] = []
+
+    private var dirty: Bool {
+        !base.isEmpty && ([name, url, transport] != base || !headers.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 
     var body: some View {
         List {
@@ -290,12 +303,8 @@ struct MCPEditor: View {
                 Text("请求头会加密保存在服务器上，之后只能看到「已保存」。")
             }
             Section {
-                Button("保存") { Task { await save() } }
-                    .font(.system(size: 16, weight: .semibold))
-                    .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty
-                              || url.trimmingCharacters(in: .whitespaces).isEmpty)
                 Button("测试连接") { Task { await test() } }
-                    .disabled(busy || savedID.isEmpty)
+                    .disabled(busy || savedID.isEmpty || dirty)
                 if server != nil {
                     Button("删除", role: .destructive) { confirmDelete = true }
                 }
@@ -306,18 +315,25 @@ struct MCPEditor: View {
         .modifier(SheetListStyle())
         .navigationTitle(server?.name ?? "添加 MCP 服务器")
         .navigationBarTitleDisplayMode(.inline)
+        .saveBar(dirty: dirty, save: save)
         .onAppear {
+            guard base.isEmpty else { return }
             savedID = server?.id ?? ""
             name = server?.name ?? ""
             url = server?.url ?? ""
             transport = server?.transport ?? "streamable_http"
+            base = [name, url, transport]
         }
         .confirmationDialog("删掉「\(server?.name ?? "")」？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除", role: .destructive) { Task { await delete() } }
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
+        if name.trimmingCharacters(in: .whitespaces).isEmpty || url.trimmingCharacters(in: .whitespaces).isEmpty {
+            message = "名称和地址都要填"
+            return false
+        }
         busy = true
         defer { busy = false }
         var body: [String: Any] = [
@@ -329,7 +345,7 @@ struct MCPEditor: View {
             guard let data = raw.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 message = "请求头要是一个 JSON 对象"
-                return
+                return false
             }
             body["headers"] = object
         }
@@ -337,10 +353,13 @@ struct MCPEditor: View {
             let json = try await API.shared.request("POST", "api/mcp/servers", body: body)
             savedID = (json["server"] as? [String: Any])?["id"] as? String ?? savedID
             headers = ""
+            base = [name, url, transport]
             message = "保存好了 · 现在可以测试，并在聊天的扳手里勾选"
             onChange()
+            return true
         } catch {
             message = "没存上：" + error.localizedDescription
+            return false
         }
     }
 
@@ -461,10 +480,22 @@ private struct RewriteRuleEditor: View {
     let onChange: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var phrases = ""
-    @State private var reason = ""
-    @State private var enabled = true
+    @State private var phrases: String
+    @State private var reason: String
+    @State private var enabled: Bool
     @State private var message = ""
+
+    init(rule: RewriteRule, onChange: @escaping () -> Void) {
+        self.rule = rule
+        self.onChange = onChange
+        _phrases = State(initialValue: rule.phrases.joined(separator: "\n"))
+        _reason = State(initialValue: rule.reason)
+        _enabled = State(initialValue: rule.enabled)
+    }
+
+    private var dirty: Bool {
+        phrases != rule.phrases.joined(separator: "\n") || reason != rule.reason || enabled != rule.enabled
+    }
 
     var body: some View {
         NavigationStack {
@@ -493,20 +524,12 @@ private struct RewriteRuleEditor: View {
             .modifier(SheetListStyle())
             .navigationTitle(rule.id.isEmpty ? "新规则" : "规则")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { Task { await save() } } }
-            }
+            .saveBar(dirty: dirty, closeTitle: "取消", closeAfterSave: true, save: save)
             .tint(Theme.text)
-            .onAppear {
-                phrases = rule.phrases.joined(separator: "\n")
-                reason = rule.reason
-                enabled = rule.enabled
-            }
         }
     }
 
-    private func save() async {
+    private func save() async -> Bool {
         let list = phrases.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         do {
@@ -514,9 +537,10 @@ private struct RewriteRuleEditor: View {
                 "id": rule.id, "phrases": list, "reason": reason, "enabled": enabled,
             ])
             onChange()
-            dismiss()
+            return true
         } catch {
             message = "没存上：" + error.localizedDescription
+            return false
         }
     }
 

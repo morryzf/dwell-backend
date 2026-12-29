@@ -22,6 +22,9 @@ struct MemoryView: View {
     @State private var draftOpen = false
     @State private var sourceOf: (card: MemoryCard, isDraft: Bool)?
     @State private var confirmDiscardAll = false
+    /// 摘要等行内编辑改了没存的；换页签前问一声。
+    @State private var inlineEdits = InlineEdits()
+    @State private var pendingTab: MemoryStore.Tab?
 
     init(chatID: String, chatTitle: String) {
         _store = StateObject(wrappedValue: MemoryStore(chatID: chatID))
@@ -66,6 +69,17 @@ struct MemoryView: View {
                 .padding(.bottom, 30)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onPreferenceChange(InlineEditsKey.self) { inlineEdits = $0 }
+            .discardDialog(Binding(get: { pendingTab != nil }, set: { if !$0 { pendingTab = nil } }), save: {
+                let next = pendingTab
+                Task {
+                    var ok = true
+                    for save in inlineEdits.saves.values where ok { ok = await save() }
+                    if ok, let next { store.tab = next }
+                }
+            }, discard: {
+                if let next = pendingTab { store.tab = next }
+            })
             .sheet(item: $timelineOf) { card in
                 MemoryTimelineSheet(card: card, store: store)
             }
@@ -98,11 +112,8 @@ struct MemoryView: View {
             .background(PaperBackground())
             .navigationTitle("记忆")
             .navigationBarTitleDisplayMode(.inline)
+            .inlineEditGuard(closeIcon: "xmark")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("关闭")
-                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { openSearch(thread: "") } label: {
                         Image(systemName: "magnifyingglass")
@@ -175,6 +186,7 @@ struct MemoryView: View {
     private func tabButton(_ tab: MemoryStore.Tab, _ title: String, count: Int?) -> some View {
         let selected = store.tab == tab
         return Button {
+            if tab != store.tab && !inlineEdits.saves.isEmpty { pendingTab = tab; return }
             withAnimation(.easeOut(duration: 0.15)) { store.tab = tab }
         } label: {
             HStack(spacing: 4) {
