@@ -10028,6 +10028,35 @@ def _memory_picks_for_reply(chat_id: str, msg_id: str) -> list[str]:
     return list(dict.fromkeys(picks))[:db.MEMORY_PICKS_MAX]
 
 
+def _reply_phases(marks: dict[str, float], started: float, ended: float) -> str:
+    """一次回复的时间花在哪：准备上下文、桥接排队、Claude Code 启动、等第一个字、思考、出字。
+
+    marks 里是各节点第一次出现的 perf_counter 时刻；没出现的那段就不写。
+    """
+    def span(a: float | None, b: float | None) -> str:
+        if a is None or b is None or b < a:
+            return ""
+        return f"{b - a:.1f}s"
+
+    sent = marks.get("sent")
+    status = marks.get("status")
+    agent = marks.get("agent")
+    thinking = marks.get("thinking")
+    text = marks.get("text")
+    first = min((t for t in (thinking, text) if t is not None), default=None)
+    # 只有桥接会报「Claude Code 起好了」；别的通道首字从发出请求算起。
+    ready = agent if agent is not None else sent
+    parts = [
+        ("准备", span(started, sent)),
+        ("排队", span(sent, status) if agent else ""),
+        ("启动", span(status, agent)),
+        ("首字", span(ready, first)),
+        ("思考", span(thinking, text) if thinking is not None and text is not None else ""),
+        ("出字", span(text, ended)),
+    ]
+    return " · ".join(f"{label} {value}" for label, value in parts if value)
+
+
 async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = None,
                         proactive_watch: bool = False, device_time: dict | None = None,
                         focus_context: dict | None = None,
@@ -10281,6 +10310,9 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
     tts_turn_id = msg_id
     reply_started = time.perf_counter()
     model_duration_ms = 0
+    # 各节点第一次出现的时刻，收尾时写进系统日志（见 _reply_phases）。
+    phase_marks: dict[str, float] = {}
+    rewrites = 0
     token_usage_keys = (
         "input_tokens", "context_input_tokens", "output_tokens", "total_tokens", "cached_tokens",
         "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens",
@@ -10451,6 +10483,7 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
             round_text: list[str] = []
             round_usage = {}
             round_started = time.perf_counter()
+            phase_marks.setdefault("sent", round_started)
             async for event in stream_chat(
                 provider, selection["model_id"], messages, tools or None,
                 reasoning_effort=selection.get("reasoning_effort"),
@@ -10462,6 +10495,10 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                 agent_require_language=reply_language if agent_sdk else "",
                 rewrite_guard=True,
             ):
+                if event["type"] in {"thinking", "text"}:
+                    phase_marks.setdefault(event["type"], time.perf_counter())
+                elif event["type"] == "agent_started":
+                    phase_marks.setdefault("agent", time.perf_counter())
                 if event["type"] == "thinking":
                     append_stream_thinking(str(event.get("thinking") or ""))
                 elif event["type"] == "text":
@@ -10474,7 +10511,9 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
                 elif event["type"] == "reset":
                     round_text = []
                     reset_stream()
+                    rewrites += 1
                 elif event["type"] == "cache_status":
+                    phase_marks.setdefault("status", time.perf_counter())
                     cache_protocol = str(event.get("protocol") or "")
                     cache_auth_mode = str(event.get("auth_mode") or "")
                     cache_fallback_reason = str(event.get("fallback_reason") or "")
@@ -10630,8 +10669,16 @@ async def _run_ai_reply(chat_id: str, msg_id: str, watch_context: dict | None = 
             f"缓存写入 {usage_totals['cache_write_tokens']} · "
             f"缓存读取 {usage_totals['cached_tokens']} · "
             f"5m 写入 {usage_totals['cache_write_5m_tokens']} · "
-            f"1h 写入 {usage_totals['cache_write_1h_tokens']}"
+            f"1h 写入 {usage_totals['cache_write_1h_tokens']} · "
+            f"输出 {usage_totals['output_tokens']}"
         )
+        phases = _reply_phases(phase_marks, request_started, time.perf_counter())
+        if phases:
+            cache_log_detail += f" · 用时：{phases}"
+        if round_no:
+            cache_log_detail += f" · 共 {round_no + 1} 轮"
+        if rewrites:
+            cache_log_detail += f" · 打回重说 {rewrites} 次"
         _finish_system_log(
             request_log_id, "success", request_started, detail=cache_log_detail
         )
