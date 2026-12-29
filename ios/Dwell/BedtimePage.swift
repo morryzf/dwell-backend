@@ -467,6 +467,9 @@ struct BedtimeContextPicker: View {
     var text = ""
     /// 预算或聊天换了，外面改这个数让它重算。
     var refresh = 0
+    /// 设置页还没存的预算和聊天，带去一起算。
+    var budget: Int? = nil
+    var chatID: String? = nil
     @EnvironmentObject private var store: BedtimeStore
     @State private var preview: StoryPreview?
     @State private var lastPicked: [String] = []
@@ -491,7 +494,8 @@ struct BedtimeContextPicker: View {
         .task(id: previewKey) {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
-            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text) {
+            if let fresh = try? await StoryAPI.preview(context: context, language: language, text: text,
+                                                       budget: budget, chatID: chatID) {
                 preview = fresh
             }
         }
@@ -503,7 +507,7 @@ struct BedtimeContextPicker: View {
     }
 
     private var previewKey: String {
-        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)"
+        "\(context.hashValue)|\(language)|\(text.count)|\(refresh)|\(budget ?? 0)|\(chatID ?? "-")"
     }
 
     private func chipRow(_ key: String, _ name: String) -> some View {

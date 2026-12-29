@@ -2,10 +2,12 @@ import SwiftUI
 
 /// 默认设置：用哪间聊天、effort、听多久、上下文预算、语言、上下文；版头的稿数、模型、effort；
 /// 小物件开不开、看图改几轮、模型、effort。
-/// 新纸条和箱子空了的时候都照这一套。每改一样就存。
+/// 新纸条和箱子空了的时候都照这一套。改的先记在 draft 里，右上角「保存」一次存。
 struct BedtimeSettings: View {
     @EnvironmentObject private var store: BedtimeStore
     @AppStorage(StoryPlayer.notesAloudKey) private var notesAloud = true
+    @State private var draft = StoryConfig()
+    @State private var aloud = true
     @State private var ready = false
     @State private var note: String?
     @State private var budgetText = ""
@@ -13,7 +15,31 @@ struct BedtimeSettings: View {
     @State private var studio: (ready: Bool, fast: Bool, spots: Bool, missing: [String])?
     @FocusState private var budgetFocused: Bool
 
-    private var cfg: StoryConfig { store.config }
+    private var cfg: StoryConfig { draft }
+
+    private static let keys = ["chat_id", "effort", "minutes", "budget", "language", "context", "paint_rounds",
+                               "paint_provider_id", "paint_model_id", "paint_effort", "spots_on", "spot_rounds",
+                               "spot_provider_id", "spot_model_id", "spot_effort", "notes_on"]
+
+    private func fields(of c: StoryConfig) -> [String: Any] {
+        ["chat_id": c.chatID, "effort": c.effort, "minutes": c.minutes, "budget": c.budget, "language": c.language,
+         "context": c.context.json, "paint_rounds": c.paintRounds, "paint_provider_id": c.paintProviderID,
+         "paint_model_id": c.paintModelID, "paint_effort": c.paintEffort, "spots_on": c.spotsOn,
+         "spot_rounds": c.spotRounds, "spot_provider_id": c.spotProviderID, "spot_model_id": c.spotModelID,
+         "spot_effort": c.spotEffort, "notes_on": c.notesOn]
+    }
+
+    /// 跟存着的不一样的那几项。
+    private var changes: [String: Any] {
+        let now = fields(of: draft), saved = fields(of: store.config)
+        var out: [String: Any] = [:]
+        for key in Self.keys where !NSDictionary(dictionary: [key: now[key]!]).isEqual(to: [key: saved[key]!]) {
+            out[key] = now[key]
+        }
+        return out
+    }
+
+    private var dirty: Bool { ready && (!changes.isEmpty || aloud != notesAloud) }
 
     var body: some View {
         PageScaffold(title: "默认设置", subtitle: "") {
@@ -23,8 +49,11 @@ struct BedtimeSettings: View {
                 Text(note ?? "…").font(.system(size: 14)).foregroundStyle(Theme.dim).padding(.top, 20)
             }
         }
+        .saveBar(dirty: dirty, save: saveAll, discard: {})
         .task {
             await store.reload()
+            draft = store.config
+            aloud = notesAloud
             budgetText = String(store.config.budget)
             ready = store.loaded
             if !ready { note = "没打开" }
@@ -40,9 +69,9 @@ struct BedtimeSettings: View {
         PageSection(text: "聊天")
         Menu {
             let current = cfg.chats.first { $0.id == cfg.currentChatID }
-            Button("当前聊天" + (current.map { " · " + $0.name } ?? "")) { Task { await save(["chat_id": ""]) } }
+            Button("当前聊天" + (current.map { " · " + $0.name } ?? "")) { setChat("") }
             ForEach(cfg.chats) { chat in
-                Button(chat.name + (chat.archived ? "（已归档）" : "")) { Task { await save(["chat_id": chat.id]) } }
+                Button(chat.name + (chat.archived ? "（已归档）" : "")) { setChat(chat.id) }
             }
         } label: {
             selectLabel(chatLabel)
@@ -58,11 +87,11 @@ struct BedtimeSettings: View {
         PageSection(text: "Effort")
         BedtimeChips(options: [("", "跟着聊天" + (cfg.storyChat.map { "（\(StoryText.effort($0.effort))）" } ?? ""))]
                         + StoryText.efforts.map { ($0.key, $0.name) },
-                     selected: cfg.effort) { id in Task { await save(["effort": id]) } }
+                     selected: cfg.effort) { id in draft.effort = id }
 
         PageSection(text: "听多久")
         BedtimeChips(options: [10, 15, 20, 25, 30].map { ($0, "\($0) 分钟") }, selected: cfg.minutes) { m in
-            Task { await save(["minutes": m]) }
+            draft.minutes = m
         }
         Text(lengthText)
             .font(.system(size: 12.5).monospacedDigit())
@@ -84,22 +113,19 @@ struct BedtimeSettings: View {
                 .font(.system(size: 15).monospacedDigit())
                 .frame(width: 100)
                 .focused($budgetFocused)
-                .onSubmit { Task { await saveBudget() } }
-                .onChange(of: budgetFocused) { _, focused in
-                    if !focused { Task { await saveBudget() } }
+                .onChange(of: budgetText) { _, text in
+                    if let value = Int(text.filter(\.isNumber)) { draft.budget = value }
                 }
         }
 
         PageSection(text: "语言")
         BedtimeChips(options: StoryText.languages.map { ($0.key, $0.name) }, selected: cfg.language) { lang in
-            Task { await save(["language": lang]) }
+            draft.language = lang
         }
 
         PageSection(text: "上下文")
-        BedtimeContextPicker(context: Binding(get: { store.config.context }, set: { next in
-            store.config.context = next
-            Task { await save(["context": next.json], refreshPreview: false) }
-        }), language: cfg.language, refresh: refresh)
+        BedtimeContextPicker(context: $draft.context, language: cfg.language, refresh: refresh,
+                             budget: draft.budget, chatID: draft.chatID)
 
         headpieceGroup
         spotGroup
@@ -125,7 +151,7 @@ struct BedtimeSettings: View {
         PageSection(text: "稿数")
         let low = cfg.paintRoundsRange.first ?? 3, high = cfg.paintRoundsRange.last ?? 6
         BedtimeChips(options: Array(low...max(low, high)).map { ($0, "\($0) 稿") }, selected: cfg.paintRounds) { n in
-            Task { await save(["paint_rounds": n]) }
+            draft.paintRounds = n
         }
         Text(cfg.paintRounds <= 3 ? "外形 → 试看稿 → 成稿" : "外形 → 试看稿 ×\(cfg.paintRounds - 2) → 成稿")
             .font(.system(size: 12.5))
@@ -146,10 +172,7 @@ struct BedtimeSettings: View {
             .padding(.top, 18)
         PageGroup {
             PageRow {
-                Toggle("写完就画", isOn: Binding(get: { cfg.spotsOn }, set: { on in
-                    store.config.spotsOn = on
-                    Task { await save(["spots_on": on]) }
-                }))
+                Toggle("写完就画", isOn: $draft.spotsOn)
                 .tint(Theme.send)
                 .foregroundStyle(Theme.text)
             }
@@ -158,7 +181,7 @@ struct BedtimeSettings: View {
         PageSection(text: "看图改几轮")
         let low = cfg.spotRoundsRange.first ?? 0, high = cfg.spotRoundsRange.last ?? 3
         BedtimeChips(options: Array(low...max(low, high)).map { ($0, $0 == 0 ? "不改" : "\($0) 轮") },
-                     selected: cfg.spotRounds) { n in Task { await save(["spot_rounds": n]) } }
+                     selected: cfg.spotRounds) { n in draft.spotRounds = n }
         PageSection(text: "模型")
         modelPicker("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
         Rectangle().fill(Theme.dim.opacity(0.16)).frame(height: 0.5).padding(.top, 38)
@@ -169,15 +192,12 @@ struct BedtimeSettings: View {
             .padding(.top, 18)
         PageGroup {
             PageRow {
-                Toggle("写完就写留言", isOn: Binding(get: { cfg.notesOn }, set: { on in
-                    store.config.notesOn = on
-                    Task { await save(["notes_on": on]) }
-                }))
+                Toggle("写完就写留言", isOn: $draft.notesOn)
                 .tint(Theme.send)
                 .foregroundStyle(Theme.text)
             }
             PageRow {
-                Toggle("读到时念出来", isOn: $notesAloud)
+                Toggle("读到时念出来", isOn: $aloud)
                     .tint(Theme.send)
                     .foregroundStyle(Theme.text)
             }
@@ -189,15 +209,11 @@ struct BedtimeSettings: View {
     @ViewBuilder private func modelPicker(_ prefix: String, modelID: String, effort: String) -> some View {
         let same = "跟写故事一样" + (cfg.storyChat.map { $0.modelID.isEmpty ? "" : "（\($0.modelID)）" } ?? "")
         Menu {
-            Button(same) {
-                Task { await save([prefix + "_provider_id": "", prefix + "_model_id": ""]) }
-            }
+            Button(same) { setModel(prefix, provider: "", model: "") }
             ForEach(providers, id: \.self) { provider in
                 Section(cfg.models.first { $0.providerID == provider }?.providerName ?? "") {
                     ForEach(cfg.models.filter { $0.providerID == provider }) { model in
-                        Button(model.modelID) {
-                            Task { await save([prefix + "_provider_id": model.providerID, prefix + "_model_id": model.modelID]) }
-                        }
+                        Button(model.modelID) { setModel(prefix, provider: model.providerID, model: model.modelID) }
                     }
                 }
             }
@@ -205,7 +221,9 @@ struct BedtimeSettings: View {
             selectLabel(modelID.isEmpty ? same : modelID)
         }
         BedtimeChips(options: [("", "跟着写故事的")] + StoryText.efforts.map { ($0.key, $0.name) },
-                     selected: effort) { id in Task { await save([prefix + "_effort": id]) } }
+                     selected: effort) { id in
+            if prefix == "paint" { draft.paintEffort = id } else { draft.spotEffort = id }
+        }
             .padding(.top, 10)
     }
 
@@ -242,26 +260,35 @@ struct BedtimeSettings: View {
         .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Theme.bubble))
     }
 
-    private func saveBudget() async {
-        guard let value = Int(budgetText.filter(\.isNumber)), value != cfg.budget else {
-            budgetText = String(cfg.budget)
-            return
-        }
-        await save(["budget": value])
-        budgetText = String(store.config.budget)
+    private func setChat(_ id: String) {
+        draft.chatID = id
+        draft.storyChatID = id.isEmpty ? draft.currentChatID : id
     }
 
-    private func save(_ body: [String: Any], refreshPreview: Bool = true) async {
+    private func setModel(_ prefix: String, provider: String, model: String) {
+        if prefix == "paint" { draft.paintProviderID = provider; draft.paintModelID = model }
+        else { draft.spotProviderID = provider; draft.spotModelID = model }
+    }
+
+    private func saveAll() async -> Bool {
+        let patch = changes
+        if draft.context["book"] && draft.context.bookID.isEmpty {
+            note = "开了「书房」就要选一本书"
+            return false
+        }
         do {
-            let fresh = try await StoryAPI.saveSettings(body)
-            // 上下文开关是这页自己在改：不拿回话盖掉，免得连点两下时跳回去。
-            let context = store.config.context
-            store.config = fresh
-            if body["context"] != nil { store.config.context = context }
+            if !patch.isEmpty {
+                store.config = try await StoryAPI.saveSettings(patch)
+            }
+            notesAloud = aloud
+            draft = store.config
+            budgetText = String(store.config.budget)
             note = nil
-            if refreshPreview { refresh += 1 }
+            refresh += 1
+            return true
         } catch {
             note = error.localizedDescription
+            return false
         }
     }
 }
