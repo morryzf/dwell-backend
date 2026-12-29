@@ -699,14 +699,16 @@ async def stream_chat(provider: dict, model_id: str, messages: list, tools: list
                       agent_session_key: str = "", rewrite_guard: bool = False,
                       agent_mcp_servers: dict | None = None,
                       agent_require_english: bool = False,
-                      agent_require_language: str = ""):
+                      agent_require_language: str = "",
+                      agent_builtin_tools: list[str] | None = None):
     """Stream chat through native Anthropic caching or the OpenAI-compatible path.
 
     `session_id` 是供应商侧的缓存分组；`agent_session_key` 是 Claude Code 的会话
     归属，只有想续上同一段对话的入口才传——两者用途不同，不要混用。
 
     `agent_mcp_servers` 只有 Claude Agent SDK 通道用得上：function tools 交不过去，
-    工具改由 Claude Code 通过 MCP 回调 Dwell。
+    工具改由 Claude Code 通过 MCP 回调 Dwell。`agent_builtin_tools` 是这一轮要打开的
+    Claude Code 自带工具（目前只有 WebSearch），桥接那边有白名单。
 
     `agent_require_english` 是语音回复：Claude Code 收尾前查一遍，带了中文就打回重说。
     `agent_require_language` 是这间聊天选的回复语言（zh / en），同样在收尾前查。
@@ -730,6 +732,7 @@ async def stream_chat(provider: dict, model_id: str, messages: list, tools: list
             rewrite_guard=rewrite_guard, mcp_servers=agent_mcp_servers,
             require_english=agent_require_english,
             require_language=agent_require_language,
+            builtin_tools=agent_builtin_tools,
         ):
             yield event
         return
