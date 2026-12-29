@@ -628,6 +628,9 @@ async def stream_bridge_chat(provider: dict, model_id: str, messages: list,
                 compacted = False
                 async for event in _attempt(client, url, headers, payload, box):
                     if event["type"] == "agent_session":
+                        if not sid:
+                            # Claude Code 起好了、MCP 也连上了：系统日志按这个时刻分出「启动」那段。
+                            yield {"type": "agent_started"}
                         sid = event["session_id"]
                         continue
                     if event["type"] == "agent_compacted":

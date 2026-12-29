@@ -687,7 +687,7 @@ class CompactionBookkeepingTest(unittest.TestCase):
             {"type": "agent_session", "session_id": "sess-1"},
             {"type": "text", "text": "吃点清淡的"},
         ])
-        self.assertEqual(events, [{"type": "text", "text": "吃点清淡的"}])
+        self.assertEqual(events, [{"type": "agent_started"}, {"type": "text", "text": "吃点清淡的"}])
         self.assertEqual(saved["seen_cards"], ["c1", "c2"])
         self.assertEqual(saved["reply"], "吃点清淡的")
 
@@ -698,7 +698,7 @@ class CompactionBookkeepingTest(unittest.TestCase):
             {"type": "text", "text": "吃点清淡的"},
         ])
         # 压缩是内部记账，不该漏给前端
-        self.assertEqual(events, [{"type": "text", "text": "吃点清淡的"}])
+        self.assertEqual(events, [{"type": "agent_started"}, {"type": "text", "text": "吃点清淡的"}])
         self.assertEqual(saved["seen_cards"], [])
 
 
