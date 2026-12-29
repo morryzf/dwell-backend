@@ -356,6 +356,11 @@ struct BedtimeStorySettings: View {
     @State private var busy = false
     @State private var note: String?
     @State private var confirmDelete = false
+    @State private var readings: StoryReadings?
+    @State private var pickVoice = ""
+    @State private var pickBody = "tags"
+    @State private var pickNote = "tags"
+    @State private var dropping: StoryReading?
 
     var body: some View {
         PageScaffold(title: story?.title.isEmpty == false ? story!.title : "这一篇", subtitle: "") {
@@ -364,6 +369,7 @@ struct BedtimeStorySettings: View {
                     headpiece(story)
                     spots(story)
                     notes(story)
+                    readingSection
                 }
                 // 首字只给英文故事选（中文照旧是粉底方框）。
                 if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
@@ -383,8 +389,109 @@ struct BedtimeStorySettings: View {
         .confirmationDialog("删掉这篇故事吗？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删掉", role: .destructive) { Task { await remove() } }
         }
+        .confirmationDialog("删掉这份朗读吗？", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
+                            titleVisibility: .visible, presenting: dropping) { item in
+            Button("删掉", role: .destructive) {
+                Task { await readingAction { try await StoryAPI.deleteReading(storyID, reading: item.id) } }
+            }
+        }
         .task {
             do { story = try await StoryAPI.story(storyID) } catch { note = error.localizedDescription }
+            if story?.status == "done", let fresh = try? await StoryAPI.readings(storyID) { take(fresh) }
+        }
+    }
+
+    // MARK: 朗读
+
+    /// 这篇的几份朗读：点一份就播那份；再念一份可以另选音色和语气，旧的留着。
+    @ViewBuilder private var readingSection: some View {
+        if let readings {
+            PageSection(text: "朗读")
+            if !readings.items.isEmpty {
+                PageGroup {
+                    ForEach(Array(readings.items.reversed().enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { PageDivider() }
+                        readingRow(item)
+                    }
+                }
+            }
+            BedtimeVoicePicker(voices: readings.voices, followName: readings.followVoiceName,
+                               tagsSupported: readings.tagsSupported, taggerReady: readings.taggerReady,
+                               voice: $pickVoice, bodyTone: $pickBody, noteTone: $pickNote)
+            BedtimeButton(title: readings.items.isEmpty ? "按这样念" : "再念一份", busy: busy) {
+                Task {
+                    await readingAction {
+                        try await StoryAPI.addReading(storyID, voice: pickVoice, bodyTone: pickBody, noteTone: pickNote)
+                    }
+                }
+            }
+            .padding(.top, 10)
+        }
+    }
+
+    private func readingRow(_ item: StoryReading) -> some View {
+        PageRow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.known ? (item.voiceName.isEmpty ? "音色" : item.voiceName) + " · "
+                        + (item.modelName.isEmpty ? item.modelID : item.modelName) : "设置不详")
+                    .foregroundStyle(Theme.text)
+                Text(readingDetail(item))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if item.active {
+                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.send)
+            }
+            Button("删掉") { dropping = item }
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+                .buttonStyle(.plain)
+                .padding(.leading, 6)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !item.active else { return }
+            Task { await readingAction { try await StoryAPI.useReading(storyID, reading: item.id) } }
+        }
+    }
+
+    private func readingDetail(_ item: StoryReading) -> String {
+        var bits: [String] = []
+        if item.known {
+            bits.append("正文" + item.bodyToneName)
+            bits.append("留言" + item.noteToneName)
+            if !item.tagModelName.isEmpty { bits.append(item.tagModelName) }
+        }
+        let day = Date(timeIntervalSince1970: item.made)
+        let parts = Calendar.current.dateComponents([.month, .day], from: day)
+        bits.append(String(format: "%d-%02d", parts.month ?? 0, parts.day ?? 0))
+        bits.append(item.done >= item.chunks ? "念完了" : "念好 \(item.done)/\(item.chunks) 段")
+        return bits.joined(separator: " · ")
+    }
+
+    private func take(_ fresh: StoryReadings) {
+        let first = readings == nil
+        readings = fresh
+        if first {
+            pickVoice = fresh.voice
+            pickBody = fresh.bodyTone
+            pickNote = fresh.noteTone
+        }
+    }
+
+    /// 换了播哪份、再念一份、删掉一份：正在播这篇就先停下，下次播从新的那份开始。
+    private func readingAction(_ work: () async throws -> StoryReadings) async {
+        busy = true
+        note = nil
+        defer { busy = false }
+        do {
+            let fresh = try await work()
+            if StoryPlayer.shared.isCurrent(storyID) { StoryPlayer.shared.stop() }
+            take(fresh)
+        } catch {
+            note = error.localizedDescription
         }
     }
 
