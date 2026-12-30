@@ -174,17 +174,15 @@ struct BedtimeSettingsForm: View {
     // MARK: I. The Telling
 
     @ViewBuilder private var telling: some View {
-        BookField(label: "Chat") {
+        BookField(label: "Chat", note: cfg.storyChat.map { chat in
+            (chat.modelID.isEmpty ? "no model yet" : chat.modelID) + " · " + StoryText.effort(cfg.effort.isEmpty ? chat.effort : cfg.effort)
+        } ?? "") {
             BookMenu(value: Self.chatName(cfg)) {
                 let current = cfg.chats.first { $0.id == cfg.currentChatID }
                 Button("Current chat" + (current.map { " · " + $0.name } ?? "")) { setChat("") }
                 ForEach(cfg.chats) { chat in
                     Button(chat.name + (chat.archived ? " (archived)" : "")) { setChat(chat.id) }
                 }
-            }
-            if let chat = cfg.storyChat {
-                BookMeta(text: (chat.modelID.isEmpty ? "no model yet" : chat.modelID) + " · "
-                         + StoryText.effort(cfg.effort.isEmpty ? chat.effort : cfg.effort))
             }
         }
         BookField(label: "Effort") {
@@ -193,66 +191,59 @@ struct BedtimeSettingsForm: View {
                 draft.effort = $0
             }
         }
-        BookField(label: "Length") {
+        BookField(label: "Length", note: lengthText) {
             BookPicker(options: minuteChoices.map { ($0, "\($0) minutes") }, selected: cfg.minutes) { draft.minutes = $0 }
-            BookMeta(text: lengthText)
         }
         BookField(label: "Language") {
             BookChoices(options: StoryText.languages.map { ($0.key, $0.name) }, selected: cfg.language) {
                 draft.language = $0
             }
         }
-        BookField(label: "Context") {
+        BedtimeContextPicker(context: $draft.context, language: cfg.language, text: text, refresh: refresh,
+                             budget: draft.budget, chatID: draft.chatID, minutes: draft.minutes) {
             budgetRow
-            BedtimeContextPicker(context: $draft.context, language: cfg.language, text: text, refresh: refresh,
-                                 budget: draft.budget, chatID: draft.chatID, minutes: draft.minutes)
         }
     }
 
     private var budgetRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("Budget").font(BookFont.body(17.5))
-            Spacer()
-            TextField("", text: $budgetText)
-                .keyboardType(.numberPad)
-                .multilineTextAlignment(.trailing)
-                .font(BookFont.body(17.5).monospacedDigit())
-                .fixedSize()
-                .padding(.horizontal, 4)
-                .penUnderline(gap: 5)
-                .onChange(of: budgetText) { _, text in
-                    if let value = Int(text.filter(\.isNumber)) { draft.budget = value }
-                }
-            Text("tokens").font(BookFont.italic(14.5)).foregroundStyle(scheme.book.meta)
+        BookField(label: "Budget", noteInset: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField("", text: $budgetText)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(BookFont.body(17.5).monospacedDigit())
+                    .fixedSize()
+                    .padding(.horizontal, 4)
+                    .penUnderline(gap: 5)
+                    .onChange(of: budgetText) { _, text in
+                        if let value = Int(text.filter(\.isNumber)) { draft.budget = value }
+                    }
+                Text("tokens").font(BookFont.italic(14.5)).foregroundStyle(scheme.book.meta)
+            }
         }
-        .padding(.vertical, 6)
     }
 
     // MARK: II. Pictures
 
     @ViewBuilder private var pictures: some View {
-        BookHeading(text: "Headpiece", top: 0)
-        if let studio {
-            if studio.ready {
-                BookMeta(text: "Studio ready" + (studio.fast ? "" : " · no C filter") + (studio.spots ? "" : " · no specimen"))
-                    .padding(.bottom, 16)
-            } else {
-                BookMeta(text: "Studio missing: " + studio.missing.joined(separator: ", "), warn: true)
-                    .padding(.bottom, 16)
-            }
+        BookHeading(text: "Headpiece", top: 0,
+                    trailing: studio.map { $0.ready ? "Studio ready" + ($0.fast ? "" : " · no C filter") + ($0.spots ? "" : " · no specimen")
+                                                    : "Studio missing" } ?? "",
+                    warn: studio?.ready == false)
+        if let studio, !studio.ready {
+            BookMeta(text: studio.missing.joined(separator: ", "), warn: true).padding(.top, -4).padding(.bottom, 4)
         }
-        BookField(label: "Drafts") {
+        BookField(label: "Drafts",
+                  note: cfg.paintRounds <= 3 ? "shape → proof → final" : "shape → proof ×\(cfg.paintRounds - 2) → final") {
             let low = cfg.paintRoundsRange.first ?? 3, high = cfg.paintRoundsRange.last ?? 6
             BookPicker(options: Array(low...max(low, high)).map { ($0, "\($0) drafts") }, selected: cfg.paintRounds) {
                 draft.paintRounds = $0
             }
-            BookMeta(text: cfg.paintRounds <= 3 ? "shape → proof → final" : "shape → proof ×\(cfg.paintRounds - 2) → final")
         }
         modelFields("paint", modelID: cfg.paintModelID, effort: cfg.paintEffort)
 
         BookHeading(text: "Specimens")
         BookTickRow(title: "Draw when written", on: cfg.spotsOn) { draft.spotsOn.toggle() }
-            .padding(.bottom, 16)
         BookField(label: "Revisions") {
             let low = cfg.spotRoundsRange.first ?? 0, high = cfg.spotRoundsRange.last ?? 3
             BookPicker(options: Array(low...max(low, high)).map { ($0, $0 == 0 ? "None" : $0 == 1 ? "1 round" : "\($0) rounds") },
@@ -363,13 +354,12 @@ struct BedtimeVoicePicker: View {
     }
 
     @ViewBuilder private func tone(_ title: String, _ value: Binding<String>) -> some View {
-        BookField(label: title) {
+        let hint = !tagsSupported ? "voice model ignores tags · read as written"
+            : value.wrappedValue == "tags" && !taggerReady ? "no tagger model · read softly" : ""
+        BookField(label: title, note: hint, noteInset: 0) {
             BookChoices(options: StoryText.tones.map { ($0.key, $0.name) }, selected: value.wrappedValue) {
                 value.wrappedValue = $0
             }
-            let hint = !tagsSupported ? "voice model ignores tags · read as written"
-                : value.wrappedValue == "tags" && !taggerReady ? "no tagger model · read softly" : ""
-            if !hint.isEmpty { BookMeta(text: hint) }
         }
     }
 }
@@ -378,7 +368,7 @@ struct BedtimeVoicePicker: View {
 
 /// 带哪些上下文：每块一行，右边大约多少 tokens，带上的最右一个钢笔勾；指令一条一行缩进一级；
 /// 书房勾上要挑一本书；最下面一道线，写合计。
-struct BedtimeContextPicker: View {
+struct BedtimeContextPicker<Budget: View>: View {
     @Binding var context: StoryContext
     let language: String
     var text = ""
@@ -388,6 +378,8 @@ struct BedtimeContextPicker: View {
     var budget: Int? = nil
     var chatID: String? = nil
     var minutes: Int? = nil
+    /// 标题下面、第一块上面：预算那一行。
+    @ViewBuilder var budgetRow: Budget
     @EnvironmentObject private var store: BedtimeStore
     @Environment(\.colorScheme) private var scheme
     @State private var preview: StoryPreview?
@@ -397,6 +389,8 @@ struct BedtimeContextPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            BookHeading(text: "Context", trailing: preview.map { _ in totalText } ?? "", warn: preview?.ok == false)
+            budgetRow
             ForEach(StoryText.chips, id: \.key) { chip in
                 BookTickRow(title: chip.name, detail: valueText(chip.key), on: context[chip.key]) {
                     set(chip.key, !context[chip.key])
@@ -404,12 +398,6 @@ struct BedtimeContextPicker: View {
                 if chip.key == "voice" { instructionRows }
                 if chip.key == "book" && context["book"] { bookPicker }
             }
-            PenLine().padding(.top, 8)
-            Text(totalText)
-                .font(BookFont.italic(14.5).monospacedDigit())
-                .foregroundStyle(preview?.ok == false ? scheme.book.warn : scheme.book.meta)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 8)
         }
         .task(id: previewKey) {
             try? await Task.sleep(nanoseconds: 250_000_000)

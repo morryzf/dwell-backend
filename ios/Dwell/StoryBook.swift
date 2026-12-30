@@ -1638,15 +1638,15 @@ struct ReadingSettingsSheet: View {
                     .font(BookFont.title(28))
                     .frame(maxWidth: .infinity)
                 BookDivider().padding(.top, 14).padding(.bottom, 22)
-                BookField(label: "English type") {
+                BookField(label: "English") {
                     BookChoices(options: [("garamond", "Garamond"), ("iowan", "Iowan"), ("charter", "Charter")],
                                 selected: fontEn) { fontEn = $0 }
                 }
-                BookField(label: "Chinese type") {
+                BookField(label: "Chinese") {
                     BookChoices(options: [("song", "Song"), ("kai", "Kai"), ("pingfang", "PingFang")],
                                 selected: fontZh) { fontZh = $0 }
                 }
-                BookField(label: "Size") {
+                BookField(label: "Size", stacked: true) {
                     HStack(spacing: 12) {
                         Text("A").font(BookFont.body(14))
                         Slider(value: Binding(get: { Double(size) }, set: { value in

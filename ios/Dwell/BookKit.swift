@@ -210,6 +210,7 @@ struct BookDivider: View {
 /// 一项的名字：金色小型大写。
 struct BookLabel: View {
     let text: String
+    var bottom: CGFloat = 6
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -217,22 +218,38 @@ struct BookLabel: View {
             .font(BookFont.caps(14.5))
             .tracking(1.1)
             .foregroundStyle(scheme.book.gold)
-            .padding(.bottom, 6)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.bottom, bottom)
             .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// 一章里分的段（Headpiece、Specimens）：比标签大一号的 Fell。
+/// 一章里分的段（Headpiece、Specimens）：比标签大一号的 Fell；右边可以跟一句小斜体（Studio ready、合计多少 tokens）。
 struct BookHeading: View {
     let text: String
-    var top: CGFloat = 30
+    var top: CGFloat = 26
+    var trailing = ""
+    var warn = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Text(text)
-            .font(BookFont.title(23))
-            .padding(.top, top)
-            .padding(.bottom, 12)
-            .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(text)
+                .font(BookFont.title(23))
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if !trailing.isEmpty {
+                Text(trailing)
+                    .font(BookFont.italic(14.5).monospacedDigit())
+                    .foregroundStyle(warn ? scheme.book.warn : scheme.book.meta)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(warn ? 3 : 1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.top, top)
+        .padding(.bottom, 6)
     }
 }
 
@@ -251,18 +268,71 @@ struct BookMeta: View {
     }
 }
 
-/// 一项：标签 + 内容，下面留出到下一项的距离。
+/// 一项，像书的目录页：左边金色小型大写的名字，中间一行虚点，右边现在的值（点开再选）。
+/// note 是值下面靠右的一行小斜体（模型、换算成多少字）；noteInset 让它对齐到值而不是小箭头。
+/// 放不进一行的（滑杆、一长段字）用 stacked：名字在上、内容在下。
 struct BookField<Content: View>: View {
     let label: String
+    var note = ""
+    var warn = false
+    var noteInset: CGFloat = 19
+    var stacked = false
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BookLabel(text: label)
-            content
+        if stacked {
+            VStack(alignment: .leading, spacing: 0) {
+                BookLabel(text: label)
+                content
+                noteText
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            VStack(alignment: .trailing, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    BookLabel(text: label, bottom: 0)
+                    BookLeader().padding(.horizontal, 9)
+                    content
+                }
+                noteText.padding(.trailing, noteInset)
+            }
+            .padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
+    }
+
+    @ViewBuilder private var noteText: some View {
+        if !note.isEmpty {
+            Text(note)
+                .font(BookFont.italic(13.5))
+                .foregroundStyle(warn ? scheme.book.warn : scheme.book.meta)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 1)
+        }
+    }
+}
+
+/// 名字和值之间的一行细虚点，在小写字母腰部的高度。
+struct BookLeader: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        LeaderLine()
+            .stroke(scheme.book.faint, style: StrokeStyle(lineWidth: 1.2, dash: [1.2, 1.9]))
+            .frame(minWidth: 12, maxWidth: .infinity, minHeight: 1.2, maxHeight: 1.2)
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4.5 }
+            .accessibilityHidden(true)
+    }
+
+    private struct LeaderLine: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { p in
+                p.move(to: CGPoint(x: rect.minX, y: rect.midY))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            }
+        }
     }
 }
 
@@ -359,7 +429,7 @@ struct BookTickRow: View {
 
 // MARK: - 选
 
-/// 收起来的选择：一行现在的值（后面可以跟一段淡字），下面一道钢笔线，右边小箭头；点开是系统菜单。
+/// 收起来的选择：现在的值（后面可以跟一段淡字）和一个金色小箭头；点开是系统菜单。放在 BookField 的右边。
 struct BookMenu<Items: View>: View {
     let value: String
     var note = ""
@@ -369,18 +439,16 @@ struct BookMenu<Items: View>: View {
     var body: some View {
         let c = scheme.book
         Menu { items } label: {
-            VStack(spacing: 7) {
-                HStack(alignment: .firstTextBaseline) {
-                    (Text(value).foregroundColor(c.ink)
-                        + Text(note.isEmpty ? "" : " " + note).foregroundColor(c.dim))
-                        .font(BookFont.body(17.5))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(c.gold)
-                }
-                PenLine()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                (Text(value).foregroundColor(c.ink)
+                    + Text(note.isEmpty ? "" : " " + note).foregroundColor(c.dim))
+                    .font(BookFont.body(17.5))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(c.gold)
+                    .frame(width: 11)
             }
             .contentShape(Rectangle())
         }
