@@ -224,7 +224,7 @@ class PaintLoopTest(ArtTestBase):
         self.assertEqual(ask[0]["type"], "image_url")
         self.assertIn("the ears look too pointy", ask[1]["text"])
         self.assertIn("keep the rest as it is", ask[1]["text"])
-        self.assertIn("don't mention what you changed", ask[1]["text"])
+        self.assertIn("not how you painted it or what you changed", ask[1]["text"])
         self.assertIn("# r2", ask[1]["text"])
 
     def test_revise_without_a_saved_picture_reruns_the_current_one_first(self):
@@ -449,3 +449,12 @@ class RealSandboxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CaptionTest(unittest.TestCase):
+    def test_caption_is_the_first_paragraph_cut_at_a_sentence(self):
+        self.assertEqual(main._art_caption("A dragon sleeps on a thimble.\nIts tail curls.\n\nThis time I lightened it."),
+                         "A dragon sleeps on a thimble. Its tail curls.")
+        long = main._art_caption("A plum dragon breathes sparks. " * 30)
+        self.assertLessEqual(len(long), main.ART_CAPTION_CHARS)
+        self.assertTrue(long.endswith("sparks."))

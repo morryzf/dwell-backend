@@ -5,6 +5,8 @@ import SwiftUI
 enum BedtimeRoute: Hashable {
     case box
     case slip(StorySlip?)
+    /// 接着讲这一篇：新纸条，接哪篇已经选好。
+    case sequel(String)
     case story(String)
     case storySettings(String)
     case settings
@@ -42,6 +44,7 @@ struct BedtimePage: View {
                         switch route {
                         case .box: BedtimeBox(path: $path)
                         case .slip(let slip): BedtimeSlipEditor(slip: slip, path: $path)
+                        case .sequel(let id): BedtimeSlipEditor(slip: nil, continueFrom: id, path: $path)
                         case .story(let id): BedtimeStoryView(storyID: id, path: $path)
                         case .storySettings(let id): BedtimeStorySettings(storyID: id, path: $path)
                         case .settings: BedtimeSettings()
@@ -225,6 +228,7 @@ struct BedtimeShelf: View {
                     if let status = StoryText.status[item.status] {
                         BedtimeTag(text: status, warn: item.status == "error")
                     }
+                    if !item.seriesText.isEmpty { BedtimeTag(text: "Part " + StoryText.roman(item.part)) }
                     Text(StoryText.date(item.made) + (item.synopsis.isEmpty ? "" : " · " + item.synopsis))
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.dim)
@@ -334,6 +338,8 @@ struct BedtimeBox: View {
 
 struct BedtimeSlipEditor: View {
     let slip: StorySlip?
+    /// 从本篇设置「Continue this story」来的：接哪篇。
+    var continueFrom: String?
     @Binding var path: [BedtimeRoute]
     @EnvironmentObject private var store: BedtimeStore
     @Environment(\.dismiss) private var dismiss
@@ -353,11 +359,15 @@ struct BedtimeSlipEditor: View {
     @State private var baseText = ""
     @State private var basePinned = false
     @State private var baseFields: [String: Any] = [:]
+    @State private var plan = StoryPlan()
+    @State private var basePlan = StoryPlan()
+    /// 能接着讲的：讲完了的那几篇（新的在前）。
+    @State private var told: [Story] = []
 
     private var dirty: Bool {
         guard ready else { return false }
         if slip == nil { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return text != baseText || pinned != basePinned
+        return text != baseText || pinned != basePinned || plan != basePlan
             || !NSDictionary(dictionary: BedtimeSettings.fields(of: draft)).isEqual(to: baseFields)
     }
 
@@ -366,6 +376,7 @@ struct BedtimeSlipEditor: View {
             BookTextField(placeholder: "What to tell", text: $text, lines: 3...8, focus: $focused)
             BookTickRow(title: "Pinned", on: pinned) { pinned.toggle() }
                 .padding(.top, 14)
+            if ready { planFields }
 
             if ready {
                 VStack(spacing: 0) {
@@ -404,7 +415,15 @@ struct BedtimeSlipEditor: View {
         .task {
             guard !ready else { return }
             await store.reload()   // 新纸条照最新的默认填
+            told = ((try? await StoryAPI.home())?.items ?? []).filter { $0.status == "done" }
             var cfg = store.config
+            if let slip {
+                plan = slip.plan
+                basePlan = slip.plan
+            } else if let continueFrom {
+                plan.continueID = continueFrom
+                plan.tags = told.first { $0.id == continueFrom }?.tags ?? []
+            }
             if let slip {
                 text = slip.text
                 pinned = slip.pinned
@@ -435,9 +454,11 @@ struct BedtimeSlipEditor: View {
         defer { busy = false }
         do {
             let saved = try await StoryAPI.saveSlip(id: slip?.id, text: text, language: draft.language,
-                                                    context: draft.context, pinned: pinned, settings: draft.settings)
+                                                    context: draft.context, pinned: pinned, settings: draft.settings,
+                                                    plan: plan)
             baseText = text
             basePinned = pinned
+            basePlan = plan
             baseFields = BedtimeSettings.fields(of: draft)
             if tell {
                 let story = try await StoryAPI.tell(slipID: saved.id)
@@ -447,6 +468,61 @@ struct BedtimeSlipEditor: View {
         } catch {
             note = error.localizedDescription
             return false
+        }
+    }
+
+    // MARK: 想听哪种、长篇、接着讲
+
+    @ViewBuilder private var planFields: some View {
+        BookField(label: "Kind", stacked: true) {
+            BookTagPicker(options: StoryText.tags, selected: plan.tags) { plan.toggle(tag: $0) }
+        }
+        .padding(.top, 10)
+        BookField(label: "Continue") {
+            BookMenu(value: continueName) {
+                Button("New story") { setContinue("") }
+                ForEach(told) { item in
+                    Button(storyName(item)) { setContinue(item.id) }
+                }
+            }
+        }
+        if plan.continueID.isEmpty {
+            BookTickRow(title: "A serial", on: plan.serial) {
+                plan.serial.toggle()
+                if !plan.serial { plan.nights = 0 }
+            }
+            if plan.serial {
+                BookField(label: "Nights") {
+                    BookChoices(options: Self.nightOptions, selected: plan.nights) {
+                        plan.nights = $0
+                    }
+                }
+            }
+        } else {
+            BookTickRow(title: "Final part", on: plan.final) { plan.final.toggle() }
+        }
+    }
+
+    private static let nightOptions: [(Int, String)] = [(0, "Open"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6"), (7, "7")]
+
+    private var continueName: String {
+        guard !plan.continueID.isEmpty else { return "New story" }
+        return told.first { $0.id == plan.continueID }.map(storyName) ?? "Missing story"
+    }
+
+    private func storyName(_ item: Story) -> String {
+        (item.title.isEmpty ? "Untitled" : item.title) + (item.seriesText.isEmpty ? "" : " (Part \(StoryText.roman(item.part)))")
+    }
+
+    /// 选了接哪篇：长篇、几夜不算了，想听哪种默认跟那一夜一样；改回讲新的就不算最后一夜。
+    private func setContinue(_ id: String) {
+        plan.continueID = id
+        if id.isEmpty {
+            plan.final = false
+        } else {
+            plan.serial = false
+            plan.nights = 0
+            if let from = told.first(where: { $0.id == id }) { plan.tags = from.tags }
         }
     }
 

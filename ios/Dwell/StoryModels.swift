@@ -6,8 +6,19 @@ enum StoryText {
     /// 上下文板块，顺序跟网页一样。
     static let chips: [(key: String, name: String)] = [
         ("voice", "Instructions"), ("summary", "Summary"), ("recent", "Chat log"),
-        ("memory", "Memory cards"), ("book", "Study"), ("previous", "Serial"),
+        ("memory", "Memory cards"), ("book", "Study"),
     ]
+    /// 想听哪种：固定这一套，键跟服务器一样。
+    static let tags: [(key: String, name: String)] = [
+        ("fairy_tale", "Fairy tale"), ("myth", "Myth & legend"), ("fable", "Fable"), ("adventure", "Adventure"),
+        ("mystery", "Mystery"), ("fantasy", "Fantasy"), ("scifi", "Sci-fi"), ("eerie", "Eerie"),
+        ("romance", "Romance"), ("comedy", "Comedy"), ("slice", "Slice of life"), ("bittersweet", "Bittersweet"),
+        ("us", "Us"),
+    ]
+    static func roman(_ n: Int) -> String {
+        let all = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+        return n >= 0 && n < all.count ? all[n] : String(n)
+    }
     static let languages: [(key: String, name: String)] = [("zh", "Chinese"), ("en", "English")]
     static let tones: [(key: String, name: String)] = [("tags", "Expressive"), ("soft", "Soft"), ("none", "Plain")]
     static let efforts: [(key: String, name: String)] = [
@@ -133,6 +144,12 @@ struct Story: Identifiable, Equatable {
     var notes: [StoryNote]
     var notesStatus: String
     var notesError: String
+    var tags: [String]
+    var seriesID: String
+    var seriesTitle: String
+    var part: Int
+    var nights: Int
+    var final: Bool
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? ""
@@ -161,6 +178,19 @@ struct Story: Identifiable, Equatable {
         notes = (json["notes"] as? [[String: Any]] ?? []).map(StoryNote.init)
         notesStatus = json["notes_status"] as? String ?? ""
         notesError = json["notes_error"] as? String ?? ""
+        tags = json["tags"] as? [String] ?? []
+        seriesID = json["series_id"] as? String ?? ""
+        seriesTitle = json["series_title"] as? String ?? ""
+        part = (json["part"] as? NSNumber)?.intValue ?? 0
+        nights = (json["nights"] as? NSNumber)?.intValue ?? 0
+        final = json["final"] as? Bool ?? false
+    }
+
+    /// 长篇的第几夜：「系列名 · Part II」；第一夜只写「Part I」；不是长篇空着。
+    var seriesText: String {
+        guard !seriesID.isEmpty, part > 0 else { return "" }
+        let numeral = "Part " + StoryText.roman(part)
+        return part > 1 && !seriesTitle.isEmpty ? seriesTitle + " · " + numeral : numeral
     }
 
     static func == (a: Story, b: Story) -> Bool {
@@ -169,6 +199,7 @@ struct Story: Identifiable, Equatable {
             && a.artError == b.artError && a.artNote == b.artNote && a.artRevisable == b.artRevisable
             && a.spots == b.spots && a.spotsStatus == b.spotsStatus && a.spotsError == b.spotsError
             && a.notes == b.notes && a.notesStatus == b.notesStatus && a.notesError == b.notesError
+            && a.tags == b.tags && a.seriesID == b.seriesID && a.part == b.part
     }
 
     var isBusy: Bool { ["queued", "outlining", "writing"].contains(status) }
@@ -198,6 +229,37 @@ struct Story: Identifiable, Equatable {
     }
 }
 
+/// 纸条上的「想听哪种、长篇、接着讲」：tags 可以多选；serial 是长篇第一夜，nights 0 是不定；
+/// continueID 是接着讲哪篇（接在那一串最后一夜后面），final 是这夜讲完。
+struct StoryPlan: Equatable, Hashable {
+    var tags: [String] = []
+    var serial = false
+    var nights = 0
+    var continueID = ""
+    var final = false
+
+    init() {}
+
+    init(json: [String: Any]?) {
+        let json = json ?? [:]
+        tags = json["tags"] as? [String] ?? []
+        serial = json["serial"] as? Bool ?? false
+        nights = (json["nights"] as? NSNumber)?.intValue ?? 0
+        continueID = json["continue_id"] as? String ?? ""
+        final = json["final"] as? Bool ?? false
+    }
+
+    var json: [String: Any] {
+        ["tags": tags, "serial": serial, "nights": nights, "continue_id": continueID, "final": final]
+    }
+
+    /// 多选里点一下：有就去掉，没有就按固定那套的顺序加进去。
+    mutating func toggle(tag: String) {
+        if tags.contains(tag) { tags.removeAll { $0 == tag } }
+        else { tags = StoryText.tags.map(\.key).filter { $0 == tag || tags.contains($0) } }
+    }
+}
+
 struct StorySlip: Identifiable, Hashable {
     let id: String
     var text: String
@@ -206,6 +268,7 @@ struct StorySlip: Identifiable, Hashable {
     var pinned: Bool
     /// 纸条自己那一整套（StoryConfig.settingKeys 那几项）。
     var settings: [String: Any]
+    var plan: StoryPlan
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? ""
@@ -214,11 +277,12 @@ struct StorySlip: Identifiable, Hashable {
         context = StoryContext(json: json["context"] as? [String: Any])
         pinned = json["pinned"] as? Bool ?? false
         settings = json["settings"] as? [String: Any] ?? [:]
+        plan = StoryPlan(json: json["plan"] as? [String: Any])
     }
 
     static func == (a: StorySlip, b: StorySlip) -> Bool {
         a.id == b.id && a.text == b.text && a.language == b.language && a.context == b.context
-            && a.pinned == b.pinned && NSDictionary(dictionary: a.settings).isEqual(to: b.settings)
+            && a.pinned == b.pinned && a.plan == b.plan && NSDictionary(dictionary: a.settings).isEqual(to: b.settings)
     }
 
     func hash(into hasher: inout Hasher) {
@@ -601,9 +665,9 @@ enum StoryAPI {
     }
 
     static func saveSlip(id: String?, text: String, language: String, context: StoryContext, pinned: Bool,
-                         settings: [String: Any]) async throws -> StorySlip {
+                         settings: [String: Any], plan: StoryPlan) async throws -> StorySlip {
         let body: [String: Any] = ["text": text, "language": language, "context": context.json, "pinned": pinned,
-                                   "settings": settings]
+                                   "settings": settings, "plan": plan.json]
         let json: [String: Any]
         if let id {
             json = try await api.request("PUT", "api/stories/slips/\(id)", body: body)

@@ -5464,15 +5464,11 @@ STORY_OUTLINE_ROUNDS = 5
 STORY_SAVE_EVERY = 0.8
 
 STORY_PROMPT = (
-    "It's story time. Morry is in bed and asked you for a bedtime story: one she can read, or listen to "
-    "in your voice while she falls asleep.\n\n"
-    "Tell it the way bedtime stories were read to us as children: a warm, unhurried voice; simple, "
-    "concrete things she can picture; one small wish or trouble that works itself out gently. Rhythm and "
-    "a little repetition are welcome. No cliffhangers, no frights, nothing that jolts her awake. Towards "
-    "the end, slow down and let everything settle, so the last lines are soft and quiet.\n\n"
+    "It's story time. Morry is in bed and has asked you for a story, to read or to listen to in your voice "
+    "before sleep. Tell a good one, the way a gifted storyteller would at the bedside.\n\n"
     "It will be read aloud, so write only the story itself: no headings, lists, markdown, emoji or "
     "bracketed directions; dialogue in plain quotation marks; paragraphs separated by a blank line.\n\n"
-    "Don't retell a story you've already told (the list is below), unless her slip asks for a sequel."
+    "Don't retell a story you've already told (the list is below), unless tonight is the next part of a serial."
 )
 STORY_VOICE_NOTE = (
     "The instructions above were written for chatting with Morry. Anything in them about formatting, "
@@ -5484,13 +5480,31 @@ STORY_LANGUAGE_RULE = {
 STORY_OUTLINE_ASK = (
     "First, plan the story. Don't write it yet.{tools}\n\n"
     "Reply with only a JSON object, no code fence:\n"
-    '{{"title": "...", "synopsis": "...", "outline": "...", "headpiece": "..."}}\n\n'
+    '{{"title": "...", "synopsis": "...", "outline": "...", "headpiece": "..."{extra_keys}}}\n\n'
     "- title and synopsis (one sentence) in the story's language.\n"
-    "- outline: who's in it, then three to five short beats, then how it settles at the end.\n"
+    "- outline: who's in it, then three to five short beats, then how tonight's telling ends.\n"
     "- headpiece: one sentence in English describing a small picture for the top of the page: two or "
     "three real, named things from the story, one of them doing something to another (for example: "
-    "\"a satin ribbon ties a brass bell to a sprig of holly\")."
+    "\"a satin ribbon ties a brass bell to a sprig of holly\").{extra_lines}"
 )
+STORY_KINDS_LINE = ("\n- kinds: the kinds of story this is, as a list of one to three names taken exactly from: "
+                    "{names}.")
+STORY_NOTES_LINE = ("\n- notes: your private notes for the serial, for later nights only (Morry won't see them): "
+                    "the people, the threads you've planted, where the whole story is heading{nights}.")
+STORY_NOTES_FIRST_LINE = ("\n- notes: you have no notes for this serial yet, so write them now from the story so far "
+                          "and your plan for tonight, for later nights only (Morry won't see them): the people, "
+                          "what has happened, the threads still open, where the whole story is heading.")
+STORY_TAGS_HEAD = "What Morry would like tonight"
+STORY_TAGS_BLEND = "Blend them into one story."
+STORY_NO_TAGS = ("Morry didn't pick a kind of story. Choose one yourself, different from your last few "
+                 "(their kinds are in the list).")
+STORY_SERIAL_FIRST = ("This is the first night of a serial{nights}. Morry will ask for the next part on another night. "
+                      "Take your time: you don't need to finish tonight. Leave threads open and stop at a good place "
+                      "to pause, on a cliffhanger if you like.")
+STORY_SERIAL_NEXT = "Tonight is part {part}{of}. Pick up where the last part stopped."
+STORY_SERIAL_LAST = "Tonight is part {part}{of}. This is the last part: bring the whole story to its end."
+STORY_NOTES_ASK = ("Update your serial notes: what happened tonight, in a few lines; which threads are still open; "
+                   "where it's heading. Reply with the notes only.")
 STORY_WRITE_ASK = (
     "Here is your plan:\n\n{plan}\n\n"
     "Now tell the whole story. Write only the story text, starting with its first line (no title)."
@@ -5525,11 +5539,31 @@ def _story_book_text(book_id: str) -> tuple[str, str]:
     return book["title"], "\n".join(lines)
 
 
-def _story_context(context: dict, language: str, minutes: int, slip_text: str,
-                   exclude_id: str = "", budget: int | None = None, chat_id: str | None = None) -> dict:
-    """按纸条上开的板块拼出这一篇的上下文，并照预算算好。
+def _story_plan_asks(story_plan: dict, serial: dict) -> str:
+    """纸条后面接的几句：想听哪种（没选就让他自己挑、跟最近几篇换换），长篇是第几夜。"""
+    story_plan = stories.normalize_plan(story_plan)
+    lines = []
+    if story_plan["tags"]:
+        names = [stories.TAG_NAMES[key] for key in story_plan["tags"]]
+        lines.append(f"[{STORY_TAGS_HEAD}] " + ", ".join(names) + "."
+                     + (" " + STORY_TAGS_BLEND if len(names) > 1 else ""))
+        lines += [stories.TAG_NOTES[key] for key in story_plan["tags"] if key in stories.TAG_NOTES]
+    else:
+        lines.append(STORY_NO_TAGS)
+    of = f" of {serial['nights']}" if serial["nights"] else ""
+    if serial["part"] == 1:
+        lines.append(STORY_SERIAL_FIRST.format(nights=f", about {serial['nights']} nights" if serial["nights"] else ""))
+    elif serial["part"] > 1:
+        lines.append((STORY_SERIAL_LAST if serial["final"] else STORY_SERIAL_NEXT).format(part=serial["part"], of=of))
+    return "\n".join(lines)
 
-    返回 plan_budget 的结果，另加 system（系统消息）、sections（给他看的几段）、chat_id。
+
+def _story_context(context: dict, language: str, minutes: int, slip_text: str,
+                   exclude_id: str = "", budget: int | None = None, chat_id: str | None = None,
+                   story_plan: dict | None = None, serial: dict | None = None) -> dict:
+    """按纸条上开的板块拼出这一篇的上下文，并照预算算好。story_plan 是纸条上的想听哪种、长篇、接哪篇。
+
+    返回 plan_budget 的结果，另加 system（系统消息）、sections（给他看的几段）、chat_id、serial（这篇在长篇里的位置）。
     """
     cfg = stories.config()
     chat_id = _story_chat_id(chat_id)
@@ -5560,17 +5594,26 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
         _, text = _story_book_text(context["book_id"])
         sections.append(("Your reading notes on a book from the study — the story can draw on it", text))
         fixed["book"] = tokens(text) + 20
-    if context.get("previous"):
-        prev = stories.previous_story(exclude_id)
-        text = (f"{prev['title']}\n\n{prev['body']}" if prev else "(There's no earlier story yet.)")
-        sections.append(("The last story you told her, in full", text))
-        fixed["previous"] = tokens(text) + 20
+    if serial is None:
+        serial = stories.serial_of(story_plan or {}, exclude_id)
+    if serial["last"]:
+        last = serial["last"]
+        notes = stories.series_notes(last["id"]).strip()
+        if notes:
+            sections.append(("Your private notes for this serial", notes))
+            fixed["serial_notes"] = tokens(notes) + 20
+        text = f"{last['title']}\n\n{last.get('body') or ''}"
+        sections.append((f"Last night's part (part {serial['part'] - 1}), in full", text))
+        fixed["serial"] = tokens(text) + 20
     catalog = stories.catalog_text(stories.catalog(exclude_id))
     sections.append(("Stories you've already told (newest first)", catalog))
     fixed["catalog"] = tokens(catalog) + 20
     slip = (f"Morry's slip from the story box:\n{slip_text}" if slip_text.strip() else
             "The story box is empty, so choose tonight's story yourself: something she'd like, "
             "and different from the ones you've already told.")
+    asks = _story_plan_asks(story_plan or {}, serial)
+    if asks:
+        slip += "\n\n" + asks
     fixed["slip"] = tokens(slip) + tokens(head) + 20
     recent_rows = _story_recent_rows(chat_id) if context.get("recent") else None
     plan = stories.plan_budget(cfg["budget"] if budget is None else budget, fixed, recent_rows, bool(context.get("memory")))
@@ -5583,7 +5626,7 @@ def _story_context(context: dict, language: str, minutes: int, slip_text: str,
                      else "(You haven't talked this week.)")
         sections.append(("Your recent conversation with Morry", "\n".join(lines)))
     sections.append(("", slip))
-    plan.update(system=system, chat_id=chat_id,
+    plan.update(system=system, chat_id=chat_id, serial=serial,
                 user="\n\n".join((f"[{title}]\n{body}" if title else body) for title, body in sections))
     return plan
 
@@ -5605,7 +5648,12 @@ def _story_json(raw: str) -> dict:
         raise ValueError("构思的时候他没有交回能读的计划") from exc
     if not isinstance(data, dict):
         raise ValueError("构思的时候他没有交回能读的计划")
-    return {key: str(data.get(key) or "").strip() for key in ("title", "synopsis", "outline", "headpiece")}
+    out = {key: str(data.get(key) or "").strip() for key in ("title", "synopsis", "outline", "headpiece", "notes")}
+    # 他自己挑的那篇报了是哪几种：照名字对回 tag（大小写、前后空白不算）。
+    names = {name.lower(): key for key, name in stories.TAGS}
+    kinds = data.get("kinds") if isinstance(data.get("kinds"), list) else []
+    out["kinds"] = stories.clean_tags([names.get(str(item).strip().lower(), "") for item in kinds])
+    return out
 
 
 STORY_ERROR_PREFIXES = ("[配置错误]", "[供应商错误", "[网络错误]", "[桥接错误]")
@@ -5687,11 +5735,48 @@ def _story_chats() -> dict:
     return {"chats": items, "current_chat_id": current, "story_chat_id": _story_chat_id()}
 
 
-async def _story_outline(plan: dict, memory: bool, selection: dict, provider: dict, chat_id: str) -> dict:
+def _story_outline_ask(memory: bool, picked: bool, serial: dict) -> str:
+    """构思的问法：没选 tag 就让他报是哪几种；长篇让他交笔记（接着讲却还没有笔记的，让他先补一份）。"""
+    keys, lines = "", ""
+    if not picked:
+        keys += ', "kinds": ["..."]'
+        lines += STORY_KINDS_LINE.format(names=", ".join(name for _key, name in stories.TAGS))
+    if serial.get("part"):
+        keys += ', "notes": "..."'
+        if serial["part"] == 1:
+            lines += STORY_NOTES_LINE.format(nights=(f" and roughly how it spreads over {serial['nights']} nights"
+                                                     if serial["nights"] else ""))
+        elif serial.get("last") and not stories.series_notes(serial["last"]["id"]).strip():
+            lines += STORY_NOTES_FIRST_LINE
+    return STORY_OUTLINE_ASK.format(
+        tools=(" If it helps, you can look things up first: DwellMemorySearch searches your memories of her."
+               if memory else ""), extra_keys=keys, extra_lines=lines)
+
+
+async def _story_series_notes(story: dict, before: str, body: str, selection: dict, provider: dict) -> str:
+    """长篇每夜讲完，让他把笔记更新一下（只写几行），存在这一夜上，下一夜接着用。"""
+    part = int(story.get("part") or 1)
+    messages = [{"role": "user", "content": (
+        f"You're telling Morry a serial bedtime story.\n\n[Your notes before tonight]\n{before or '(none)'}\n\n"
+        f"[Tonight's part (part {part}), as you told it]\n{story.get('title') or ''}\n\n{body}\n\n{STORY_NOTES_ASK}")}]
+    parts: list[str] = []
+    async for event in stream_chat(provider, selection["model_id"], messages, None, max_tokens=NOTE_TOKENS * 2,
+                                   reasoning_effort=selection.get("reasoning_effort"),
+                                   thinking_enabled=bool(selection.get("show_thinking", 1))):
+        if event.get("type") == "text":
+            parts.append(str(event.get("text") or ""))
+        elif event.get("type") == "reset":
+            parts.clear()
+    notes = "".join(parts).strip()
+    if not notes or notes.startswith(STORY_ERROR_PREFIXES):
+        raise RuntimeError(notes[:300] or "长篇笔记没写出来")
+    return notes
+
+
+async def _story_outline(plan: dict, memory: bool, selection: dict, provider: dict, chat_id: str,
+                         picked: bool = True) -> dict:
     tools = [MEMORY_SEARCH_TOOL] if memory else None
-    ask = STORY_OUTLINE_ASK.format(tools=(
-        " If it helps, you can look things up first: DwellMemorySearch searches your memories of her."
-        if memory else ""))
+    ask = _story_outline_ask(memory, picked, plan.get("serial") or {})
     messages = plan["system"] + [{"role": "user", "content": plan["user"] + "\n\n" + ask}]
     for round_no in range(STORY_OUTLINE_ROUNDS):
         parts: list[str] = []
@@ -5778,16 +5863,33 @@ async def _story_run(story_id: str) -> None:
         try:
             stories.story_update(story_id, status="outlining", error="")
             selection, provider, chat_id = _story_model(settings)
+            serial = stories.serial_for(story)
+            picked = bool(story["tags"]) and not story["tags_auto"]
             plan = _story_context(context, language, minutes, story["slip_text"], exclude_id=story_id,
-                                  budget=settings["budget"], chat_id=settings["chat_id"])
+                                  budget=settings["budget"], chat_id=settings["chat_id"],
+                                  story_plan={"tags": story["tags"]}, serial=serial)
             if not plan["ok"]:
                 raise ValueError(plan["detail"])
             stories.story_update(story_id, report=_story_report(context, plan))
-            outline = await _story_outline(plan, bool(context.get("memory")), selection, provider, chat_id)
+            outline = await _story_outline(plan, bool(context.get("memory")), selection, provider, chat_id,
+                                           picked=picked)
+            # 长篇笔记先存构思时写的；接着讲的那夜他没写就先接着用前一夜的。
+            notes = outline["notes"] if serial["part"] else ""
+            if serial["part"] > 1 and not notes and serial["last"]:
+                notes = stories.series_notes(serial["last"]["id"])
             stories.story_update(story_id, status="writing", title=outline["title"], synopsis=outline["synopsis"],
-                                 outline=outline["outline"], headpiece=outline["headpiece"])
+                                 outline=outline["outline"], headpiece=outline["headpiece"],
+                                 **({} if picked else {"tags": outline["kinds"], "tags_auto": 1}),
+                                 **({"series_notes": notes} if serial["part"] else {}))
             body = await _story_write(story_id, plan, outline, language, minutes, selection, provider)
             stories.story_update(story_id, body=body, status="done")
+            if serial["part"]:
+                try:
+                    fresh = stories.story_get(story_id) or story
+                    stories.story_update(story_id, series_notes=await _story_series_notes(
+                        fresh, notes, body, selection, provider))
+                except Exception as exc:   # 没更新成就留着构思时那份，不耽误故事
+                    _log_failure("story-serial-notes", exc, chat_id=_story_chat_id())
             _story_notes_maybe(story_id)
             await _story_spots_maybe(story_id)
             await _story_paint_maybe(story_id)
@@ -5855,7 +5957,9 @@ async def _story_notes(story_id: str) -> None:
         language = stories.normalize_language(story["language"])
         plan = _story_context(stories.normalize_context(story["context"]), language, int(story["minutes"]),
                               story.get("slip_text") or "", exclude_id=story_id,
-                              budget=settings["budget"], chat_id=settings["chat_id"])
+                              budget=settings["budget"], chat_id=settings["chat_id"],
+                              story_plan={"tags": [] if story["tags_auto"] else story["tags"]},
+                              serial=stories.serial_for(story))
         if not plan["ok"]:
             raise ValueError(plan["detail"])
         body = story.get("body") or ""
@@ -5981,10 +6085,11 @@ def _story_instructions() -> dict:
 
 
 def _story_preview(context: dict, language: str, minutes: int, slip_text: str = "",
-                   budget: int | None = None, chat_id: str | None = None) -> dict:
+                   budget: int | None = None, chat_id: str | None = None, story_plan: dict | None = None) -> dict:
     """给投稿页看的：每块大约多少 tokens、加起来多少、「最近聊的」带得下几条。
     设置页还没存的预算和聊天也可以带进来算。"""
-    plan = _story_context(context, language, minutes, slip_text, budget=budget, chat_id=chat_id)
+    plan = _story_context(context, language, minutes, slip_text, budget=budget, chat_id=chat_id,
+                          story_plan=story_plan)
     return {"ok": plan["ok"], "detail": plan["detail"], **_story_report(context, plan)}
 
 
@@ -6028,8 +6133,9 @@ async def stories_preview(request: Request):
     except (TypeError, ValueError):
         minutes = cfg["minutes"]
     try:
+        story_plan = stories.normalize_plan(payload.get("plan"))
         return _story_preview(context, language, minutes, str(payload.get("text") or ""),
-                              budget=budget, chat_id=chat_id)
+                              budget=budget, chat_id=chat_id, story_plan=story_plan)
     except ValueError as exc:
         return {"ok": False, "detail": str(exc), "parts": {}, "total": 0, "budget": cfg["budget"],
                 "recent_kept": 0, "recent_dropped": 0, "recent_total": 0, "chips": []}
@@ -6089,7 +6195,8 @@ async def stories_tell(request: Request):
     try:
         _story_model(settings)
         plan = _story_context(context, language, settings["minutes"], (slip or {}).get("text", ""),
-                              budget=settings["budget"], chat_id=settings["chat_id"])
+                              budget=settings["budget"], chat_id=settings["chat_id"],
+                              story_plan=(slip or {}).get("plan"))
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(400, str(exc))
     if not plan["ok"]:
@@ -6527,7 +6634,7 @@ How painting works here:
 - The server is small (two cores). Time limits: shape {shape}s, proof {proof}s, final {final}s. The examples are a good size; don't go far past them. If the final can't finish, the proof becomes the headpiece.
 - What the guide says about prova.sh, condere.sh, cum_textu.py, fonts/ and showing each draft to the person before going on doesn't apply here: the runs are done for you and nobody approves in between. You can't look things up online either: paint things you know well, and if you aren't sure what something really looks like, swap it for something you are sure of.
 - Read the engine with DwellStudioRead before writing: at least examples/first_leaf.py, and one example close to what you want (examples/ has several). oleum/minutiae.py and oleum/res.py hold the ready-made parts.
-- Reply with the whole script in one ```python block. In the last round, after the block, write two or three short lines for her in the story's language: what you painted (who is doing what to whom) and, if you hid something, where.
+- Reply with the whole script in one ```python block. In the last round, after the block, write one short paragraph for Morry in the story's language, two sentences at most: what is in the picture (who is doing what to whom) and, if you hid something, where. Only what can be seen, not how you painted it or what you changed.
 
 —— The engine's guide ——
 {skill}"""
@@ -6557,16 +6664,33 @@ STUDIO_NEXT_ASK = {
               "the guide's last list says: at page size, can you tell in three seconds who is doing what to whom; "
               "does one long curve carry the eye; do the joints look grown together; are the smallest things clean "
               "rather than a tangle of strokes. Return the whole final script; it will run at K=1.3. After the "
-              "block, two or three short lines for her."),
+              "block, the one short paragraph for Morry: only what is in the picture."),
 }
 
 STUDIO_REVISE_RULES = """- This time the headpiece is already painted and Morry has looked at it. You get one round: the picture as it stands, your script, and what Morry would like changed. Return the whole revised script; it runs as the final, K=1.3. Change what Morry asked for and leave everything else as it is. If a run fails you get the error and fix it."""
 
 STUDIO_REVISE_ASK = ("Here is the headpiece as it stands: the picture is your current script, shrunk on the paper colour. "
                      "{wish}Return the whole revised script; it will run as the final, K=1.3. After the block, write the "
-                     "two or three short lines for Morry again, in the story's language, about the whole picture as it "
-                     "is now: what you painted (who is doing what to whom) and, if you hid something, where. They sit "
-                     "under the headpiece as its caption, so don't mention what you changed.")
+                     "one short paragraph for Morry again, in the story's language, two sentences at most, about the "
+                     "whole picture as it is now: what is in it (who is doing what to whom) and, if you hid something, "
+                     "where. It sits under the headpiece as its caption: only what can be seen, not how you painted it "
+                     "or what you changed.")
+ART_CAPTION_CHARS = 400
+
+
+def _art_caption(note: str) -> str:
+    """版头下面那段：只留第一段；太长就停在最后一个完整的句子上，不截半个词。"""
+    text = re.split(r"\n\s*\n", str(note or "").strip(), maxsplit=1)[0].strip()
+    text = re.sub(r"\s*\n\s*", " ", text)
+    if len(text) <= ART_CAPTION_CHARS:
+        return text
+    cut = text[:ART_CAPTION_CHARS]
+    ends = [m.end() for m in stories.SENTENCE_END.finditer(cut)]
+    if ends:
+        return cut[:ends[-1]].strip()
+    return cut.rsplit(" ", 1)[0].rstrip(",;:—-") + "…" if " " in cut else cut + "…"
+
+
 STUDIO_REVISE_WISH = "What Morry would like changed: {wish}\nChange that, and keep the rest as it is. "
 STUDIO_REVISE_SELF = ("Morry didn't say what to change. Look at it the way the guide's last list says, fix the one thing that "
                       "is weakest, and keep the rest as it is. ")
@@ -6774,7 +6898,7 @@ async def _story_paint(story_id: str, revise: bool = False, wish: str = "") -> N
                 stories.story_update(story_id, art_version=version)
                 index += 1
             stories.story_update(story_id, art_status="done", art_stage="", art_round=0,
-                                 art_note=(note or (old_note if revise else ""))[:400])
+                                 art_note=_art_caption(note) or (old_note if revise else ""))
         except asyncio.CancelledError:
             stories.story_update(story_id, art_status="done" if have_proof else "error", art_stage="",
                                  art_error="画到一半停下了" + (("，还是原来那张" if revise and not changed else
