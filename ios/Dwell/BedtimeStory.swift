@@ -170,7 +170,8 @@ struct BedtimeStoryView: View {
     }
 
     private func subtitle(_ story: Story) -> String {
-        [StoryText.date(story.made), StoryText.language(story.language), StoryText.status[story.status] ?? ""]
+        [story.seriesText, StoryText.date(story.made), StoryText.language(story.language),
+         StoryText.status[story.status] ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -373,8 +374,15 @@ struct BedtimeStorySettings: View {
                                    last: chapter == list.last) { open = chapter }
                 }
                 if let note, open == nil { BookMeta(text: note, warn: true).padding(.top, 14) }
-                BookButton(title: "Delete this story", kind: .danger) { confirmDelete = true }
-                    .padding(.top, 38)
+                VStack(spacing: 12) {
+                    if story.status == "done" {
+                        BookButton(title: "Continue this story") { path.append(.sequel(story.id)) }
+                    }
+                    BookButton(title: "Delete this story", kind: .danger) { confirmDelete = true }
+                }
+                .frame(width: 250)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 38)
             } else {
                 BookMeta(text: note ?? "…", warn: note != nil)
             }

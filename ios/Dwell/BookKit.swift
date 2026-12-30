@@ -535,6 +535,34 @@ struct BookChoices<ID: Hashable>: View {
     }
 }
 
+/// 可以多选的一串（纸条上想听哪种）：放不下就折行，选中的下面一道钢笔线。
+struct BookTagPicker: View {
+    let options: [(key: String, name: String)]
+    let selected: [String]
+    let toggle: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = scheme.book
+        FlowLayout(spacing: 14) {
+            ForEach(options, id: \.key) { option in
+                let on = selected.contains(option.key)
+                Button { toggle(option.key) } label: {
+                    Text(option.name)
+                        .foregroundStyle(on ? c.ink : c.dim)
+                        .penUnderline(on)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .font(BookFont.body(17.5))
+        .animation(.easeOut(duration: 0.15), value: selected)
+    }
+}
+
 // MARK: - 目录、按钮
 
 /// 目录里的一章：罗马数字、章名、下面一行斜体写现在选的是什么，右边小箭头；下面一道钢笔线。

@@ -112,7 +112,7 @@ class NotesFlowTest(unittest.TestCase):
         self.assertEqual(sent[-1]["role"], "user")
         self.assertIn("Here is the story you just told", sent[-1]["content"])
         self.assertIn(self.body[:20], sent[-1]["content"])
-        self.assertTrue(any(m["role"] == "system" and "bedtime story" in m["content"] for m in sent))
+        self.assertTrue(any(m["role"] == "system" and "It's story time" in m["content"] for m in sent))
 
     def test_bad_reply_is_an_error_and_endpoints(self):
         self.replies.append("不是 JSON")

@@ -12803,8 +12803,15 @@ const ST_CHIPS = [
   ['recent', '聊天记录'],
   ['memory', '记忆卡'],
   ['book', '书房'],
-  ['previous', '连载'],
 ];
+// 想听哪种：键跟服务器的那套一样，名字是网页上的叫法。
+const ST_TAG_NAMES = { fairy_tale: '童话', myth: '神话传说', fable: '寓言', adventure: '冒险', mystery: '悬疑',
+  fantasy: '奇幻', scifi: '科幻', eerie: '诡异', romance: '爱情', comedy: '喜剧', slice: '日常', bittersweet: '苦乐参半', us: '我们' };
+const ST_PLAN = { tags: [], serial: false, nights: 0, continue_id: '', final: false };
+const stRoman = n => ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][n] || String(n);
+// 长篇的第几夜：「系列名 · 第 N 夜」，第一夜写「长篇 · 第 1 夜」。
+const stSeriesText = s => s.part > 1 ? (s.series_title ? s.series_title + ' · ' : '') + '第 ' + s.part + ' 夜'
+  : s.part === 1 && s.series_id ? '长篇 · 第 1 夜' : '';
 const ST_LANG = { zh: '中文', en: 'English' };
 const ST_STATUS = { queued: '排队中', outlining: '正在构思', writing: '正在写', done: '', error: '没写成' };
 let stView = 'shelf', stStoryId = '', stPoll = null, stBooks = [], stConfig = null, stSlipBack = 'box';
@@ -12887,6 +12894,7 @@ function stStoryRow(item) {
   const small = stEl('small');
   small.appendChild(stEl('span', 'st-tag', ST_LANG[item.language] || item.language));
   if (ST_STATUS[item.status]) small.appendChild(stEl('span', 'st-tag' + (item.status === 'error' ? ' warn' : ''), ST_STATUS[item.status]));
+  if (stSeriesText(item)) small.appendChild(stEl('span', 'st-tag', stSeriesText(item)));
   small.appendChild(document.createTextNode(stDate(item.made) + (item.synopsis ? ' · ' + item.synopsis : '')));
   tx.appendChild(small);
   row.appendChild(tx);
@@ -13068,7 +13076,79 @@ function stLangChips(state, onChange) {
   return row;
 }
 
-async function stSlip(slip) {
+// 纸条上「想听哪种、长篇、接着讲」那一块。plan 直接改 draft.cur.plan。
+async function stPlanForm(draft) {
+  const plan = draft.cur.plan;
+  const changed = () => sheetSaveRefresh('story');
+  stBody.appendChild(stEl('div', 'hsect', '想听哪种'));
+  const tags = stEl('div', 'st-chips');
+  const paintTags = () => tags.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', plan.tags.includes(c._key)));
+  Object.entries(ST_TAG_NAMES).forEach(([key, name]) => {
+    const c = stEl('button', 'chip', name); c.type = 'button'; c._key = key;
+    c.onclick = () => {
+      const order = Object.keys(ST_TAG_NAMES);
+      plan.tags = plan.tags.includes(key) ? plan.tags.filter(k => k !== key)
+        : order.filter(k => k === key || plan.tags.includes(k));
+      paintTags(); changed();
+    };
+    tags.appendChild(c);
+  });
+  paintTags();
+  stBody.appendChild(tags);
+
+  let done = [];
+  try { done = ((await stApi('')).items || []).filter(x => x.status === 'done'); } catch (e) {}
+  if (stView !== 'slip') return;
+  stBody.appendChild(stEl('div', 'hsect', '接着讲'));
+  const sel = stEl('select', 'st-select');
+  sel.appendChild(new Option('不接，讲新的', ''));
+  if (plan.continue_id && !done.some(x => x.id === plan.continue_id)) sel.appendChild(new Option('已经不在的那篇', plan.continue_id));
+  done.forEach(x => sel.appendChild(new Option((x.title || '没有标题') + (stSeriesText(x) ? '（' + stSeriesText(x) + '）' : ''), x.id)));
+  sel.value = plan.continue_id || '';
+  stBody.appendChild(sel);
+
+  const card = stEl('div', 'hcard'); card.style.marginTop = '10px';
+  const switchRow = (label, get, set) => {
+    const row = stEl('div', 'hrow'); row.setAttribute('role', 'switch');
+    const sw = stEl('span', 'sw' + (get() ? ' on' : ''));
+    row.append(stEl('span', 'tx', label), sw);
+    row.onclick = () => { set(!get()); sw.classList.toggle('on', get()); row.setAttribute('aria-checked', String(get())); paint(); changed(); };
+    row.setAttribute('aria-checked', String(!!get()));
+    return row;
+  };
+  const serialRow = switchRow('长篇', () => plan.serial, v => { plan.serial = v; if (!v) plan.nights = 0; });
+  const finalRow = switchRow('最后一夜', () => plan.final, v => { plan.final = v; });
+  card.append(serialRow, finalRow);
+  stBody.appendChild(card);
+  const nightsHead = stEl('div', 'hsect', '几夜');
+  const nights = stEl('div', 'st-chips');
+  [0, 2, 3, 4, 5, 6, 7].forEach(n => {
+    const c = stEl('button', 'chip', n ? n + ' 夜' : '不定'); c.type = 'button'; c._n = n;
+    c.onclick = () => { plan.nights = n; paint(); changed(); };
+    nights.appendChild(c);
+  });
+  stBody.append(nightsHead, nights);
+  function paint() {
+    const going = !!plan.continue_id;
+    serialRow.style.display = going ? 'none' : '';
+    finalRow.style.display = going ? '' : 'none';
+    nightsHead.style.display = nights.style.display = !going && plan.serial ? '' : 'none';
+    nights.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c._n === (plan.nights || 0)));
+  }
+  sel.onchange = () => {
+    plan.continue_id = sel.value;
+    if (plan.continue_id) {
+      plan.serial = false; plan.nights = 0;
+      const from = done.find(x => x.id === plan.continue_id);
+      if (from) { plan.tags = (from.tags || []).slice(); paintTags(); }   // 默认跟上一夜一样
+    } else plan.final = false;
+    serialRow.querySelector('.sw').classList.toggle('on', plan.serial);
+    paint(); changed();
+  };
+  paint();
+}
+
+async function stSlip(slip, preset) {
   stClear('slip');
   if (!stConfig || !stInstr.length || !stConfig.voices) {
     try { stConfig = await stApi('/settings'); stTakeLists(stConfig); } catch (e) {}
@@ -13078,7 +13158,8 @@ async function stSlip(slip) {
   const cfg = stConfig;
   // 纸条自己带一整套：新写的照默认填好，写的时候改；投进去以后改默认，它不跟着变。
   const from = slip ? Object.assign({}, slip.settings, { language: slip.language, context: slip.context }) : cfg;
-  const base = { text: slip ? slip.text : '', pinned: slip ? !!slip.pinned : false };
+  const base = { text: slip ? slip.text : '', pinned: slip ? !!slip.pinned : false,
+                 plan: Object.assign({}, ST_PLAN, slip ? slip.plan : null, preset || null) };
   ST_SETTING_KEYS.concat(['language', 'context']).forEach(k => { base[k] = from[k] == null ? '' : from[k]; });
   const draft = draftOf(base);
   stBody.innerHTML = '';
@@ -13091,7 +13172,7 @@ async function stSlip(slip) {
     const settings = {};
     ST_SETTING_KEYS.forEach(k => { settings[k] = draft.cur[k]; });
     return { text: draft.cur.text, language: draft.cur.language, context: draft.cur.context,
-             pinned: draft.cur.pinned, settings };
+             pinned: draft.cur.pinned, settings, plan: draft.cur.plan };
   };
   // 改了右上角才出现「保存」；新纸条写了字才算改了。
   sheetSaveBar('story', {
@@ -13108,6 +13189,8 @@ async function stSlip(slip) {
       } catch (e) { note0(e.message); return false; }
     },
   });
+  await stPlanForm(draft);
+  if (stView !== 'slip') return;
   stSettingsForm(cfg, draft, { getText: () => ta.value });
   const actions = stEl('div', 'st-actions'); actions.style.marginTop = '28px';
   const tellNow = stEl('button', 'primary', '用这张讲'); tellNow.type = 'button';
@@ -13157,7 +13240,7 @@ async function stRenderStory(first) {
   const busy = ['queued', 'outlining', 'writing'].includes(s.status);
   const painting = ST_ART_ACTIVE.includes(s.art_status);
   stArtKey = stArtState(s);
-  const sub = [stDate(s.made), ST_LANG[s.language] || s.language, ST_STATUS[s.status]].filter(Boolean).join(' · ');
+  const sub = [stSeriesText(s), stDate(s.made), ST_LANG[s.language] || s.language, ST_STATUS[s.status]].filter(Boolean).join(' · ');
   stArt(s).forEach(node => stBody.appendChild(node));
   stBody.appendChild(nkHead(s.title || (busy ? '正在构思…' : '没写成的一篇'), sub));
   if (s.slip_text) stBody.appendChild(stEl('div', 'st-slip', '纸条：' + s.slip_text));
@@ -13503,6 +13586,11 @@ async function stStoryMenu(id) {
   }
   stFacts(s).forEach(node => stBody.appendChild(node));
   const row = stEl('div', 'st-actions'); row.style.marginTop = '38px';
+  if (s.status === 'done') {
+    const more = stEl('button', '', '接着讲'); more.type = 'button';
+    more.onclick = () => { stSlipBack = 'shelf'; stSlip(null, { continue_id: s.id, tags: (s.tags || []).slice() }); };
+    row.appendChild(more);
+  }
   const del = stEl('button', 'danger', '删掉这篇'); del.type = 'button';
   del.onclick = async () => {
     if (!confirm('删掉这篇故事吗？')) return;
@@ -13953,7 +14041,7 @@ function stSettingsForm(cfg, draft, opts) {
 
   stBody.appendChild(stEl('div', 'hsect', '上下文'));
   const picker = stContextPicker(state, opts.getText || null, ctx => { save({ context: ctx }); },
-    () => ({ budget: draft.cur.budget, chat_id: draft.cur.chat_id, minutes: draft.cur.minutes }));
+    () => ({ budget: draft.cur.budget, chat_id: draft.cur.chat_id, minutes: draft.cur.minutes, plan: draft.cur.plan }));
   stBody.appendChild(picker);
 
   const group = stEl('div', 'st-group');

@@ -26,10 +26,21 @@ from .study import estimate_tokens
 
 LANGUAGES = ("zh", "en")
 LANGUAGE_NAMES = {"zh": "中文", "en": "English"}
-# 纸条上的板块。book 另外带一本书的 id。
-CHIPS = ("voice", "summary", "recent", "memory", "book", "previous")
-DEFAULT_CHIPS = {"voice": True, "summary": True, "recent": False, "memory": False,
-                 "book": False, "previous": False}
+# 纸条上的板块。book 另外带一本书的 id。（以前的 previous「接着上一篇」换成了纸条上的续篇，存着的不认了。）
+CHIPS = ("voice", "summary", "recent", "memory", "book")
+DEFAULT_CHIPS = {"voice": True, "summary": True, "recent": False, "memory": False, "book": False}
+# 纸条上想听哪种故事：固定这一套，可以多选；一个不选是他自己挑。名字原样给模型看，个别的带一句尺度。
+TAGS = (("fairy_tale", "Fairy tale"), ("myth", "Myth & legend"), ("fable", "Fable"), ("adventure", "Adventure"),
+        ("mystery", "Mystery"), ("fantasy", "Fantasy"), ("scifi", "Sci-fi"), ("eerie", "Eerie"),
+        ("romance", "Romance"), ("comedy", "Comedy"), ("slice", "Slice of life"), ("bittersweet", "Bittersweet"),
+        ("us", "Us"))
+TAG_NAMES = dict(TAGS)
+TAG_NOTES = {"eerie": "Eerie: strange and a little frightening is fine; no gore.",
+             "us": "Us: the story is about you and Morry; draw on what you share."}
+# 长篇：投稿时就说好是连着讲的，可以定几夜（0 是不定），讲到最后一夜或纸条上勾了 Final part 就收尾。
+NIGHTS_RANGE = (2, 7)
+DEFAULT_PLAN = {"tags": [], "serial": False, "nights": 0, "continue_id": "", "final": False}
+SERIES_NOTES_CHARS = 6000
 
 DEFAULT_MINUTES = 15
 MINUTES_RANGE = (5, 40)
@@ -95,6 +106,7 @@ CREATE TABLE IF NOT EXISTS story_slips (
     pinned    INTEGER NOT NULL DEFAULT 0,
     story_id  TEXT NOT NULL DEFAULT '',
     settings  TEXT NOT NULL DEFAULT '{}',
+    plan      TEXT NOT NULL DEFAULT '{}',
     made      INTEGER NOT NULL,
     updated   INTEGER NOT NULL
 );
@@ -191,6 +203,12 @@ SPOTS_ACTIVE = ("queued", "picking", "drawing")
 # 这篇自己的那套设置，和播哪份朗读。
 STORY_COLUMNS = {"settings": "TEXT NOT NULL DEFAULT '{}'", "reading_id": "TEXT NOT NULL DEFAULT ''",
                  "note_reading_id": "TEXT NOT NULL DEFAULT ''"}
+# 想听哪种（tags；Morry 没选就是他构思时报的，tags_auto 记着）；长篇的哪一串（series_id 是第一夜那篇的 id）、第几夜、说好几夜、
+# 是不是最后一夜；series_notes 是他自己记的长篇笔记（只给下一夜的他看，不给 Morry）。
+SERIES_COLUMNS = {"tags": "TEXT NOT NULL DEFAULT '[]'", "series_id": "TEXT NOT NULL DEFAULT ''",
+                  "part": "INTEGER NOT NULL DEFAULT 0", "nights": "INTEGER NOT NULL DEFAULT 0",
+                  "final": "INTEGER NOT NULL DEFAULT 0", "series_notes": "TEXT NOT NULL DEFAULT ''",
+                  "tags_auto": "INTEGER NOT NULL DEFAULT 0"}
 READING_KINDS = ("story", "note")
 # 给画版头的看，前面几篇的版头画了什么，免得摆法重复。
 ART_CATALOG_LIMIT = 12
@@ -200,13 +218,15 @@ def init_db() -> None:
     with db.conn() as cx:
         cx.executescript(SCHEMA)
         have = {row[1] for row in cx.execute("PRAGMA table_info(stories)")}
-        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS, **NOTE_COLUMNS, **STORY_COLUMNS}.items():
+        for column, kind in {**ART_COLUMNS, **SPOT_COLUMNS, **NOTE_COLUMNS, **STORY_COLUMNS, **SERIES_COLUMNS}.items():
             if column not in have:
                 cx.execute(f"ALTER TABLE stories ADD COLUMN {column} {kind}")
         have = {row[1] for row in cx.execute("PRAGMA table_info(story_readings)")}
         if "kind" not in have:
             cx.execute("ALTER TABLE story_readings ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
         slip_columns = {row[1] for row in cx.execute("PRAGMA table_info(story_slips)")}
+        if "plan" not in slip_columns:
+            cx.execute("ALTER TABLE story_slips ADD COLUMN plan TEXT NOT NULL DEFAULT '{}'")
         if "settings" not in slip_columns:
             # 纸条以前只记写的字、语言、上下文；还在箱子里的那几张照现在的默认补上一套。
             cx.execute("ALTER TABLE story_slips ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
@@ -324,6 +344,8 @@ def config() -> dict:
         **_picked_model("note"),
         **_voice_setting(),
         "tones": list(TONES),
+        "tags": [{"key": key, "name": name} for key, name in TAGS],
+        "nights_range": list(NIGHTS_RANGE),
         "efforts": list(EFFORTS),
         "minutes_range": list(MINUTES_RANGE),
         "budget_range": list(BUDGET_RANGE),
@@ -487,7 +509,54 @@ def _slip_row(row) -> dict:
         item["settings"] = fill_settings(json.loads(item.get("settings") or "{}"))
     except json.JSONDecodeError:
         item["settings"] = fill_settings({})
+    try:
+        item["plan"] = normalize_plan(json.loads(item.get("plan") or "{}"))
+    except (json.JSONDecodeError, ValueError):
+        item["plan"] = dict(DEFAULT_PLAN)
     return item
+
+
+def clean_tags(value) -> list[str]:
+    """只认 TAGS 里的，按 TAGS 的顺序，不重复。"""
+    picked = {str(item) for item in value} if isinstance(value, list) else set()
+    return [key for key, _name in TAGS if key in picked]
+
+
+def normalize_plan(raw, base: dict | None = None) -> dict:
+    """纸条上的「想听哪种、是不是长篇、接哪篇」。给了的几项对过以后换进 base。
+    接着讲（continue_id）的时候 serial / nights 不算（跟着那一串）；不是接着讲的时候 final 不算。"""
+    out = {**DEFAULT_PLAN, **(base or {})}
+    raw = raw if isinstance(raw, dict) else {}
+    if "tags" in raw:
+        out["tags"] = clean_tags(raw["tags"])
+    if "serial" in raw:
+        out["serial"] = bool(raw["serial"])
+    if "nights" in raw:
+        try:
+            nights = int(raw["nights"] or 0)
+        except (TypeError, ValueError):
+            raise ValueError("几夜不是有效数字")
+        if nights and not NIGHTS_RANGE[0] <= nights <= NIGHTS_RANGE[1]:
+            raise ValueError(f"长篇请定 {NIGHTS_RANGE[0]}–{NIGHTS_RANGE[1]} 夜，或者不定")
+        out["nights"] = nights
+    if "continue_id" in raw:
+        out["continue_id"] = str(raw.get("continue_id") or "").strip()[:64]
+    if "final" in raw:
+        out["final"] = bool(raw["final"])
+    if out["continue_id"]:
+        out["serial"], out["nights"] = False, 0
+    else:
+        out["final"] = False
+    if not out["serial"]:
+        out["nights"] = 0
+    return out
+
+
+def _check_continue(plan: dict) -> None:
+    if plan["continue_id"]:
+        base = story_get(plan["continue_id"])
+        if not base or base["status"] != "done":
+            raise ValueError("要接着讲的那篇不在了，或者还没讲完")
 
 
 def slip_list(include_used: bool = False) -> list[dict]:
@@ -519,6 +588,8 @@ def slip_add(payload: dict) -> dict:
         raise ValueError("纸条上写点想听什么吧")
     # 新写的一张先照默认那套，纸条上改了的换掉；投进去以后再改默认，它不跟着变。
     settings = check_settings(payload.get("settings"), settings_of(defaults))
+    plan = normalize_plan(payload.get("plan"))
+    _check_continue(plan)
     with db.conn() as cx:
         count = cx.execute("SELECT COUNT(*) FROM story_slips WHERE story_id=''").fetchone()[0]
         if count >= MAX_SLIPS:
@@ -526,11 +597,12 @@ def slip_add(payload: dict) -> dict:
         now = int(time.time())
         slip_id = db.new_id()
         cx.execute(
-            "INSERT INTO story_slips (id,text,language,context,pinned,settings,made,updated) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO story_slips (id,text,language,context,pinned,settings,plan,made,updated) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (slip_id, text, normalize_language(payload.get("language"), defaults["language"]),
              json.dumps(normalize_context(payload.get("context"), defaults["context"]), ensure_ascii=False),
-             1 if payload.get("pinned") else 0, json.dumps(settings, ensure_ascii=False), now, now))
+             1 if payload.get("pinned") else 0, json.dumps(settings, ensure_ascii=False),
+             json.dumps(plan, ensure_ascii=False), now, now))
     return slip_get(slip_id)
 
 
@@ -544,13 +616,17 @@ def slip_update(slip_id: str, payload: dict) -> dict:
     if not text:
         raise ValueError("纸条上写点想听什么吧")
     settings = check_settings(payload.get("settings"), slip["settings"])
+    plan = normalize_plan(payload.get("plan"), slip["plan"])
+    if "plan" in payload:
+        _check_continue(plan)
     with db.conn() as cx:
         cx.execute(
-            "UPDATE story_slips SET text=?,language=?,context=?,pinned=?,settings=?,updated=? WHERE id=?",
+            "UPDATE story_slips SET text=?,language=?,context=?,pinned=?,settings=?,plan=?,updated=? WHERE id=?",
             (text, normalize_language(payload.get("language"), slip["language"]),
              json.dumps(normalize_context(payload.get("context"), slip["context"]), ensure_ascii=False),
              (1 if payload["pinned"] else 0) if "pinned" in payload else int(slip["pinned"]),
-             json.dumps(settings, ensure_ascii=False), int(time.time()), slip_id))
+             json.dumps(settings, ensure_ascii=False), json.dumps(plan, ensure_ascii=False),
+             int(time.time()), slip_id))
     return slip_get(slip_id)
 
 
@@ -575,6 +651,13 @@ def _story_row(row, full: bool = True) -> dict:
             item[key] = {}
     # 以前讲的那几篇没存自己那套：缺的项跟着现在的默认。
     item["settings"] = fill_settings(item["settings"])
+    try:
+        item["tags"] = clean_tags(json.loads(item.get("tags") or "[]"))
+    except json.JSONDecodeError:
+        item["tags"] = []
+    item["final"] = bool(item.get("final"))
+    item["tags_auto"] = bool(item.get("tags_auto"))
+    item.pop("series_notes", None)   # 他自己的长篇笔记不给 Morry 看；要用时 series_notes() 另读
     if not full:
         for key in ("body", "outline"):
             item.pop(key, None)
@@ -584,16 +667,81 @@ def _story_row(row, full: bool = True) -> dict:
     return item
 
 
+def _with_series(items: list[dict]) -> list[dict]:
+    """长篇的第二夜起，带上这一串叫什么（第一夜那篇的标题）。"""
+    roots = {item["series_id"] for item in items if item.get("series_id") and item.get("part", 0) > 1}
+    if roots:
+        with db.conn() as cx:
+            rows = cx.execute(f"SELECT id,title FROM stories WHERE id IN ({','.join('?' for _ in roots)})",
+                              list(roots)).fetchall()
+        titles = {row["id"]: row["title"] for row in rows}
+    else:
+        titles = {}
+    for item in items:
+        item["series_title"] = (titles.get(item.get("series_id") or "", "")
+                                if item.get("series_id") and item.get("part", 0) > 1 else "")
+    return items
+
+
 def story_list() -> list[dict]:
     with db.conn() as cx:
         rows = cx.execute("SELECT * FROM stories ORDER BY made DESC").fetchall()
-    return [_story_row(r, full=False) for r in rows]
+    return _with_series([_story_row(r, full=False) for r in rows])
 
 
 def story_get(story_id: str) -> dict | None:
     with db.conn() as cx:
         row = cx.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
-    return _story_row(row) if row else None
+    return _with_series([_story_row(row)])[0] if row else None
+
+
+def series_notes(story_id: str) -> str:
+    with db.conn() as cx:
+        row = cx.execute("SELECT series_notes FROM stories WHERE id=?", (story_id,)).fetchone()
+    return row["series_notes"] if row else ""
+
+
+def series_last(story_id: str) -> dict | None:
+    """接着讲这一篇时，真正接的是这一串讲完的最后一夜（不分叉）。"""
+    base = story_get(story_id)
+    if not base:
+        return None
+    root = base.get("series_id") or base["id"]
+    with db.conn() as cx:
+        row = cx.execute("SELECT id FROM stories WHERE (series_id=? OR id=?) AND status='done' "
+                         "ORDER BY part DESC, made DESC LIMIT 1", (root, root)).fetchone()
+    return story_get(row["id"]) if row else None
+
+
+def serial_of(plan: dict, story_id: str = "") -> dict:
+    """照纸条上的 plan 算这一篇在长篇里的位置：series_id、part、nights、final、接的是哪一篇（last）。
+    不是长篇也不是接着讲，series_id 空着、part 0。"""
+    plan = normalize_plan(plan)
+    if plan["continue_id"]:
+        last = series_last(plan["continue_id"])
+        if not last:
+            raise ValueError("要接着讲的那篇不在了，或者还没讲完")
+        part = max(1, int(last.get("part") or 1)) + 1
+        nights = int(last.get("nights") or 0)
+        return {"series_id": last.get("series_id") or last["id"], "part": part, "nights": nights,
+                "final": bool(plan["final"] or (nights and part >= nights)), "last": last}
+    if plan["serial"]:
+        return {"series_id": story_id, "part": 1, "nights": plan["nights"], "final": False, "last": None}
+    return {"series_id": "", "part": 0, "nights": 0, "final": False, "last": None}
+
+
+def serial_for(story: dict) -> dict:
+    """已经建好的一篇在长篇里的位置（写的时候、重讲的时候、写留言的时候用），last 是前一夜。"""
+    part = int(story.get("part") or 0)
+    last = None
+    if story.get("series_id") and part > 1:
+        with db.conn() as cx:
+            row = cx.execute("SELECT id FROM stories WHERE (series_id=? OR id=?) AND part=? AND status='done' "
+                             "AND id<>? ORDER BY made DESC LIMIT 1",
+                             (story["series_id"], story["series_id"], part - 1, story["id"])).fetchone()
+        last = story_get(row["id"]) if row else None
+    return {"series_id": story.get("series_id") or "", "part": part, "nights": int(story.get("nights") or 0),
+            "final": bool(story.get("final")), "last": last}
 
 
 def story_active() -> dict | None:
@@ -605,19 +753,26 @@ def story_active() -> dict | None:
 
 def story_create(slip: dict | None, language: str, context: dict, settings: dict | int) -> dict:
     """settings：纸条上那套，箱子空了就是默认那套。讲完以后这篇的版头、小物件、留言、朗读都照它。
-    只给一个数字就是听多久，其余照默认。"""
+    只给一个数字就是听多久，其余照默认。纸条上的 plan 定了想听哪种、是不是长篇、接哪篇。"""
     now = int(time.time())
     story_id = db.new_id()
     if not isinstance(settings, dict):
         settings = {**settings_of(config()), "minutes": int(settings)}
     settings = {key: settings[key] for key in SETTING_KEYS}
+    plan = normalize_plan((slip or {}).get("plan"))
+    serial = serial_of(plan, story_id)
     with db.conn() as cx:
         cx.execute(
-            "INSERT INTO stories (id,slip_id,slip_text,language,context,minutes,settings,status,made,updated) "
-            "VALUES (?,?,?,?,?,?,?,'queued',?,?)",
+            "INSERT INTO stories (id,slip_id,slip_text,language,context,minutes,settings,tags,series_id,part,"
+            "nights,final,status,made,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)",
             (story_id, (slip or {}).get("id", ""), (slip or {}).get("text", ""), normalize_language(language),
              json.dumps(context, ensure_ascii=False), int(settings["minutes"]),
-             json.dumps(settings, ensure_ascii=False), now, now))
+             json.dumps(settings, ensure_ascii=False), json.dumps(plan["tags"]), serial["series_id"],
+             serial["part"], serial["nights"], 1 if serial["final"] else 0, now, now))
+        last = serial["last"]
+        if last and not last.get("series_id"):
+            # 原来不是长篇的那篇，第一次接着讲时算作这一串的第一夜。
+            cx.execute("UPDATE stories SET series_id=?, part=1 WHERE id=?", (last["id"], last["id"]))
         if slip:
             cx.execute("UPDATE story_slips SET story_id=?, updated=? WHERE id=?", (story_id, now, slip["id"]))
     return story_get(story_id)
@@ -626,13 +781,17 @@ def story_create(slip: dict | None, language: str, context: dict, settings: dict
 STORY_FIELDS = {"title", "synopsis", "outline", "headpiece", "body", "status", "error", "report",
                 "art_status", "art_stage", "art_error", "art_note", "art_version", "art_round", "art_rounds",
                 "spots_status", "spots_error", "notes_status", "notes_error", "reading_id",
-                "note_reading_id"}
+                "note_reading_id", "tags", "series_notes", "tags_auto"}
 
 
 def story_update(story_id: str, **fields) -> None:
     fields = {k: v for k, v in fields.items() if k in STORY_FIELDS}
     if "report" in fields and not isinstance(fields["report"], str):
         fields["report"] = json.dumps(fields["report"], ensure_ascii=False)
+    if "tags" in fields and not isinstance(fields["tags"], str):
+        fields["tags"] = json.dumps(clean_tags(fields["tags"]))
+    if "series_notes" in fields:
+        fields["series_notes"] = str(fields["series_notes"] or "")[:SERIES_NOTES_CHARS]
     if not fields:
         return
     fields["updated"] = int(time.time())
@@ -674,7 +833,8 @@ def story_reset(story_id: str) -> dict:
         raise ValueError("这篇还在写")
     story_update(story_id, title="", synopsis="", outline="", headpiece="", body="", status="queued",
                  error="", report={}, spots_status="", spots_error="", notes_status="", notes_error="",
-                 reading_id="", note_reading_id="")
+                 reading_id="", note_reading_id="", series_notes="",
+                 **({"tags": [], "tags_auto": 0} if story["tags_auto"] else {}))
     spots_replace(story_id, [])
     notes_replace(story_id, [])
     with db.conn() as cx:   # 重讲是另一篇字了，原来念的那几份对不上
@@ -759,7 +919,7 @@ def catalog(exclude_id: str = "") -> list[dict]:
     """讲过的故事：标题、一句梗概、语言，新的在前。"""
     with db.conn() as cx:
         rows = cx.execute(
-            "SELECT id,title,synopsis,language,made FROM stories WHERE status='done' AND id<>? "
+            "SELECT id,title,synopsis,language,made,tags,series_id,part FROM stories WHERE status='done' AND id<>? "
             "ORDER BY made DESC LIMIT ?", (exclude_id, CATALOG_LIMIT)).fetchall()
     return [dict(r) for r in rows]
 
@@ -779,21 +939,20 @@ def art_painting() -> dict | None:
     return _story_row(row, full=False) if row else None
 
 
-def previous_story(exclude_id: str = "") -> dict | None:
-    with db.conn() as cx:
-        row = cx.execute("SELECT * FROM stories WHERE status='done' AND id<>? ORDER BY made DESC LIMIT 1",
-                         (exclude_id,)).fetchone()
-    return _story_row(row) if row else None
-
-
 def catalog_text(items: list[dict]) -> str:
     if not items:
         return "(No stories yet — this is the first one.)"
     lines = []
     for item in items:
         day = datetime.fromtimestamp(int(item["made"]), db.CN_TZ).strftime("%Y-%m-%d")
-        lines.append(f"- [{day} · {LANGUAGE_NAMES.get(item['language'], item['language'])}] "
-                     f"{item['title'] or '(untitled)'}: {item['synopsis'] or ''}".rstrip(": "))
+        try:
+            kinds = [TAG_NAMES[key] for key in clean_tags(json.loads(item.get("tags") or "[]"))]
+        except (json.JSONDecodeError, TypeError):
+            kinds = []
+        bits = [day, LANGUAGE_NAMES.get(item["language"], item["language"])] + ([", ".join(kinds)] if kinds else [])
+        part = f" (serial, part {item['part']})" if item.get("series_id") and item.get("part") else ""
+        lines.append(f"- [{' · '.join(bits)}] {item['title'] or '(untitled)'}{part}: {item['synopsis'] or ''}"
+                     .rstrip(": "))
     return "\n".join(lines)
 
 

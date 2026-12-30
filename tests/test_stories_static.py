@@ -19,7 +19,7 @@ class StoriesStaticTest(unittest.TestCase):
 
     def test_slips_pick_language_and_context(self):
         for text in ("'投一张'", "['voice', '指令']", "['summary', '摘要']", "['recent', '聊天记录']",
-                     "['memory', '记忆卡']", "['previous', '连载']", "English"):
+                     "['memory', '记忆卡']", "mystery: '悬疑'", "'接着讲'", "English"):
             self.assertIn(text, self.html)
 
     def test_settings_hold_the_defaults(self):

@@ -274,6 +274,99 @@ class TellTest(StoryTestBase):
         self.assertEqual(self.client.delete(f"/api/stories/{first['id']}").status_code, 200)
         self.assertEqual([s["text"] for s in stories.slip_list(include_used=True)], ["y"])
 
+    def _plan_outline(self, title, **extra):
+        return [{"type": "text", "text": json.dumps({"title": title, "synopsis": "s", "outline": "o",
+                                                      "headpiece": "h", **extra}, ensure_ascii=False)}]
+
+    def test_picked_tags_go_to_him_with_their_notes(self):
+        self.client.post("/api/stories/settings", json={"notes_on": False})
+        r = self.client.post("/api/stories/slips", json={"text": "a lighthouse",
+                                                         "plan": {"tags": ["eerie", "mystery", "nope"]}})
+        self.assertEqual(r.json()["item"]["plan"]["tags"], ["mystery", "eerie"])
+        self.rounds = [self._plan_outline("The Lamp"), [{"type": "text", "text": "Once."}]]
+        story = self._tell()
+        self.assertEqual((story["tags"], story["tags_auto"]), (["mystery", "eerie"], False))
+        prompt = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("[What Morry would like tonight] Mystery, Eerie. Blend them into one story.", prompt)
+        self.assertIn("Eerie: strange and a little frightening is fine; no gore.", prompt)
+        self.assertNotIn('"kinds"', prompt)
+        self.assertNotIn("settles", json.dumps([m["messages"] for m in self.seen]))
+
+    def test_without_tags_he_picks_and_says_which(self):
+        self.client.post("/api/stories/settings", json={"notes_on": False})
+        stories.slip_add({"text": "anything"})
+        self.rounds = [self._plan_outline("The Fox", kinds=["fairy tale", "Comedy", "Opera"]),
+                       [{"type": "text", "text": "Once."}]]
+        story = self._tell()
+        self.assertIn("Choose one yourself", self.seen[0]["messages"][-1]["content"])
+        self.assertIn('"kinds"', self.seen[0]["messages"][-1]["content"])
+        self.assertEqual((story["tags"], story["tags_auto"]), (["fairy_tale", "comedy"], True))
+        self.assertIn("· Fairy tale, Comedy] The Fox", stories.catalog_text(stories.catalog()))
+        # 重讲时他报的那几种不当成 Morry 选的。
+        self.client.post(f"/api/stories/{story['id']}/retry")
+        self.assertEqual(stories.story_get(story["id"])["tags"], [])
+
+    def test_a_serial_keeps_notes_and_picks_up_where_it_stopped(self):
+        self.client.post("/api/stories/settings", json={"notes_on": False})
+        self.assertEqual(self.client.post("/api/stories/slips", json={
+            "text": "x", "plan": {"serial": True, "nights": 9}}).status_code, 400)
+        stories.slip_add({"text": "a long one", "plan": {"serial": True, "nights": 3, "tags": ["adventure"]}})
+        self.rounds = [self._plan_outline("Night One", notes="PLAN NOTES"), [{"type": "text", "text": "BODY ONE"}],
+                       [{"type": "text", "text": "NOTES AFTER ONE"}]]
+        first = self._tell()
+        self.assertEqual((first["series_id"], first["part"], first["nights"]), (first["id"], 1, 3))
+        ask = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("This is the first night of a serial, about 3 nights.", ask)
+        self.assertIn("roughly how it spreads over 3 nights", ask)
+        self.assertIn("BODY ONE", self.seen[2]["messages"][-1]["content"])
+        self.assertEqual(stories.series_notes(first["id"]), "NOTES AFTER ONE")
+        self.assertNotIn("series_notes", self.client.get(f"/api/stories/{first['id']}").json()["item"])
+
+        stories.slip_add({"text": "more", "plan": {"continue_id": first["id"], "tags": ["adventure"]}})
+        self.seen.clear()
+        self.rounds = [self._plan_outline("Night Two"), [{"type": "text", "text": "BODY TWO"}],
+                       [{"type": "text", "text": "NOTES AFTER TWO"}]]
+        second = self._tell()
+        self.assertEqual((second["series_id"], second["part"], second["final"]), (first["id"], 2, False))
+        self.assertEqual(second["series_title"], "Night One")
+        ask = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("[Your private notes for this serial]\nNOTES AFTER ONE", ask)
+        self.assertIn("[Last night's part (part 1), in full]\nNight One\n\nBODY ONE", ask)
+        self.assertIn("Tonight is part 2 of 3. Pick up where the last part stopped.", ask)
+        self.assertIn("(serial, part 1)", ask)
+
+        # 从第一夜再接也接在最后一夜后面，不分叉；到第三夜就是最后一夜。
+        stories.slip_add({"text": "end", "plan": {"continue_id": first["id"]}})
+        self.seen.clear()
+        self.rounds = [self._plan_outline("Night Three"), [{"type": "text", "text": "BODY THREE"}],
+                       [{"type": "text", "text": "NOTES AFTER THREE"}]]
+        third = self._tell()
+        self.assertEqual((third["part"], third["final"]), (3, True))
+        ask = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("Night Two\n\nBODY TWO", ask)
+        self.assertNotIn("BODY ONE", ask)
+        self.assertIn("This is the last part: bring the whole story to its end.", ask)
+
+    def test_any_story_can_be_continued_and_the_final_part_asked_for(self):
+        self.client.post("/api/stories/settings", json={"notes_on": False})
+        stories.slip_add({"text": "short"})
+        self.rounds = [self._plan_outline("Alone", kinds=["Fable"]), [{"type": "text", "text": "BODY"}]]
+        first = self._tell()
+        self.assertEqual(len(self.seen), 2)           # 不是长篇：不写笔记
+        self.assertEqual(self.client.post("/api/stories/slips", json={
+            "text": "x", "plan": {"continue_id": "nope"}}).status_code, 400)
+        stories.slip_add({"text": "again", "plan": {"continue_id": first["id"], "final": True, "serial": True}})
+        self.seen.clear()
+        self.rounds = [self._plan_outline("Again", notes="FIRST NOTES"), [{"type": "text", "text": "BODY 2"}],
+                       [{"type": "text", "text": "NOTES 2"}]]
+        second = self._tell()
+        self.assertEqual((second["part"], second["final"], second["nights"]), (2, True, 0))
+        self.assertEqual(stories.story_get(first["id"])["part"], 1)
+        ask = self.seen[0]["messages"][-1]["content"]
+        self.assertIn("you have no notes for this serial yet", ask)
+        self.assertIn("Tonight is part 2. This is the last part", ask)
+        self.assertEqual(stories.series_notes(second["id"]), "NOTES 2")
+
     def test_too_much_context_is_refused_up_front(self):
         self.client.post("/api/stories/settings", json={"budget": 12000})
         stories.slip_add({"text": "x", "context": {"summary": True, "memory": True}})
