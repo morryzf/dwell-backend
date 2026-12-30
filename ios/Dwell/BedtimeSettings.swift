@@ -209,13 +209,13 @@ struct BedtimeSettingsForm: View {
     private var budgetRow: some View {
         BookField(label: "Budget", noteInset: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                BookPenIcon().alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
                 TextField("", text: $budgetText)
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
                     .font(BookFont.body(17.5).monospacedDigit())
                     .fixedSize()
                     .padding(.horizontal, 4)
-                    .penUnderline(gap: 5)
                     .onChange(of: budgetText) { _, text in
                         if let value = Int(text.filter(\.isNumber)) { draft.budget = value }
                     }
