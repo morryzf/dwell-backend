@@ -36,6 +36,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var stops: [Int?] = []
     /// 播的是哪份朗读：开播时问到的那份，一路都要它（中途在本篇设置里换了，也不会一半一半）。
     private var reading = ""
+    private var noteReading = ""
     private var noteCache: [Int: Data] = [:]
     private var lonePlayer: AVAudioPlayer?
     private var cache: [Int: Data] = [:]
@@ -82,6 +83,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let info = try await StoryAPI.audioInfo(story.id)
                 guard storyID == story.id else { return }
                 reading = info.reading
+                noteReading = info.noteReading
                 chunks = info.chunks
                 parts = info.parts
                 stops = info.notes
@@ -128,6 +130,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         note = -1
         storyID = ""
         reading = ""
+        noteReading = ""
         title = ""
         chunks = 0
         index = 0
@@ -203,7 +206,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func fetchNote(_ number: Int) async throws -> Data {
         if let hit = noteCache[number] { return hit }
         let id = storyID
-        let data = try await StoryAPI.noteAudio(id, index: number, reading: reading)
+        let data = try await StoryAPI.noteAudio(id, index: number, reading: noteReading)
         if storyID == id { noteCache[number] = data }
         return data
     }

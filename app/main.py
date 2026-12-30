@@ -5637,33 +5637,27 @@ def _story_model(settings: dict | None = None) -> tuple[dict, dict, str]:
     return selection, provider, chat_id
 
 
-def _studio_model(settings: dict | None = None) -> tuple[dict, dict, str]:
-    """画版头用的模型：设置里另选了就用选的（那个供应商还开着），没选就跟写故事一样。
-    effort 另选了就用选的，没选跟着写故事的。"""
+def _picked_model(prefix: str, settings: dict | None = None) -> tuple[dict, dict, str]:
+    """画版头（paint）、画小物件（spot）、写留言（note）用的模型：设置里另选了就用选的（那个供应商还开着），
+    没选就跟写故事一样。effort 另选了就用选的，没选跟着写故事的。"""
     cfg = settings or stories.config()
     selection, provider, chat_id = _story_model(cfg)
-    if cfg["paint_model_id"]:
-        chosen = db.provider_get(cfg["paint_provider_id"])
+    if cfg.get(prefix + "_model_id"):
+        chosen = db.provider_get(cfg[prefix + "_provider_id"])
         if chosen and chosen.get("enabled"):
             provider = chosen
-            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg["paint_model_id"]}
-    if cfg["paint_effort"]:
-        selection = {**selection, "reasoning_effort": cfg["paint_effort"]}
+            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg[prefix + "_model_id"]}
+    if cfg.get(prefix + "_effort"):
+        selection = {**selection, "reasoning_effort": cfg[prefix + "_effort"]}
     return selection, provider, chat_id
+
+
+def _studio_model(settings: dict | None = None) -> tuple[dict, dict, str]:
+    return _picked_model("paint", settings)
 
 
 def _spot_model(settings: dict | None = None) -> tuple[dict, dict, str]:
-    """画小物件用的模型：跟版头那套分开设，没设就跟写故事一样。"""
-    cfg = settings or stories.config()
-    selection, provider, chat_id = _story_model(cfg)
-    if cfg["spot_model_id"]:
-        chosen = db.provider_get(cfg["spot_provider_id"])
-        if chosen and chosen.get("enabled"):
-            provider = chosen
-            selection = {**selection, "provider_id": chosen["id"], "model_id": cfg["spot_model_id"]}
-    if cfg["spot_effort"]:
-        selection = {**selection, "reasoning_effort": cfg["spot_effort"]}
-    return selection, provider, chat_id
+    return _picked_model("spot", settings)
 
 
 def _story_models() -> dict:
@@ -5857,7 +5851,7 @@ async def _story_notes(story_id: str) -> None:
     stories.story_update(story_id, notes_status="writing", notes_error="")
     try:
         settings = story["settings"]
-        selection, provider, _chat_id = _story_model(settings)
+        selection, provider, _chat_id = _picked_model("note", settings)
         language = stories.normalize_language(story["language"])
         plan = _story_context(stories.normalize_context(story["context"]), language, int(story["minutes"]),
                               story.get("slip_text") or "", exclude_id=story_id,
@@ -5941,7 +5935,7 @@ async def stories_note_audio(story_id: str, index: int, reading: str = ""):
     note = next((n for n in story.get("notes") or [] if n["index"] == index), None)
     if not note:
         raise HTTPException(404, "没有这条留言")
-    current = _story_reading(story, reading)
+    current = _story_reading(story, reading, kind="note")
     spoken = note["note"]
     path = _reading_dir(story["id"], current["id"]) / f"note-{index:02d}-{_text_key(spoken)}.mp3"
     if not path.exists():
@@ -6197,33 +6191,58 @@ def _story_voice(choice: str) -> tuple[str, str]:
     return (chosen["voice_id"], chosen["name"]) if chosen else ("", "")
 
 
-def _reading_new(story: dict, voice: str | None = None, body_tone: str | None = None,
-                 note_tone: str | None = None) -> dict:
-    """按这篇的设置（或这次另选的）记下一份新的朗读，改成播它。记的是实际会怎么念：
-    语音模型不认标签就记「不加」，选了加语气却没选小模型就记「只保持轻声」。"""
+def _reading_new(story: dict, kind: str = "story", voice: str | None = None, tone: str | None = None) -> dict:
+    """按这篇的设置（或这次另选的）记下一份新的朗读，改成播它。正文那份记正文的语气，留言那份记留言的语气。
+    留言不另选音色：跟正文在播的那份一个声音（那份设置不详就照这篇的设置）。
+    记的是实际会怎么念：语音模型不认标签就记「不加」，选了加语气却没选小模型就记「只保持轻声」。"""
     settings = story["settings"]
-    voice = settings["voice"] if voice is None else voice
-    body_tone = body_tone or settings["body_tone"]
-    note_tone = note_tone or settings["note_tone"]
-    if body_tone not in stories.TONES or note_tone not in stories.TONES:
+    tone = tone or settings["note_tone" if kind == "note" else "body_tone"]
+    if tone not in stories.TONES:
         raise HTTPException(400, "语气只能是加语气、只保持轻声或不加")
     cfg = _tts_config(db.DEFAULT_ASSISTANT)
-    voice_id, voice_name = _story_voice(voice)
-    if not voice_id or not cfg.get("model_id"):
+    narration = None
+    if kind == "note" and story.get("reading_id"):
+        narration = stories.reading_get(story["id"], story["reading_id"])
+    if narration and narration["known"] and narration["voice_id"]:
+        voice_id, voice_name, model_id, model_name = (narration["voice_id"], narration["voice_name"],
+                                                      narration["model_id"], narration["model_name"])
+    else:
+        voice_id, voice_name = _story_voice(settings["voice"] if voice is None else voice)
+        model_id, model_name = cfg.get("model_id") or "", cfg.get("model_name") or cfg.get("model_id") or ""
+    if not voice_id or not model_id:
         raise HTTPException(409, "请先在朗读设置里选好音色和模型")
     tagger = _tts_tagger()
-    has_tagger = bool(tagger["tag_model_id"])
+    if not _tts_tags_supported(cfg | {"model_id": model_id}):
+        tone = "none"
+    elif tone == "tags" and not tagger["tag_model_id"]:
+        tone = "soft"
+    return stories.reading_add(story["id"], kind=kind, voice_id=voice_id, voice_name=voice_name, model_id=model_id,
+                               model_name=model_name, body_tone=tone if kind == "story" else "",
+                               note_tone=tone if kind == "note" else "",
+                               tagger=tagger if tone == "tags" else {}, known=True)
 
-    def actual(tone: str) -> str:
-        if not _tts_tags_supported(cfg):
-            return "none"
-        return "soft" if tone == "tags" and not has_tagger else tone
 
-    body_tone, note_tone = actual(body_tone), actual(note_tone)
-    uses_tagger = "tags" in (body_tone, note_tone)
-    return stories.reading_add(story["id"], voice_id=voice_id, voice_name=voice_name, model_id=cfg["model_id"],
-                               model_name=cfg.get("model_name") or cfg["model_id"], body_tone=body_tone,
-                               note_tone=note_tone, tagger=tagger if uses_tagger else {}, known=True)
+def _readings_split(story_id: str) -> dict:
+    """以前正文和留言一起念的那几份，拆成一份正文（原来那份，留言的语音挪走）和一份留言（新记一份，
+    同一个声音、留言的语气），原来在播的那份拆出来的两份接着播。返回这篇现在的样子。"""
+    story = stories.story_get(story_id)
+    for old in stories.reading_list(story_id, ""):
+        stories.reading_set_kind(story_id, old["id"], "story", note_tone="")
+        note = stories.reading_add(story_id, made=old["made"], kind="note", voice_id=old["voice_id"],
+                                   voice_name=old["voice_name"], model_id=old["model_id"],
+                                   model_name=old["model_name"], note_tone=old["note_tone"],
+                                   tagger=old["tagger"] if old["note_tone"] == "tags" else {}, known=old["known"])
+        source, target = _reading_dir(story_id, old["id"]), _reading_dir(story_id, note["id"])
+        for path in sorted(source.glob("note-*.mp3")) if source.is_dir() else []:
+            target.mkdir(parents=True, exist_ok=True)
+            try:
+                path.replace(target / path.name)
+            except OSError:
+                pass
+        if story.get("note_reading_id") and story["reading_id"] != old["id"]:
+            stories.story_update(story_id, note_reading_id=story["note_reading_id"])   # 不是在播的那份：别抢
+        story = stories.story_get(story_id)
+    return story
 
 
 def _reading_adopt(story: dict) -> dict | None:
@@ -6293,26 +6312,31 @@ def _reading_adopt(story: dict) -> dict | None:
     return reading
 
 
-def _story_reading(story: dict, reading_id: str = "", create: bool = True) -> dict | None:
-    """播哪份：点名的那份；没点名就是这篇在播的那份；一份都还没有，先收下以前念好的，
-    再没有就按这篇的设置记一份新的（create 关着就不记）。"""
+def _story_reading(story: dict, reading_id: str = "", create: bool = True, kind: str = "story") -> dict | None:
+    """正文（或留言）播哪份：点名的那份；没点名就是这篇在播的那份；一份都还没有，先收下以前念好的，
+    再没有就按这篇的设置记一份新的（create 关着就不记）。
+    留言点名点的是正文那份（旧版 app 只认一份朗读），就当没点名。"""
+    story = _readings_split(story["id"])
+    pointer = "note_reading_id" if kind == "note" else "reading_id"
     if reading_id:
         reading = stories.reading_get(story["id"], reading_id)
-        if not reading:
+        if reading and reading["kind"] == kind:
+            return reading
+        if not (reading and kind == "note"):
             raise HTTPException(404, "没有这份朗读")
-        return reading
-    if story.get("reading_id"):
-        reading = stories.reading_get(story["id"], story["reading_id"])
+    if story.get(pointer):
+        reading = stories.reading_get(story["id"], story[pointer])
         if reading:
             return reading
-    items = stories.reading_list(story["id"])
+    items = stories.reading_list(story["id"], kind)
     if items:
-        stories.story_update(story["id"], reading_id=items[-1]["id"])
+        stories.story_update(story["id"], **{pointer: items[-1]["id"]})
         return items[-1]
-    adopted = _reading_adopt(story)
-    if adopted or not create:
-        return adopted
-    return _reading_new(story)
+    if not stories.reading_list(story["id"]) and _reading_adopt(story):
+        return _story_reading(story, kind=kind, create=create)
+    if not create:
+        return None
+    return _reading_new(stories.story_get(story["id"]), kind)
 
 
 def _reading_cfg(story: dict, reading: dict) -> dict:
@@ -6347,9 +6371,12 @@ def _reading_public(story: dict, reading: dict, chunks: list[str] | None = None)
         chunks = stories.audio_chunks(story["body"], stories.note_cuts(story))
     folder = _reading_dir(story["id"], reading["id"])
     notes = story.get("notes") or []
-    done = sum(1 for i, text in enumerate(chunks) if (folder / f"{i:03d}-{_text_key(text)}.mp3").exists())
+    note_kind = reading["kind"] == "note"
+    done = 0 if note_kind else sum(1 for i, text in enumerate(chunks)
+                                   if (folder / f"{i:03d}-{_text_key(text)}.mp3").exists())
     notes_done = sum(1 for note in notes
                      if (folder / f"note-{note['index']:02d}-{_text_key(note['note'])}.mp3").exists())
+    tone = reading["note_tone" if note_kind else "body_tone"]
     tag_model = reading["tagger"].get("tag_model_id") or ""
     tag_name = next((item["name"] for item in _story_models()["models"]
                      if item["model_id"] == tag_model
@@ -6359,19 +6386,24 @@ def _reading_public(story: dict, reading: dict, chunks: list[str] | None = None)
             "body_tone": reading["body_tone"], "note_tone": reading["note_tone"],
             "body_tone_name": TONE_NAMES.get(reading["body_tone"], ""),
             "note_tone_name": TONE_NAMES.get(reading["note_tone"], ""),
-            "tag_model_name": tag_name, "made": reading["made"],
+            "tag_model_name": tag_name, "made": reading["made"], "kind": reading["kind"],
+            "tone": tone, "tone_name": TONE_NAMES.get(tone, ""),
             "chunks": len(chunks), "done": done, "notes": len(notes), "notes_done": notes_done,
-            "active": reading["id"] == story.get("reading_id")}
+            "active": reading["id"] == story.get("note_reading_id" if note_kind else "reading_id")}
 
 
 def _readings_payload(story_id: str) -> dict:
     story, chunks = _story_audio_parts(story_id)
     _story_reading(story, create=False)
+    if story.get("notes"):
+        _story_reading(story, create=False, kind="note")
     story = stories.story_get(story_id)
     cfg = _tts_config(db.DEFAULT_ASSISTANT)
     follow = next((v["name"] for v in cfg["voices"] if v["id"] == cfg.get("active_voice_id")), "")
-    return {"ok": True, "items": [_reading_public(story, item, chunks) for item in stories.reading_list(story_id)],
-            "active": story.get("reading_id") or "",
+    return {"ok": True,
+            "items": [_reading_public(story, item, chunks) for item in stories.reading_list(story_id, "story")],
+            "note_items": [_reading_public(story, item, chunks) for item in stories.reading_list(story_id, "note")],
+            "active": story.get("reading_id") or "", "note_active": story.get("note_reading_id") or "",
             "voices": [{"id": v["id"], "name": v["name"]} for v in cfg["voices"]],
             "follow_voice_name": follow, "tones": list(stories.TONES), "tone_names": TONE_NAMES,
             "tags_supported": _tts_tags_supported(cfg), "tagger_ready": bool(_tts_tagger()["tag_model_id"]),
@@ -6385,22 +6417,34 @@ async def stories_readings(story_id: str):
 
 @app.post("/api/stories/{story_id}/readings", dependencies=authed)
 async def stories_reading_add(story_id: str, request: Request):
-    """重新念一份：旧的那几份留着，这份改成在播的。只记下设置，播到哪段才念哪段。"""
+    """重新念一份：旧的那几份留着，这份改成在播的。只记下设置，播到哪段才念哪段。
+    kind 是 story（正文，可以另选音色和正文语气）或 note（留言，只选留言语气，声音跟正文在播的那份）；
+    没给 kind 是旧版 app：正文留言各念一份新的。"""
     payload = await _read_json(request)
     story, _chunks = _story_audio_parts(story_id)
     _story_reading(story, create=False)   # 以前念好的先收下，免得被当成新这份的
+    kind = payload.get("kind")
+    if kind is not None and kind not in stories.READING_KINDS:
+        raise HTTPException(400, "只能重念正文或留言")
     voice = payload.get("voice")
-    _reading_new(stories.story_get(story_id),
-                 voice=re.sub(r"[^a-zA-Z0-9_-]", "", str(voice))[:80] if voice is not None else None,
-                 body_tone=payload.get("body_tone") or None, note_tone=payload.get("note_tone") or None)
+    voice = re.sub(r"[^a-zA-Z0-9_-]", "", str(voice))[:80] if voice is not None else None
+    if kind in (None, "story"):
+        _reading_new(stories.story_get(story_id), "story", voice=voice,
+                     tone=payload.get("body_tone") or payload.get("tone") or None)
+    if kind == "note" or (kind is None and story.get("notes")):
+        _reading_new(stories.story_get(story_id), "note",
+                     tone=payload.get("note_tone") or payload.get("tone") or None)
     return _readings_payload(story_id)
 
 
 @app.post("/api/stories/{story_id}/readings/{reading_id}/use", dependencies=authed)
 async def stories_reading_use(story_id: str, reading_id: str):
     story, _chunks = _story_audio_parts(story_id)
-    _story_reading(story, reading_id)
-    stories.story_update(story_id, reading_id=reading_id)
+    _readings_split(story_id)
+    reading = stories.reading_get(story_id, reading_id)
+    if not reading:
+        raise HTTPException(404, "没有这份朗读")
+    stories.story_update(story_id, **{"note_reading_id" if reading["kind"] == "note" else "reading_id": reading_id})
     return _readings_payload(story_id)
 
 
@@ -6418,13 +6462,15 @@ async def stories_reading_delete(story_id: str, reading_id: str):
 async def stories_audio_info(story_id: str, reading: str = ""):
     story, chunks = _story_audio_parts(story_id)
     current = _story_reading(story, reading)
+    notes_reading = _story_reading(story, kind="note") if story.get("notes") else None
     story = stories.story_get(story_id)
     layout = stories.audio_layout(story["body"], stories.note_cuts(story))
     return {"ok": True, "chunks": len(chunks), "chars": [len(c) for c in chunks],
             "parts": [chunk["parts"] for chunk in layout],
             # 念完第几段停下来念哪条留言（没有就是 null）
             "notes": [chunk.get("note") for chunk in layout],
-            "reading_id": current["id"], "reading": _reading_public(story, current, chunks)}
+            "reading_id": current["id"], "reading": _reading_public(story, current, chunks),
+            "note_reading_id": notes_reading["id"] if notes_reading else ""}
 
 
 @app.get("/api/stories/{story_id}/audio/{index}", dependencies=authed)

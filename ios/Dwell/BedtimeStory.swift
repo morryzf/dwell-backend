@@ -361,42 +361,99 @@ struct BedtimeStorySettings: View {
     @State private var pickBody = "tags"
     @State private var pickNote = "tags"
     @State private var dropping: StoryReading?
+    @State private var open: BedtimeChapter?
     var book = BookTone()
 
     var body: some View {
         BookPage(title: story.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "This Story", subtitle: "This Story") {
             if let story {
-                if story.status == "done" {
-                    headpiece(story)
-                    spots(story)
-                    notes(story)
-                    readingSection
+                let list = chapters(story)
+                ForEach(list) { chapter in
+                    BookChapterRow(numeral: chapter.numeral, title: chapter.title, summary: summary(chapter, story),
+                                   last: chapter == list.last) { open = chapter }
                 }
-                // 首字只给英文故事选（中文照旧是粉底方框）。
-                if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
-                    BookHeading(text: "Initial")
-                    CapitalPicker(storyID: storyID, letter: String(first))
-                }
-                facts(story)
-                if let note { BookMeta(text: note, warn: true).padding(.top, 14) }
+                if let note, open == nil { BookMeta(text: note, warn: true).padding(.top, 14) }
                 BookButton(title: "Delete this story", kind: .danger) { confirmDelete = true }
                     .padding(.top, 38)
             } else {
                 BookMeta(text: note ?? "…", warn: note != nil)
             }
         }
+        .navigationDestination(item: $open) { chapter in
+            BookPage(title: chapter.title, subtitle: "Chapter \(chapter.numeral) of this Story") {
+                if let story { chapterBody(chapter, story) }
+                if let note { BookMeta(text: note, warn: true).padding(.top, 14) }
+            }
+            .confirmationDialog("Delete this reading?",
+                                isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
+                                titleVisibility: .visible, presenting: dropping) { item in
+                Button("Delete", role: .destructive) {
+                    Task { await readingAction { try await StoryAPI.deleteReading(storyID, reading: item.id) } }
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
         .confirmationDialog("Delete this story?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await remove() } }
-        }
-        .confirmationDialog("Delete this reading?", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }),
-                            titleVisibility: .visible, presenting: dropping) { item in
-            Button("Delete", role: .destructive) {
-                Task { await readingAction { try await StoryAPI.deleteReading(storyID, reading: item.id) } }
-            }
         }
         .task {
             do { story = try await StoryAPI.story(storyID) } catch { note = error.localizedDescription }
             if story?.status == "done", let fresh = try? await StoryAPI.readings(storyID) { take(fresh) }
+        }
+        .onChange(of: open) { _, _ in note = nil }
+    }
+
+    // MARK: 目录
+
+    /// 没写完的只有 I；写完了四章都有（中文故事没有首字，Pictures 里就是版头和小物件）。
+    private func chapters(_ story: Story) -> [BedtimeChapter] {
+        story.status == "done" ? BedtimeChapter.allCases : [.telling]
+    }
+
+    private func summary(_ chapter: BedtimeChapter, _ story: Story) -> String {
+        switch chapter {
+        case .telling:
+            let total = (story.report["total"] as? NSNumber)?.intValue ?? 0
+            return ([story.minutes > 0 ? "\(story.minutes) min" : "", total > 0 ? "\(total.formatted()) tokens" : "",
+                     StoryText.language(story.language)].filter { !$0.isEmpty }).joined(separator: " · ")
+        case .pictures:
+            let head = story.isPainting ? "Painting…" : story.artStatus.isEmpty ? "No headpiece" : "Headpiece"
+            let drawn = story.spots.filter(\.drawn).count
+            let spots = story.isDrawingSpots ? "drawing specimens…" : drawn == 0 ? "no specimens"
+                : "\(drawn) specimen" + (drawn == 1 ? "" : "s")
+            return head + " · " + spots
+        case .marginalia:
+            if story.isWritingNotes { return "Writing…" }
+            let n = story.notes.count
+            return n == 0 ? "None" : "\(n) note" + (n == 1 ? "" : "s")
+        case .reading:
+            guard let readings else { return "" }
+            guard let on = readings.items.first(where: \.active) else { return "Not read yet" }
+            var bits = [on.known ? (on.voiceName.isEmpty ? "Voice" : on.voiceName) : "Unknown settings"]
+            if on.known, !on.tone.isEmpty { bits.append(StoryText.tone(on.tone).lowercased() + " narration") }
+            if let mark = readings.noteItems.first(where: \.active), mark.known, !mark.tone.isEmpty {
+                bits.append(StoryText.tone(mark.tone).lowercased() + " marginalia")
+            }
+            return bits.joined(separator: " · ")
+        }
+    }
+
+    @ViewBuilder private func chapterBody(_ chapter: BedtimeChapter, _ story: Story) -> some View {
+        switch chapter {
+        case .telling:
+            facts(story)
+        case .pictures:
+            headpiece(story)
+            spots(story)
+            // 首字只给英文故事选（中文照旧是粉底方框）。
+            if story.language != "zh", let first = story.paragraphs.first?.first, first.isLetter || first.isNumber {
+                BookHeading(text: "Initial")
+                CapitalPicker(storyID: storyID, letter: String(first))
+            }
+        case .marginalia:
+            notes(story)
+        case .reading:
+            readingChapter(story)
         }
     }
 
@@ -408,33 +465,52 @@ struct BedtimeStorySettings: View {
             .padding(.top, 6)
     }
 
-    // MARK: 朗读
+    // MARK: IV. 朗读
 
-    /// 这篇的几份朗读：点一份就播那份；再念一份可以另选音色和语气，旧的留着。
-    @ViewBuilder private var readingSection: some View {
+    /// 正文和留言各存几份：点一份就播那份；再念一份旧的留着。
+    /// 正文可以另选音色和语气；留言只选语气，声音跟正文在播的那份。
+    @ViewBuilder private func readingChapter(_ story: Story) -> some View {
         if let readings {
-            BookHeading(text: "Reading Aloud")
-            if !readings.items.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(readings.items.reversed().enumerated()), id: \.element.id) { index, item in
-                        readingRow(item)
-                        if index < readings.items.count - 1 { PenLine() }
-                    }
-                }
-                .padding(.bottom, 22)
-            }
+            BookHeading(text: "Narration", top: 0)
+            readingList(readings.items)
             BedtimeVoicePicker(voices: readings.voices, followName: readings.followVoiceName,
                                tagsSupported: readings.tagsSupported, taggerReady: readings.taggerReady,
-                               voice: $pickVoice, bodyTone: $pickBody, noteTone: $pickNote)
+                               voice: $pickVoice, bodyTone: $pickBody, noteTone: $pickNote, parts: .narration)
             actions {
                 BookButton(title: readings.items.isEmpty ? "Read it like this" : "Read another", busy: busy) {
                     Task {
                         await readingAction {
-                            try await StoryAPI.addReading(storyID, voice: pickVoice, bodyTone: pickBody, noteTone: pickNote)
+                            try await StoryAPI.addReading(storyID, kind: "story", voice: pickVoice, tone: pickBody)
                         }
                     }
                 }
             }
+            if !story.notes.isEmpty {
+                BookHeading(text: "Marginalia")
+                readingList(readings.noteItems)
+                BedtimeVoicePicker(voices: readings.voices, followName: readings.followVoiceName,
+                                   tagsSupported: readings.tagsSupported, taggerReady: readings.taggerReady,
+                                   voice: $pickVoice, bodyTone: $pickBody, noteTone: $pickNote, parts: .marginalia)
+                actions {
+                    BookButton(title: readings.noteItems.isEmpty ? "Read it like this" : "Read another", busy: busy) {
+                        Task { await readingAction { try await StoryAPI.addReading(storyID, kind: "note", tone: pickNote) } }
+                    }
+                }
+            }
+        } else {
+            BookMeta(text: "…")
+        }
+    }
+
+    @ViewBuilder private func readingList(_ items: [StoryReading]) -> some View {
+        if !items.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(items.reversed().enumerated()), id: \.element.id) { index, item in
+                    readingRow(item)
+                    if index < items.count - 1 { PenLine() }
+                }
+            }
+            .padding(.bottom, 14)
         }
     }
 
@@ -463,15 +539,15 @@ struct BedtimeStorySettings: View {
         .accessibilityAddTraits(item.active ? .isSelected : [])
     }
 
+    /// 语气 · 念好了多少（加语气的小模型、日期不摆）。
     private func readingDetail(_ item: StoryReading) -> String {
         var bits: [String] = []
-        if item.known {
-            bits.append(StoryText.tone(item.bodyTone).lowercased() + " narration")
-            bits.append(StoryText.tone(item.noteTone).lowercased() + " marginalia")
-            if !item.tagModelName.isEmpty { bits.append(item.tagModelName) }
+        if item.known, !item.tone.isEmpty { bits.append(StoryText.tone(item.tone).lowercased()) }
+        if item.kind == "note" {
+            bits.append(item.notesDone >= item.notes ? "complete" : "\(item.notesDone)/\(item.notes) notes")
+        } else {
+            bits.append(item.done >= item.chunks ? "complete" : "\(item.done)/\(item.chunks) parts")
         }
-        bits.append(StoryText.date(item.made))
-        bits.append(item.done >= item.chunks ? "complete" : "\(item.done)/\(item.chunks) parts")
         return bits.joined(separator: " · ")
     }
 
@@ -534,7 +610,7 @@ struct BedtimeStorySettings: View {
     }
 
     @ViewBuilder private func notes(_ story: Story) -> some View {
-        BookHeading(text: "Marginalia", trailing: story.isWritingNotes ? "Writing…" : "")
+        BookHeading(text: "Marginalia", top: 0, trailing: story.isWritingNotes ? "Writing…" : "")
         if !story.isWritingNotes {
             if !story.notes.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -591,7 +667,7 @@ struct BedtimeStorySettings: View {
         let total = (story.report["total"] as? NSNumber)?.intValue ?? 0
         let budget = (story.report["budget"] as? NSNumber)?.intValue ?? 0
         if !chips.isEmpty || total > 0 || story.minutes > 0 {
-            BookHeading(text: "As Told")
+            BookHeading(text: "As Told", top: 0)
             if !chips.isEmpty {
                 BookField(label: "Context", stacked: true) {
                     Text(chips.map { key in

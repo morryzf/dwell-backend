@@ -139,7 +139,8 @@ class NotesFlowTest(unittest.TestCase):
             "model_id": "eleven_v4"}))
         db.setting_set(main.TTS_TAGGER_KEY, json.dumps({"provider_id": "p", "model_id": "haiku"}))
         info = self.client.get(f"/api/stories/{self.story['id']}/audio").json()
-        self.assertEqual((info["reading"]["body_tone"], info["reading"]["note_tone"]), ("tags", "tags"))
+        self.assertEqual((info["reading"]["kind"], info["reading"]["tone"]), ("story", "tags"))
+        self.assertTrue(info["note_reading_id"])
         self.assertIn(0, info["notes"])
         rendered = []
 
@@ -158,6 +159,75 @@ class NotesFlowTest(unittest.TestCase):
         self.assertEqual(tagged.await_args.kwargs["tagger"]["tag_model_id"], "haiku")
         self.assertTrue(tagged.await_args.kwargs["before"].endswith("铃响了。"))
         self.assertEqual(self.client.get(f"/api/stories/{self.story['id']}/notes/5/audio").status_code, 404)
+
+    def tts(self):
+        db.setting_set(main.TTS_CONFIG_KEY, json.dumps({
+            "voices": [{"id": "v", "name": "Cloudy", "voice_id": "adam"}, {"id": "vb", "name": "Bella", "voice_id": "bella"}],
+            "active_voice_id": "v", "model_id": "eleven_v4"}))
+        para = stories.paragraphs(self.body)[1]
+        stories.notes_replace(self.story["id"], [{"quote": "铃响了。", "note": "我也想听。", "para": 1, "at": len(para)}])
+        self.rendered = []
+
+        async def render(cfg, spoken, path):
+            self.rendered.append((cfg["voice_id"], spoken))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"mp3")
+        patch = mock.patch.object(main, "_tts_render", render)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_old_combined_reading_splits_and_keeps_its_audio(self):
+        self.tts()
+        sid = self.story["id"]
+        old = stories.reading_add(sid, kind="", voice_id="bella", voice_name="Bella", model_id="eleven_v4",
+                                  model_name="v4", body_tone="none", note_tone="soft", known=True)
+        folder = self.audio_dir / sid / old["id"]
+        folder.mkdir(parents=True)
+        chunk = stories.audio_chunks(self.body, stories.note_cuts(stories.story_get(sid)))[0]
+        (folder / f"000-{main._text_key(chunk)}.mp3").write_bytes(b"a")
+        (folder / f"note-00-{main._text_key('我也想听。')}.mp3").write_bytes(b"n")
+        d = self.client.get(f"/api/stories/{sid}/readings").json()
+        self.assertEqual([(i["id"], i["tone"], i["done"]) for i in d["items"]], [(old["id"], "none", 1)])
+        note = d["note_items"][0]
+        self.assertEqual((note["voice_name"], note["tone"], note["notes_done"], note["active"]), ("Bella", "soft", 1, True))
+        self.assertTrue((self.audio_dir / sid / note["id"] / f"note-00-{main._text_key('我也想听。')}.mp3").exists())
+        self.assertFalse(list(folder.glob("note-*")))
+        # 旧版 app 念留言时带的是正文那份的 id：照样播留言在播的那份，不用重念。
+        r = self.client.get(f"/api/stories/{sid}/notes/0/audio?reading={old['id']}")
+        self.assertEqual((r.status_code, self.rendered), (200, []))
+
+    def test_marginalia_read_again_alone_in_the_narrations_voice(self):
+        self.tts()
+        sid = self.story["id"]
+        self.client.get(f"/api/stories/{sid}/audio/0")
+        self.client.get(f"/api/stories/{sid}/notes/0/audio")
+        d = self.client.post(f"/api/stories/{sid}/readings", json={"kind": "story", "voice": "vb", "tone": "none"}).json()
+        self.assertEqual((len(d["items"]), len(d["note_items"])), (2, 1))   # 换正文不动留言
+        d = self.client.post(f"/api/stories/{sid}/readings", json={"kind": "note", "tone": "none"}).json()
+        self.assertEqual(len(d["items"]), 2)
+        first, second = d["note_items"]
+        self.assertEqual((second["voice_name"], second["tone"], second["active"]), ("Bella", "none", True))
+        self.assertEqual(d["note_active"], second["id"])
+        self.client.get(f"/api/stories/{sid}/notes/0/audio")
+        self.assertEqual([v for v, _ in self.rendered], ["adam", "adam", "bella"])
+        d = self.client.post(f"/api/stories/{sid}/readings/{first['id']}/use").json()
+        self.assertEqual((d["note_active"], d["active"]), (first["id"], d["items"][1]["id"]))
+        d = self.client.delete(f"/api/stories/{sid}/readings/{first['id']}").json()
+        self.assertEqual(d["note_active"], second["id"])
+        self.assertEqual(self.client.post(f"/api/stories/{sid}/readings", json={"kind": "both"}).status_code, 400)
+
+    def test_marginalia_can_use_its_own_model(self):
+        with mock.patch.object(db, "provider_model_list", lambda pid="": [{"model_id": "note-m", "provider_id": pid}]):
+            stories.set_config({"note_provider_id": "p2", "note_model_id": "note-m", "note_effort": "low"})
+        cfg = stories.config()
+        self.assertEqual((cfg["note_model_id"], cfg["note_effort"]), ("note-m", "low"))
+        story = stories.story_create(None, "zh", stories.normalize_context({}), 15)
+        stories.story_update(story["id"], status="done", title="铜铃", body=self.body)
+        self.reply({"quote": "铃响了。", "note": "我也想听。"})
+        asyncio.run(main._story_notes(story["id"]))
+        self.assertEqual(self.seen[-1]["model_id"], "note-m")
+        with self.assertRaises(ValueError):
+            stories.set_config({"note_effort": "huge"})
 
 
 if __name__ == "__main__":
