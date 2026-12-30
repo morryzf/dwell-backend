@@ -14,7 +14,7 @@ enum BedtimeChapter: Int, CaseIterable, Identifiable, Hashable {
         case .telling: return ["chat_id", "effort", "minutes", "budget", "language", "context"]
         case .pictures: return ["paint_rounds", "paint_provider_id", "paint_model_id", "paint_effort",
                                 "spots_on", "spot_rounds", "spot_provider_id", "spot_model_id", "spot_effort"]
-        case .marginalia: return ["notes_on"]
+        case .marginalia: return ["notes_on", "note_provider_id", "note_model_id", "note_effort"]
         case .reading: return ["voice", "body_tone", "note_tone"]
         }
     }
@@ -29,7 +29,8 @@ enum BedtimeChapter: Int, CaseIterable, Identifiable, Hashable {
             return "Headpiece in \(c.paintRounds) drafts · specimens " + (c.spotsOn ? "on" : "off")
         case .marginalia:
             guard c.notesOn else { return "Not written" }
-            return aloud == true ? "Written · read aloud" : "Written"
+            return (aloud == true ? "Written · read aloud" : "Written")
+                + (c.noteModelID.isEmpty ? "" : " · " + c.noteModelID)
         case .reading:
             return [BedtimeVoicePicker.voiceName(c.voice, voices: c.voices, follow: c.followVoiceName),
                     StoryText.tone(c.bodyTone).lowercased() + " narration",
@@ -252,7 +253,7 @@ struct BedtimeSettingsForm: View {
         modelFields("spot", modelID: cfg.spotModelID, effort: cfg.spotEffort)
     }
 
-    /// 画版头 / 小物件各自的模型和 effort；空着是跟写故事一样。prefix 是 paint 或 spot。
+    /// 画版头 / 小物件 / 写留言各自的模型和 effort；空着是跟写故事一样。prefix 是 paint、spot 或 note。
     @ViewBuilder private func modelFields(_ prefix: String, modelID: String, effort: String) -> some View {
         let same = "As story"
         let storyModel = cfg.storyChat.map { $0.modelID.isEmpty ? "" : "(\($0.modelID))" } ?? ""
@@ -270,7 +271,11 @@ struct BedtimeSettingsForm: View {
         }
         BookField(label: "Effort") {
             BookPicker(options: [("", same)] + StoryText.efforts.map { ($0.key, $0.name) }, selected: effort) { id in
-                if prefix == "paint" { draft.paintEffort = id } else { draft.spotEffort = id }
+                switch prefix {
+                case "paint": draft.paintEffort = id
+                case "note": draft.noteEffort = id
+                default: draft.spotEffort = id
+                }
             }
         }
     }
@@ -282,7 +287,7 @@ struct BedtimeSettingsForm: View {
         if let aloud {
             BookTickRow(title: "Read aloud", on: aloud.wrappedValue) { aloud.wrappedValue.toggle() }
         }
-    }
+        modelFields("note", modelID: cfg.noteModelID, effort: cfg.noteEffort)
 
     // MARK: 小工具
 
@@ -316,8 +321,11 @@ struct BedtimeSettingsForm: View {
     }
 
     private func setModel(_ prefix: String, provider: String, model: String) {
-        if prefix == "paint" { draft.paintProviderID = provider; draft.paintModelID = model }
-        else { draft.spotProviderID = provider; draft.spotModelID = model }
+        switch prefix {
+        case "paint": draft.paintProviderID = provider; draft.paintModelID = model
+        case "note": draft.noteProviderID = provider; draft.noteModelID = model
+        default: draft.spotProviderID = provider; draft.spotModelID = model
+        }
     }
 }
 
@@ -333,6 +341,10 @@ struct BedtimeVoicePicker: View {
     @Binding var voice: String
     @Binding var bodyTone: String
     @Binding var noteTone: String
+    /// 摆哪几项：默认设置和纸条三项都摆；本篇重念正文只要音色和正文语气，重念留言只要留言语气。
+    var parts: Parts = .all
+
+    enum Parts { case all, narration, marginalia }
 
     static func voiceName(_ voice: String, voices: [StoryVoice], follow: String) -> String {
         if voice.isEmpty { return follow.isEmpty ? "Voice service" : follow }
@@ -340,6 +352,12 @@ struct BedtimeVoicePicker: View {
     }
 
     var body: some View {
+        if parts != .marginalia { voiceField }
+        if parts != .marginalia { tone("Narration", $bodyTone) }
+        if parts != .narration { tone("Marginalia", $noteTone) }
+    }
+
+    private var voiceField: some View {
         BookField(label: "Voice") {
             BookMenu(value: voice.isEmpty ? "As voice service" : Self.voiceName(voice, voices: voices, follow: followName),
                      note: voice.isEmpty && !followName.isEmpty ? "(\(followName))" : "") {
@@ -349,8 +367,6 @@ struct BedtimeVoicePicker: View {
                 }
             }
         }
-        tone("Narration", $bodyTone)
-        tone("Marginalia", $noteTone)
     }
 
     @ViewBuilder private func tone(_ title: String, _ value: Binding<String>) -> some View {

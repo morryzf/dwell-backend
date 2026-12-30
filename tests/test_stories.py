@@ -434,8 +434,9 @@ class AudioEndpointTest(StoryTestBase):
         self.assertEqual(len(d["items"]), 2)
         second = d["items"][1]
         self.assertTrue(second["active"])
-        self.assertEqual((second["voice_name"], second["body_tone"], second["note_tone"], second["done"]),
-                         ("Bella", "none", "soft", 0))
+        self.assertEqual((second["voice_name"], second["kind"], second["tone"], second["done"]),
+                         ("Bella", "story", "none", 0))
+        self.assertEqual(d["note_items"], [])          # 这篇没有留言：旧版 app 那样一起重念也不记留言那份
         self.client.get(f"/api/stories/{story['id']}/audio/0")
         self.assertEqual(self.rendered[1][0], "bella")
         self.assertFalse(self.rendered[1][2].startswith("["))       # 不加：原文照念

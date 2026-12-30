@@ -269,8 +269,8 @@ struct BookMeta: View {
 }
 
 /// 一项，像书的目录页：左边金色小型大写的名字，中间一行虚点，右边现在的值（点开再选）。
+/// 一行放不下（选项多、值长）就名字在上、内容另起一行，不画虚点；stacked 是一直这样（滑杆、一长段字）。
 /// note 是值下面靠右的一行小斜体（模型、换算成多少字）；noteInset 让它对齐到值而不是小箭头。
-/// 放不进一行的（滑杆、一长段字）用 stacked：名字在上、内容在下。
 struct BookField<Content: View>: View {
     let label: String
     var note = ""
@@ -281,36 +281,67 @@ struct BookField<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if stacked {
-            VStack(alignment: .leading, spacing: 0) {
-                BookLabel(text: label)
-                content
-                noteText
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-        } else {
-            VStack(alignment: .trailing, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    BookLabel(text: label, bottom: 0)
-                    BookLeader().padding(.horizontal, 9)
-                    content
+        Group {
+            if stacked {
+                BookNoteBelow(trailing: false) { stackedRow; noteText(trailing: false) }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    BookNoteBelow(trailing: true) {
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            BookLabel(text: label, bottom: 0)
+                            BookLeader().padding(.horizontal, 9)
+                            content.fixedSize(horizontal: true, vertical: false)
+                        }
+                        noteText(trailing: true).padding(.trailing, noteInset)
+                    }
+                    BookNoteBelow(trailing: false) { stackedRow; noteText(trailing: false) }
                 }
-                noteText.padding(.trailing, noteInset)
             }
-            .padding(.vertical, 8)
         }
+        .padding(.vertical, 8)
     }
 
-    @ViewBuilder private var noteText: some View {
+    private var stackedRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BookLabel(text: label)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func noteText(trailing: Bool) -> some View {
         if !note.isEmpty {
             Text(note)
                 .font(BookFont.italic(13.5))
                 .foregroundStyle(warn ? scheme.book.warn : scheme.book.meta)
-                .multilineTextAlignment(.trailing)
+                .multilineTextAlignment(trailing ? .trailing : .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 1)
         }
+    }
+}
+
+/// 一行，下面一行小字：放不放得下只看上面那行，小字照这个宽度折行，靠右（目录式）或靠左（另起一行时）。
+struct BookNoteBelow: Layout {
+    var trailing: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let first = subviews.first else { return .zero }
+        let top = first.sizeThatFits(proposal)
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? top.width
+        let below = subviews.count > 1 ? subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height : 0
+        return CGSize(width: width, height: top.height + below)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        let wide = ProposedViewSize(width: bounds.width, height: nil)
+        let top = first.sizeThatFits(wide)
+        first.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: top.height))
+        guard subviews.count > 1 else { return }
+        let size = subviews[1].sizeThatFits(wide)
+        let x = trailing ? bounds.maxX - size.width : bounds.minX
+        subviews[1].place(at: CGPoint(x: x, y: bounds.minY + top.height), proposal: ProposedViewSize(size))
     }
 }
 

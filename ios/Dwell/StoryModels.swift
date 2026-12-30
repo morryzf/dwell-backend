@@ -233,9 +233,13 @@ struct StoryVoice: Identifiable, Equatable {
     let name: String
 }
 
-/// 一篇的一份朗读：念的时候用的是什么、念好了几段。
+/// 一篇的一份朗读：念的时候用的是什么、念好了几段。正文（kind story）和留言（kind note）各是一串。
 struct StoryReading: Identifiable, Equatable {
     let id: String
+    var kind = "story"
+    var tone = ""
+    var notes = 0
+    var notesDone = 0
     var known = true
     var voiceName = ""
     var modelID = ""
@@ -252,6 +256,10 @@ struct StoryReading: Identifiable, Equatable {
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? ""
+        kind = json["kind"] as? String ?? "story"
+        tone = json["tone"] as? String ?? ""
+        notes = (json["notes"] as? NSNumber)?.intValue ?? 0
+        notesDone = (json["notes_done"] as? NSNumber)?.intValue ?? 0
         known = json["known"] as? Bool ?? true
         voiceName = json["voice_name"] as? String ?? ""
         modelID = json["model_id"] as? String ?? ""
@@ -272,6 +280,8 @@ struct StoryReading: Identifiable, Equatable {
 struct StoryReadings {
     var items: [StoryReading] = []
     var active = ""
+    var noteItems: [StoryReading] = []
+    var noteActive = ""
     var voices: [StoryVoice] = []
     var followVoiceName = ""
     var tagsSupported = true
@@ -285,6 +295,8 @@ struct StoryReadings {
     init(json: [String: Any]) {
         items = (json["items"] as? [[String: Any]] ?? []).map(StoryReading.init)
         active = json["active"] as? String ?? ""
+        noteItems = (json["note_items"] as? [[String: Any]] ?? []).map(StoryReading.init)
+        noteActive = json["note_active"] as? String ?? ""
         voices = StoryConfig.voiceList(json)
         followVoiceName = json["follow_voice_name"] as? String ?? ""
         tagsSupported = json["tags_supported"] as? Bool ?? true
@@ -345,6 +357,9 @@ struct StoryConfig {
     var spotProviderID = ""
     var spotModelID = ""
     var spotEffort = ""
+    var noteProviderID = ""
+    var noteModelID = ""
+    var noteEffort = ""
     var voice = ""
     var bodyTone = "tags"
     var noteTone = "tags"
@@ -383,6 +398,9 @@ struct StoryConfig {
         spotProviderID = json["spot_provider_id"] as? String ?? ""
         spotModelID = json["spot_model_id"] as? String ?? ""
         spotEffort = json["spot_effort"] as? String ?? ""
+        noteProviderID = json["note_provider_id"] as? String ?? ""
+        noteModelID = json["note_model_id"] as? String ?? ""
+        noteEffort = json["note_effort"] as? String ?? ""
         voice = json["voice"] as? String ?? ""
         bodyTone = json["body_tone"] as? String ?? "tags"
         noteTone = json["note_tone"] as? String ?? "tags"
@@ -428,13 +446,15 @@ struct StoryConfig {
     /// 纸条和每篇故事自己也带一份的那几项（语言和上下文另算）。
     static let settingKeys = ["chat_id", "effort", "minutes", "budget", "paint_rounds", "paint_provider_id",
                               "paint_model_id", "paint_effort", "spots_on", "notes_on", "spot_rounds",
-                              "spot_provider_id", "spot_model_id", "spot_effort", "voice", "body_tone", "note_tone"]
+                              "spot_provider_id", "spot_model_id", "spot_effort", "note_provider_id", "note_model_id",
+                              "note_effort", "voice", "body_tone", "note_tone"]
 
     var settings: [String: Any] {
         ["chat_id": chatID, "effort": effort, "minutes": minutes, "budget": budget, "paint_rounds": paintRounds,
          "paint_provider_id": paintProviderID, "paint_model_id": paintModelID, "paint_effort": paintEffort,
          "spots_on": spotsOn, "notes_on": notesOn, "spot_rounds": spotRounds, "spot_provider_id": spotProviderID,
-         "spot_model_id": spotModelID, "spot_effort": spotEffort, "voice": voice, "body_tone": bodyTone,
+         "spot_model_id": spotModelID, "spot_effort": spotEffort, "note_provider_id": noteProviderID,
+         "note_model_id": noteModelID, "note_effort": noteEffort, "voice": voice, "body_tone": bodyTone,
          "note_tone": noteTone]
     }
 
@@ -454,6 +474,9 @@ struct StoryConfig {
         if let v = json["spot_provider_id"] as? String { spotProviderID = v }
         if let v = json["spot_model_id"] as? String { spotModelID = v }
         if let v = json["spot_effort"] as? String { spotEffort = v }
+        if let v = json["note_provider_id"] as? String { noteProviderID = v }
+        if let v = json["note_model_id"] as? String { noteModelID = v }
+        if let v = json["note_effort"] as? String { noteEffort = v }
         if let v = json["voice"] as? String { voice = v }
         if let v = json["body_tone"] as? String { bodyTone = v }
         if let v = json["note_tone"] as? String { noteTone = v }
@@ -618,13 +641,14 @@ enum StoryAPI {
     }
 
     /// 朗读分几段、每段管哪几个自然段（[[段号, 从第几个字, 多长], …]）。
-    /// notes：念完第几段停下来念哪条留言（nil 是没有）。reading：播的是哪份朗读。
-    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]], notes: [Int?], reading: String) {
+    /// notes：念完第几段停下来念哪条留言（nil 是没有）。reading / noteReading：正文、留言各播哪份朗读。
+    static func audioInfo(_ id: String) async throws -> (chunks: Int, chars: [Int], parts: [[[Int]]], notes: [Int?], reading: String,
+                                                         noteReading: String) {
         let json = try await api.request("GET", "api/stories/\(id)/audio")
         let parts = (json["parts"] as? [[[NSNumber]]] ?? []).map { $0.map { $0.map(\.intValue) } }
         let notes = (json["notes"] as? [Any] ?? []).map { ($0 as? NSNumber)?.intValue }
         return ((json["chunks"] as? NSNumber)?.intValue ?? 0, (json["chars"] as? [NSNumber] ?? []).map(\.intValue), parts, notes,
-                json["reading_id"] as? String ?? "")
+                json["reading_id"] as? String ?? "", json["note_reading_id"] as? String ?? "")
     }
 
     static func audioChunk(_ id: String, index: Int, reading: String = "") async throws -> Data {
@@ -635,10 +659,11 @@ enum StoryAPI {
         StoryReadings(json: try await api.request("GET", "api/stories/\(id)/readings"))
     }
 
-    /// 再念一份：只记下设置，播到哪段才念哪段。
-    static func addReading(_ id: String, voice: String, bodyTone: String, noteTone: String) async throws -> StoryReadings {
-        StoryReadings(json: try await api.request("POST", "api/stories/\(id)/readings",
-                                                  body: ["voice": voice, "body_tone": bodyTone, "note_tone": noteTone]))
+    /// 再念一份：只记下设置，播到哪段才念哪段。正文选音色和语气；留言只选语气，声音跟正文在播的那份。
+    static func addReading(_ id: String, kind: String, voice: String = "", tone: String) async throws -> StoryReadings {
+        var body: [String: Any] = ["kind": kind, "tone": tone]
+        if kind == "story" { body["voice"] = voice }
+        return StoryReadings(json: try await api.request("POST", "api/stories/\(id)/readings", body: body))
     }
 
     static func useReading(_ id: String, reading: String) async throws -> StoryReadings {
