@@ -1647,16 +1647,14 @@ struct ReadingSettingsSheet: View {
                                 selected: fontZh) { fontZh = $0 }
                 }
                 BookField(label: "Size", stacked: true) {
-                    HStack(spacing: 12) {
-                        Text("A").font(BookFont.body(14))
-                        Slider(value: Binding(get: { Double(size) }, set: { value in
-                            let step = Int(value.rounded())
-                            guard step != size else { return }
+                    HStack(spacing: 14) {
+                        Text("A").font(BookFont.title(14)).accessibilityHidden(true)
+                        BookStepSlider(range: -3...5, value: size) { step in
                             size = step
                             UserDefaults.standard.set(step, forKey: ReadingFont.sizeKey(zh))
                             onChange()
-                        }), in: -3...5, step: 1)
-                        Text("A").font(BookFont.body(22))
+                        }
+                        Text("A").font(BookFont.title(22)).accessibilityHidden(true)
                     }
                 }
                 BookField(label: "Line spacing") {
