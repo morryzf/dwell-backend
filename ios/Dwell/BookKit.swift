@@ -105,6 +105,12 @@ struct BookSaveButton: View {
     }
 }
 
+enum BookKeyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
 private struct BookPageBody<Content: View>: View {
     let title: String
     let subtitle: String
@@ -132,11 +138,13 @@ private struct BookPageBody<Content: View>: View {
             .animation(.easeOut(duration: 0.18), value: pageSave?.dirty ?? false)
             .padding(.horizontal, 30)
             .padding(.bottom, 48)
+            // 点页面上空白的地方收键盘（按钮、输入框照旧自己接）。
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture { BookKeyboard.dismiss() } }
         }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(c.ink)
         .tint(c.gold)
-        .background(BookPaper().ignoresSafeArea())
+        .background(BookPaper().ignoresSafeArea().onTapGesture { BookKeyboard.dismiss() })
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Button { if let pageSave { pageSave.leave() } else { dismiss() } } label: {

@@ -430,8 +430,6 @@ struct BedtimeSlipEditor: View {
                 cfg.apply(settings: slip.settings)
                 cfg.language = slip.language
                 cfg.context = slip.context
-            } else {
-                focused = true
             }
             cfg.context = store.config.tidied(cfg.context)
             draft = cfg
