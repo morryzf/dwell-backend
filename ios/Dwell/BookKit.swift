@@ -405,27 +405,30 @@ struct PenTick: View {
     var width: CGFloat = 22
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var reveal: CGFloat = 0
+    @State private var reveal: Double = 0
 
     var body: some View {
-        Image(scheme == .dark ? "PenTickNight" : "PenTickDay")
-            .resizable()
-            .scaledToFit()
-            .frame(width: width, height: width * 0.77)
-            .mask(alignment: .leading) {
-                Rectangle().scaleEffect(x: reveal, anchor: .leading)
+        let dark = scheme == .dark, gold = scheme.book.gold
+        ZStack {
+            PencilMark(stroke: PencilStroke.ring(diameter: width * 0.5, seed: 5, dark: dark), progress: 1, color: gold)
+                .opacity(on ? 0 : 1)
+            PencilMark(stroke: PencilStroke.tick(width: width * 0.9, height: width * 0.68, seed: 3, dark: dark),
+                       progress: reveal, color: gold)
+                .opacity(reveal > 0 ? 1 : 0)
+        }
+        .frame(width: width, height: width * 0.77)
+        .animation(.easeOut(duration: 0.15), value: on)
+        .onAppear { reveal = on ? 1 : 0 }
+        .onChange(of: on) { _, now in
+            if now && !reduceMotion {
+                withAnimation(.easeOut(duration: 0.22)) { reveal = 1 }
+            } else {
+                var plain = Transaction()
+                plain.disablesAnimations = true
+                withTransaction(plain) { reveal = now ? 1 : 0 }
             }
-            .onAppear { reveal = on ? 1 : 0 }
-            .onChange(of: on) { _, now in
-                if now && !reduceMotion {
-                    withAnimation(.easeOut(duration: 0.22)) { reveal = 1 }
-                } else {
-                    var plain = Transaction()
-                    plain.disablesAnimations = true
-                    withTransaction(plain) { reveal = now ? 1 : 0 }
-                }
-            }
-            .accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -516,34 +519,34 @@ struct BookPicker<ID: Hashable>: View {
 struct BookChoices<ID: Hashable>: View {
     let options: [(ID, String)]
     let selected: ID
+    /// 选项之间留得开：选中的外面要画一个扁圈。
+    var spacing: CGFloat = 26
     let pick: (ID) -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let c = scheme.book
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: spacing) {
             ForEach(options.indices, id: \.self) { i in
-                if i > 0 {
-                    Text("·").foregroundStyle(c.faint).padding(.horizontal, 7)
-                }
                 let on = options[i].0 == selected
                 Button { pick(options[i].0) } label: {
                     Text(options[i].1)
                         .foregroundStyle(on ? c.ink : c.dim)
-                        .penUnderline(on)
                         .padding(.vertical, 4)
+                        .background(PencilCircle(on: on, seed: PencilStroke.seed(options[i].1)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .padding(.leading, 8)
         .font(BookFont.body(17.5))
         .animation(.easeOut(duration: 0.15), value: selected)
     }
 }
 
-/// 可以多选的一串（纸条上想听哪种）：放不下就折行，选中的下面一道钢笔线。
+/// 可以多选的一串（纸条上想听哪种）：放不下就折行，选中的外面画一个扁圈。
 struct BookTagPicker: View {
     let options: [(key: String, name: String)]
     let selected: [String]
@@ -552,14 +555,14 @@ struct BookTagPicker: View {
 
     var body: some View {
         let c = scheme.book
-        FlowLayout(spacing: 14) {
+        FlowLayout(spacing: 28, lineSpacing: 12) {
             ForEach(options, id: \.key) { option in
                 let on = selected.contains(option.key)
                 Button { toggle(option.key) } label: {
                     Text(option.name)
                         .foregroundStyle(on ? c.ink : c.dim)
-                        .penUnderline(on)
                         .padding(.vertical, 4)
+                        .background(PencilCircle(on: on, seed: PencilStroke.seed(option.name)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -735,25 +738,35 @@ struct BookButton: View {
 }
 
 /// 写字的地方：Garamond，下面一道钢笔线。
+/// 要写字的地方：「What to tell:」一直留着，后面空着时放一个笔尖图标，写了字就换成字。
 struct BookTextField: View {
-    let placeholder: String
+    let label: String
     @Binding var text: String
     var lines: ClosedRange<Int> = 1...1
     var focus: FocusState<Bool>.Binding? = nil
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 7) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label + ":")
+                .font(BookFont.body(17.5))
+                .foregroundStyle(scheme.book.dim)
+                .fixedSize()
             field
-            PenLine()
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        BookPenIcon().offset(y: -1).allowsHitTesting(false)
+                    }
+                }
         }
     }
 
     @ViewBuilder private var field: some View {
-        let base = TextField("", text: $text, prompt: Text(placeholder).foregroundColor(scheme.book.dim), axis: .vertical)
+        let base = TextField("", text: $text, axis: .vertical)
             .lineLimit(lines)
             .font(BookFont.body(17.5))
             .foregroundStyle(scheme.book.ink)
+            .accessibilityLabel(label)
         if let focus { base.focused(focus) } else { base }
     }
 }

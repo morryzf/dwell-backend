@@ -373,7 +373,7 @@ struct BedtimeSlipEditor: View {
 
     var body: some View {
         BookPage(title: slip == nil ? "New Slip" : "Slip", autoSave: false) {
-            BookTextField(placeholder: "What to tell", text: $text, lines: 3...8, focus: $focused)
+            BookTextField(label: "What to tell", text: $text, lines: 3...8, focus: $focused)
             BookTickRow(title: "Pinned", on: pinned) { pinned.toggle() }
                 .padding(.top, 14)
             if ready { planFields }
@@ -490,8 +490,8 @@ struct BedtimeSlipEditor: View {
                 if !plan.serial { plan.nights = 0 }
             }
             if plan.serial {
-                BookField(label: "Nights") {
-                    BookChoices(options: Self.nightOptions, selected: plan.nights) {
+                BookField(label: "Nights", stacked: true) {
+                    BookChoices(options: Self.nightOptions, selected: plan.nights, spacing: 34) {
                         plan.nights = $0
                     }
                 }

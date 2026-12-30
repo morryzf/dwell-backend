@@ -587,7 +587,7 @@ struct BedtimeStorySettings: View {
         BookHeading(text: "Headpiece", top: 0, trailing: story.isPainting ? "Painting…" : "")
         if !story.isPainting {
             if story.artRevisable {
-                BookTextField(placeholder: "What to change (optional)", text: $wish, lines: 2...6)
+                BookTextField(label: "What to change", text: $wish, lines: 2...6)
                     .padding(.bottom, 12)
             }
             actions {

@@ -618,6 +618,8 @@ struct MemoryTagFlow: View {
 
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    /// 行与行之间；不给就跟左右一样。
+    var lineSpacing: CGFloat? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -626,7 +628,7 @@ struct FlowLayout: Layout {
             let size = view.sizeThatFits(.unspecified)
             if x > 0 && x + size.width > width {
                 x = 0
-                y += rowHeight + spacing
+                y += rowHeight + (lineSpacing ?? spacing)
                 rowHeight = 0
             }
             x += size.width + spacing
@@ -642,7 +644,7 @@ struct FlowLayout: Layout {
             let size = view.sizeThatFits(.unspecified)
             if x > bounds.minX && x + size.width > bounds.maxX {
                 x = bounds.minX
-                y += rowHeight + spacing
+                y += rowHeight + (lineSpacing ?? spacing)
                 rowHeight = 0
             }
             view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
