@@ -563,6 +563,87 @@ struct BookTagPicker: View {
     }
 }
 
+/// 一格一格的拖条（阅读里的字号）：轨道是那道钢笔线，下面淡淡的刻度，拖的是一个笔尖，按住时笔尖稍微大一点。
+struct BookStepSlider: View {
+    let range: ClosedRange<Int>
+    let value: Int
+    let set: (Int) -> Void
+    var label = "Size"
+    @GestureState private var held = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let c = scheme.book
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let last = max(range.count - 1, 1)
+            let x = width * CGFloat(value - range.lowerBound) / CGFloat(last)
+            let lineY = geo.size.height * 0.62
+            ZStack(alignment: .topLeading) {
+                PenLine(height: 1.9)
+                    .frame(width: width)
+                    .position(x: width / 2, y: lineY)
+                ForEach(0...last, id: \.self) { i in
+                    Rectangle()
+                        .fill(c.faint)
+                        .frame(width: 1, height: 4)
+                        .position(x: width * CGFloat(i) / CGFloat(last), y: lineY + 6)
+                }
+                BookNib()
+                    .fill(c.gold, style: FillStyle(eoFill: true))
+                    .frame(width: 16, height: 27)
+                    .scaleEffect(held ? 1.15 : 1, anchor: .bottom)
+                    .position(x: x, y: lineY - 13)
+                    .animation(.spring(response: 0.22, dampingFraction: 1), value: value)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($held) { _, state, _ in state = true }
+                    .onChanged { drag in
+                        let f = min(max(drag.location.x / width, 0), 1)
+                        let step = range.lowerBound + Int((f * CGFloat(last)).rounded())
+                        guard step != value else { return }
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        set(step)
+                    }
+            )
+        }
+        .frame(height: 44)
+        .animation(.easeOut(duration: 0.15), value: held)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue(String(value))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if value < range.upperBound { set(value + 1) }
+            case .decrement: if value > range.lowerBound { set(value - 1) }
+            @unknown default: break
+            }
+        }
+    }
+}
+
+/// 钢笔尖：尖朝下，中间一道缝、一个小孔（镂空，露出纸）。按 18×30 画，随框缩放。
+struct BookNib: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 18, sy = rect.height / 30
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+        var path = Path()
+        path.move(to: p(9, 29))
+        path.addLine(to: p(2.5, 14))
+        path.addQuadCurve(to: p(5, 4), control: p(2, 8))
+        path.addLine(to: p(5, 1))
+        path.addLine(to: p(13, 1))
+        path.addLine(to: p(13, 4))
+        path.addQuadCurve(to: p(15.5, 14), control: p(16, 8))
+        path.closeSubpath()
+        path.addEllipse(in: CGRect(origin: p(7.3, 10.3), size: CGSize(width: 3.4 * sx, height: 3.4 * sy)))
+        path.addRect(CGRect(origin: p(8.45, 13.7), size: CGSize(width: 1.1 * sx, height: 13.8 * sy)))
+        return path
+    }
+}
+
 // MARK: - 目录、按钮
 
 /// 目录里的一章：罗马数字、章名、下面一行斜体写现在选的是什么，右边小箭头；下面一道钢笔线。

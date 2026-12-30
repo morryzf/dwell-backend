@@ -288,6 +288,7 @@ struct BedtimeSettingsForm: View {
             BookTickRow(title: "Read aloud", on: aloud.wrappedValue) { aloud.wrappedValue.toggle() }
         }
         modelFields("note", modelID: cfg.noteModelID, effort: cfg.noteEffort)
+    }
 
     // MARK: 小工具
 
