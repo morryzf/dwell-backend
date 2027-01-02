@@ -34,6 +34,7 @@ final class BedtimeStore: ObservableObject {
 struct BedtimePage: View {
     @StateObject private var store = BedtimeStore()
     @State private var path: [BedtimeRoute] = []
+    @ObservedObject private var floating = FloatingReading.shared
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -55,6 +56,15 @@ struct BedtimePage: View {
         }
         .environmentObject(store)
         .task { await store.ensure() }
+        .onAppear { openRequestedStory() }
+        .onChange(of: floating.openStory) { _, _ in openRequestedStory() }
+    }
+
+    /// 浮着的球点了「回到书」：直接翻到正在读的那本。
+    private func openRequestedStory() {
+        guard let id = floating.openStory else { return }
+        floating.openStory = nil
+        if path.last != .story(id) { path = [.story(id)] }
     }
 }
 

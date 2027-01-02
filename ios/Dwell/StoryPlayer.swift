@@ -141,6 +141,7 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         progress = 0
         artwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        StoryActivityFeed.shared.sync(self)
     }
 
     /// 锁屏上的封面：版头那张。
@@ -376,5 +377,6 @@ final class StoryPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        StoryActivityFeed.shared.sync(self)
     }
 }

@@ -15,6 +15,8 @@ targets:
     platform: iOS
     sources:
       - Dwell
+      # 跟小组件扩展共用的（朗读的实时活动）。
+      - Shared
       # 天气特效的网页（Corvus Weather FX，CC BY-NC-SA 4.0），跟网页版共用一份，整个文件夹打进 app。
       - path: ../static/vendor/weather-fx
         type: folder
@@ -27,6 +29,9 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      # 灵动岛、锁屏上的朗读（实时活动）由这个扩展画，打进 app 里一起装。
+      - target: DwellWidgets
     info:
       path: Dwell/Info.plist
       properties:
@@ -45,6 +50,8 @@ targets:
         # 睡前故事锁屏也接着念。
         UIBackgroundModes:
           - audio
+        # 朗读时灵动岛、锁屏上的实时活动。
+        NSSupportsLiveActivities: true
         UIAppFonts:
           - Ephesis-Regular.ttf
           # 睡前故事的书页：标题 IM Fell，正文 EB Garamond（都是 OFL）。
@@ -59,3 +66,24 @@ targets:
           - CFBundleURLName: app.dwell.ios
             CFBundleURLSchemes:
               - dwell
+
+  # 小组件扩展：现在只画睡前故事朗读的实时活动。Sideloadly 签 app 时会连它一起签（多占一个 App ID）。
+  DwellWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - DwellWidgets
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.dwell.ios.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        # 扩展不能用 app 才有的 API（这里也用不到）。
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: DwellWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Dwell
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

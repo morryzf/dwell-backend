@@ -320,6 +320,20 @@ struct BookGlass<S: InsettableShape>: View {
     }
 }
 
+/// 朗读的悬浮球和它的播放条：iOS 26 上一直是 Liquid Glass，不看外观里的开关（Morry 要它一直是玻璃）；
+/// 老系统没有 Liquid Glass，还是书上那种玻璃。
+struct BallGlass<S: InsettableShape>: View {
+    let shape: S
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            LiquidPane(shape: shape, glass: LiquidGlass.make())
+        } else {
+            BookGlass(shape: shape)
+        }
+    }
+}
+
 enum BookGlassLevel {
     static let key = "storyBookGlass"
     static let standard = BlurLevel.light.rawValue

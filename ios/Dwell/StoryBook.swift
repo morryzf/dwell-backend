@@ -960,6 +960,16 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
             && UserDefaults.standard.bool(forKey: ReadingSettingsSheet.awakeKey)
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 书上有自己的球：外面那个浮着的先藏起来，位置照它挪过的放。
+        if !bookCounted {
+            bookCounted = true
+            FloatingReading.shared.bookAppeared()
+        }
+        syncBallPosition()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         applyAwake()
@@ -968,6 +978,29 @@ final class StoryBookController: UIViewController, UIPageViewControllerDataSourc
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         UIApplication.shared.isIdleTimerDisabled = false
+        // 离开书（退出去，或者推进本篇设置）：外面那个球接着浮。半页的阅读设置盖上来不算。
+        if bookCounted {
+            bookCounted = false
+            FloatingReading.shared.bookDisappeared()
+        }
+    }
+
+    private var bookCounted = false
+
+    /// 外面浮着的球挪过：回到书时书上的球也在那儿。
+    private func syncBallPosition() {
+        let defaults = UserDefaults.standard
+        let right = defaults.object(forKey: "storyBallRight") as? Bool ?? true
+        ballModel.yFraction = defaults.object(forKey: "storyBallY") as? Double ?? 0.72
+        if right != ballModel.right {
+            ballModel.right = right
+            ballLeading?.isActive = false
+            ballTrailing?.isActive = false
+            ballLeading?.constant = 10
+            (right ? ballTrailing : ballLeading)?.isActive = true
+            placePanel()
+        }
+        view.setNeedsLayout()
     }
 
     private func showReadingSettings() {
@@ -1699,6 +1732,15 @@ final class ReadingBallModel: ObservableObject {
     }
     var yFraction: Double = 0.72
     var onExpand: ((Bool) -> Void)?
+    /// 离开书以后浮在整个 app 上的那个球：不绑哪一篇，跟着正在读的走；播放条上多「回到书」和 ✕。
+    var floating = false
+    var onOpenBook: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    /// 正在读的是不是这个球管的那篇。
+    @MainActor func isCurrent(_ player: StoryPlayer) -> Bool {
+        floating ? !player.storyID.isEmpty : (story.map { player.isCurrent($0.id) } ?? false)
+    }
 }
 
 /// 朗读的悬浮球：读的时候里面的竖条跟着声音跳。点一下，播放条从它旁边长出来；球自己不动。
@@ -1707,7 +1749,7 @@ struct ReadingBallOrb: View {
     @ObservedObject private var player = StoryPlayer.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var current: Bool { model.story.map { player.isCurrent($0.id) } ?? false }
+    private var current: Bool { model.isCurrent(player) }
 
     var body: some View {
         Button {
@@ -1716,7 +1758,7 @@ struct ReadingBallOrb: View {
             Bars(active: current && player.playing && !player.loading, waiting: current && player.loading,
                  still: reduceMotion)
                 .frame(width: 52, height: 52)
-                .background(BookGlass(shape: Circle()))
+                .background(BallGlass(shape: Circle()))
                 .overlay(alignment: .topLeading) { hat }
                 .contentShape(Circle())
         }
@@ -1744,13 +1786,17 @@ struct ReadingBallPanel: View {
     @ObservedObject private var player = StoryPlayer.shared
     @State private var touched = 0
 
-    private var current: Bool { model.story.map { player.isCurrent($0.id) } ?? false }
+    private var current: Bool { model.isCurrent(player) }
 
     var body: some View {
         HStack(spacing: 12) {
             Button {
                 touched += 1
-                if let story = model.story { player.toggle(story) }
+                if model.floating {
+                    player.playing ? player.pause() : player.resume()
+                } else if let story = model.story {
+                    player.toggle(story)
+                }
             } label: {
                 Image(systemName: current && player.loading ? "ellipsis" : (current && player.playing ? "pause.fill" : "play.fill"))
                     .font(.system(size: 15))
@@ -1762,6 +1808,13 @@ struct ReadingBallPanel: View {
             .buttonStyle(SoftPressStyle())
             .accessibilityLabel(current && player.playing ? "Pause" : "Read aloud")
             VStack(alignment: .leading, spacing: 7) {
+                if model.floating {
+                    Text(player.title)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .padding(.bottom, -3)
+                }
                 Text(lineText)
                     .font(.system(size: 12.5).monospacedDigit())
                     .foregroundStyle(Theme.dim)
@@ -1774,12 +1827,13 @@ struct ReadingBallPanel: View {
                 }
                 .frame(height: 3)
             }
-            .frame(width: 140)
+            .frame(width: model.floating ? 124 : 140)
+            if model.floating { floatingButtons }
         }
         .padding(.leading, 6)
-        .padding(.trailing, 16)
+        .padding(.trailing, model.floating ? 6 : 16)
         .padding(.vertical, 6)
-        .background(BookGlass(shape: Capsule()))
+        .background(BallGlass(shape: Capsule()))
         .task(id: "\(model.expanded)-\(touched)") {
             guard model.expanded else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -1787,10 +1841,39 @@ struct ReadingBallPanel: View {
         }
     }
 
+    /// 浮在书外面时：回到正在读的那本书；✕ 停掉朗读（球也跟着收起来）。
+    private var floatingButtons: some View {
+        HStack(spacing: 0) {
+            Button {
+                touched += 1
+                model.onOpenBook?()
+            } label: {
+                Image(systemName: "book")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.text)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SoftPressStyle())
+            .accessibilityLabel("Open book")
+            Button {
+                model.onClose?()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 32, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(SoftPressStyle())
+            .accessibilityLabel("Stop reading")
+        }
+    }
+
     private var lineText: String {
-        guard current, let story = model.story else { return "Read aloud" }
+        guard current else { return "Read aloud" }
         if player.loading && player.chunks == 0 { return "Reading…" }
-        let count = story.paragraphs.count
+        let count = model.floating ? player.paragraphCount : (model.story?.paragraphs.count ?? 0)
         if player.para >= 0 && count > 0 { return "Paragraph \(player.para + 1) / \(count)" }
         return player.chunks > 1 ? "Part \(player.index + 1) / \(player.chunks)" : "Read aloud"
     }

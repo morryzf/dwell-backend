@@ -51,6 +51,8 @@ jobs:
           fi
           grep -E "warning:|BUILD SUCCEEDED" build.log || true
           test -x build/Build/Products/Release-iphoneos/Dwell.app/Dwell
+          # 灵动岛、锁屏上的朗读靠这个扩展，没打进去就算失败。
+          test -d build/Build/Products/Release-iphoneos/Dwell.app/PlugIns/DwellWidgets.appex
 
       - name: Package IPA
         working-directory: ios

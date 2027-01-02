@@ -20,8 +20,13 @@ struct DwellApp: App {
                 // 日夜：跟随系统 / 常亮 / 常暗，侧边栏底部和设置里都能切。
                 .preferredColorScheme(appearance.colorScheme)
                 .task { await store.start() }
-                // 点 Bark 通知进来：dwell://open?chat=…
+                .onAppear {
+                    FloatingReading.shared.start()
+                    StoryActivityFeed.shared.setUp()
+                }
+                // 点 Bark 通知进来：dwell://open?chat=…；点灵动岛、锁屏上的朗读：dwell://story?id=…
                 .onOpenURL { url in
+                    if FloatingReading.shared.handle(url) { return }
                     Task { await store.openLink(url) }
                 }
                 .onChange(of: scenePhase) { _, phase in
