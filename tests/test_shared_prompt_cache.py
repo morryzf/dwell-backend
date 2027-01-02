@@ -16,10 +16,9 @@ class SharedPromptCacheSourceTest(unittest.TestCase):
 
     def test_chat_and_heartbeat_share_stable_prefix_builders(self):
         self.assertIn("def _chat_stable_message_parts(", self.source)
-        self.assertIn(
-            "_chat_history_messages(chat_id, cache_friendly=cache_friendly)",
-            self.source,
-        )
+        # 心跳先取原文行，再用同一套函数拼前缀（钉住的消息要知道原文从哪一行起）。
+        self.assertIn("_chat_stable_messages(chat_id, _history_first_rowid(rows))", self.source)
+        self.assertIn("_chat_history_messages_from_rows(rows)", self.source)
         self.assertIn("_chat_history_rows(chat_id, cache_friendly)", self.source)
         self.assertIn("_chat_history_messages_from_rows(history)", self.source)
         self.assertIn(
@@ -84,19 +83,19 @@ class SharedPromptCacheBehaviorTest(unittest.TestCase):
         history = [{"role": "assistant", "content": "last answer"}]
         now = datetime(2026, 9, 3, 9, 30, tzinfo=timezone.utc)
         with (
-            patch.object(main, "_chat_stable_messages", return_value=stable),
+            patch.object(main, "_chat_stable_messages", return_value=stable) as stable_messages,
+            patch.object(main, "_chat_history_rows", return_value=[{"rowid": 7}]) as history_rows,
             patch.object(
-                main, "_chat_history_messages", return_value=history
-            ) as history_messages,
+                main, "_chat_history_messages_from_rows", return_value=history
+            ),
             patch.object(main.db, "message_last_made", side_effect=[1, 2]),
         ):
             prepared = main._heartbeat_context(
                 "chat-1", now, 120, cache_friendly=True
             )
 
-        history_messages.assert_called_once_with(
-            "chat-1", cache_friendly=True
-        )
+        history_rows.assert_called_once_with("chat-1", True)
+        stable_messages.assert_called_once_with("chat-1", 7)
         self.assertEqual(prepared[:-1], stable + history)
         self.assertEqual(prepared[-1]["role"], "user")
         self.assertIn("2026-09-03 09:30", prepared[-1]["content"])
