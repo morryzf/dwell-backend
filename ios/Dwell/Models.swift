@@ -73,6 +73,8 @@ struct Message: Identifiable, Equatable {
     var memoryPicks: [MemoryPick]
     /// 这条引用了哪一条（原话副本），画在气泡上方。
     var quote: MessageQuote?
+    /// 钉住了：滑出上下文以后原话还带给他，直到取消。
+    var pinned: Bool
 
     init(json: [String: Any]) {
         id = json["id"] as? String ?? UUID().uuidString
@@ -97,6 +99,7 @@ struct Message: Identifiable, Equatable {
         reaction = json["reaction"] as? String ?? ""
         memoryPicks = (json["memory_picks"] as? [[String: Any]] ?? []).map(MemoryPick.init(json:))
         quote = (json["quote"] as? [String: Any]).flatMap(MessageQuote.init(json:))
+        pinned = json["pinned"] as? Bool ?? false
     }
 
     init(id: String, kind: Kind, text: String, images: [String] = [], at: Date = Date()) {
@@ -116,6 +119,7 @@ struct Message: Identifiable, Equatable {
         self.reaction = ""
         self.memoryPicks = []
         self.quote = nil
+        self.pinned = false
     }
 
     var isLocal: Bool { id.hasPrefix("local-") }
@@ -246,5 +250,23 @@ struct MessageUsage: Equatable {
         let context = contextInput > 0 ? contextInput : input + cached + cacheWrite
         let sum = context + output
         return sum > 0 ? sum : total
+    }
+}
+
+
+/// 钉住的一条（顶栏图钉点开的列表）。
+struct PinnedMessage: Identifiable, Equatable {
+    let id: String
+    let isMe: Bool
+    let who: String
+    let text: String
+    let at: Date
+
+    init(json: [String: Any]) {
+        id = json["id"] as? String ?? UUID().uuidString
+        isMe = (json["role"] as? String) == "user"
+        who = json["who"] as? String ?? ""
+        text = json["text"] as? String ?? ""
+        at = Date(timeIntervalSince1970: TimeInterval(json["made"] as? Int ?? 0))
     }
 }

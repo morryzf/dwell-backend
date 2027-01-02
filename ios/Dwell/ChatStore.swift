@@ -255,6 +255,8 @@ final class ChatStore: ObservableObject {
         streamingThinking = ""
         streamShown = 0
         pump()
+        // 换了聊天（或第一次打开）：顶栏的图钉跟着这间的钉住数走。
+        if swapped { Task { await refreshPins() } }
     }
 
     private func markEntering(_ id: String) {
@@ -465,6 +467,60 @@ final class ChatStore: ObservableObject {
         } catch {
             setReaction(message.id, before)
             flash("表情没贴上，再试一次")
+        }
+    }
+
+    // MARK: 钉住
+
+    /// 钉住的聊天记录：滑出上下文以后原话还带给他，直到她取消。顶栏的图钉和列表读这份。
+    @Published private(set) var pins: [PinnedMessage] = []
+    @Published private(set) var pinChars = 0
+    @Published private(set) var pinMaxChars = 6000
+
+    func refreshPins() async {
+        guard !chatID.isEmpty else { return }
+        let chat = chatID
+        guard let json = try? await api.request("GET", "api/pins", query: ["chat_id": chat]), chat == chatID else { return }
+        takePins(json)
+    }
+
+    /// 钉住或取消这几条（一条回复拆成的几个泡，后端会一起钉）。成了返回改到的条数。
+    @discardableResult
+    func setPins(_ ids: [String], pinned: Bool) async -> Int? {
+        guard !chatID.isEmpty, !ids.isEmpty else { return nil }
+        do {
+            let json = try await api.request("POST", "api/pins", body: ["chat_id": chatID, "ids": ids, "pinned": pinned])
+            let changed = json["ids"] as? [String] ?? []
+            markPinned(changed, pinned)
+            takePins(json)
+            return changed.count
+        } catch {
+            handle(error)
+            return nil
+        }
+    }
+
+    func clearPins() async {
+        guard !chatID.isEmpty else { return }
+        do {
+            let json = try await api.request("POST", "api/pins", body: ["chat_id": chatID, "all": true, "pinned": false])
+            markPinned(json["ids"] as? [String] ?? [], false)
+            takePins(json)
+        } catch { handle(error) }
+    }
+
+    private func takePins(_ json: [String: Any]) {
+        pins = (json["pins"] as? [[String: Any]] ?? []).map(PinnedMessage.init(json:))
+        pinChars = json["chars"] as? Int ?? 0
+        pinMaxChars = json["max_chars"] as? Int ?? 6000
+    }
+
+    private func markPinned(_ ids: [String], _ pinned: Bool) {
+        let set = Set(ids)
+        withAnimation(.easeOut(duration: 0.18)) {
+            for index in messages.indices where set.contains(messages[index].id) {
+                messages[index].pinned = pinned
+            }
         }
     }
 
@@ -803,6 +859,10 @@ final class ChatStore: ObservableObject {
             if let id = event["message_id"] as? String {
                 setReaction(id, event["emoji"] as? String ?? "")
             }
+
+        case "pins":
+            markPinned(event["message_ids"] as? [String] ?? [], event["pinned"] as? Bool ?? false)
+            await refreshPins()
 
         case "assistant_removed":
             // 他只贴了个表情、没说话，这一轮的空气泡后端已经删了。

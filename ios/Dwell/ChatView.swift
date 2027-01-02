@@ -36,6 +36,8 @@ struct ChatView: View {
     /// 点了谁的头像（me 或助手 id），交给 AvatarEditor 去换。
     @State private var avatarWho: String?
     @State private var showSearch = false
+    /// 顶栏图钉：钉住的聊天记录。
+    @State private var showPins = false
     /// 每一行共用的状态：多选、哪条亮着按钮、气泡最宽多少。
     @StateObject private var rowUI = ChatRowUI()
     /// 勾好几句后点了「收进记忆」：按说的先后排好的那几条。
@@ -755,6 +757,10 @@ struct ChatView: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("打开侧边栏")
+            // 右边多了图钉时，左边垫一格一样宽的空位，标题还在正中。
+            if !store.pins.isEmpty {
+                Color.clear.frame(width: 40, height: 40)
+            }
 
             VStack(spacing: 1) {
                 (Text("✦  ").font(.system(size: 12.24, weight: .semibold)).foregroundColor(Theme.accent)
@@ -768,6 +774,7 @@ struct ChatView: View {
             }
             .frame(maxWidth: .infinity)
 
+            if !store.pins.isEmpty { pinsButton }
             moreMenu
         }
         .padding(.horizontal, 12)
@@ -826,9 +833,38 @@ struct ChatView: View {
         .accessibilityLabel("更多")
     }
 
-    /// 多选时输入框换成这一条：取消、已选几条、删除。
+    /// 顶栏的图钉，带钉住了几条。
+    private var pinsButton: some View {
+        Button { showPins = true } label: {
+            Image(systemName: "pin")
+                .font(.system(size: 16))
+                .foregroundStyle(Theme.text)
+                .frame(width: 40, height: 40)
+                .overlay(alignment: .topTrailing) {
+                    Text("\(store.pins.count)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(Capsule().fill(Theme.accent))
+                        .offset(x: -3, y: 5)
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("钉住的聊天记录，\(store.pins.count) 条")
+        .sheet(isPresented: $showPins) {
+            PinsSheet()
+                .environmentObject(store)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// 多选时输入框换成这一条：取消、已选几条、钉住、收进记忆、删除。
     private var selectionBar: some View {
         let count = rowUI.selection?.count ?? 0
+        let picked = store.messages.filter { (rowUI.selection ?? []).contains($0.id) }
+        // 勾的全都钉着：这颗就是「取消钉住」。
+        let allPinned = !picked.isEmpty && picked.allSatisfy(\.pinned)
         return HStack {
             Button("取消") {
                 withAnimation(.easeOut(duration: 0.2)) { rowUI.selection = nil }
@@ -839,6 +875,19 @@ struct ChatView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.dim)
             Spacer()
+            Button(allPinned ? "取消钉住" : "钉住") {
+                let ids = picked.filter { !$0.isLocal && $0.kind != .system }.map(\.id)
+                Task {
+                    if let changed = await store.setPins(ids, pinned: !allPinned) {
+                        store.flash(allPinned ? "取消钉住了" : "钉住了 \(changed) 条")
+                        withAnimation(.easeOut(duration: 0.2)) { rowUI.selection = nil }
+                    }
+                }
+            }
+            .fontWeight(.semibold)
+            .foregroundStyle(count == 0 ? Theme.dim : Theme.text)
+            .disabled(count == 0)
+            .padding(.trailing, 14)
             Button("收进记忆") {
                 let ids = rowUI.selection ?? []
                 bookmarking = store.messages.filter { ids.contains($0.id) && !$0.isLocal && $0.kind != .system }
@@ -1069,6 +1118,13 @@ struct MessageRow: View {
                 iconButton("face.smiling", "贴个表情") { reacting = true }
             }
             iconButton("arrowshape.turn.up.left", "引用这条") { startQuote() }
+            iconButton(message.pinned ? "pin.slash" : "pin", message.pinned ? "取消钉住" : "钉住") {
+                let on = !message.pinned
+                let id = message.id
+                Task {
+                    if await store.setPins([id], pinned: on) != nil { store.flash(on ? "钉住了" : "取消钉住了") }
+                }
+            }
             Menu {
                 Button { onEdit(message) } label: { Label("编辑", systemImage: "pencil") }
                 Button { onSelect() } label: { Label("选择消息", systemImage: "checkmark.circle") }
@@ -1572,6 +1628,18 @@ struct ReactionHost: ViewModifier {
                             .transition(.asymmetric(
                                 insertion: .scale(scale: 0.6).combined(with: .opacity),
                                 removal: .opacity.animation(.easeOut(duration: 0.12))))
+                    }
+                }
+                // 钉住了：朝外的上角一枚小图钉（我的在左上，他的在右上）。
+                .overlay(alignment: isMe ? .topLeading : .topTrailing) {
+                    if message.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.accent)
+                            .rotationEffect(.degrees(isMe ? -28 : 28))
+                            .offset(x: isMe ? -5 : 5, y: -6)
+                            .transition(.opacity)
+                            .accessibilityLabel("已钉住")
                     }
                 }
                 // 给挂出来的那半个表情留地方，不压到下面那一行。
