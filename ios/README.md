@@ -29,6 +29,12 @@
 免费签名 7 天后过期，过期了点开会直接闪退（数据都在服务器上，不会丢）。
 连上电脑用 Sideloadly 把同一个 ipa 再装一遍就续上了。
 
+## 灵动岛和锁屏上的朗读
+
+ipa 里带了一个小组件扩展（`DwellWidgets`），睡前故事朗读时在灵动岛和锁屏上显示进度、能暂停。
+Sideloadly 会连它一起签；免费 Apple ID 每 7 天最多注册 10 个 App ID，这个扩展会多占一个。
+没显示的话看一下 设置 → Dwell → 实时活动 有没有开。
+
 ## 通知（Bark）
 
 免费签名的 app 收不到苹果的推送，所以通知借 [Bark](https://apps.apple.com/app/id1403753865) 来响：
@@ -73,6 +79,10 @@
 | `Dwell/BedtimePage.swift`、`BedtimeStory.swift`、`BedtimeSettings.swift`、`StoryModels.swift` | 睡前故事：书架、投稿箱、纸条（语言、上下文、指令一条条勾）、读故事（版头、写着时字一段段出来、读到的那段染粉、长按从那段读）、这一篇的设置（继续修改 / 重画版头、带了什么、删掉）、默认设置 |
 | `Dwell/StoryBook.swift` | 写完的故事做成旧故事书：系统卷页整屏翻，TextKit 按屏幕分页（第一页标题在最上，下面版头，正文从下半页开始，首字方框），纸纹、金线边框、四角卷草，点中间叫出 ✕ 和菜单，朗读的悬浮球（竖条跟着音量跳，能拖、贴边），读到下一页自动翻、长按从那段读。纸纹图由 `ios/tools/paper_texture.py` 生成，字体在 `Fonts/` |
 | `Dwell/StoryPlayer.swift` | 睡前故事的朗读：一段段取 MP3 接着放，锁屏也接着念（后台音频），锁屏上暂停 / 接着放，封面是版头 |
+| `Dwell/FloatingReading.swift` | 离开书以后还浮着的朗读球：单独一扇只有一条高的窗，盖在整个 app 上；播放条上能回到书、✕ 停掉 |
+| `Dwell/StoryActivityFeed.swift` | 把朗读状态推到灵动岛和锁屏的实时活动 |
+| `Shared/StoryActivity.swift` | app 和小组件扩展共用：实时活动的数据、播放 / 暂停的 intent |
+| `DwellWidgets/DwellWidgets.swift` | 小组件扩展：朗读的实时活动（灵动岛、锁屏） |
 | `Dwell/HeartbeatPage.swift` | 心跳：开关、通知状态、消息送到哪间、醒来的节奏、现在叫醒一次（跟网页同一份设置） |
 | `Dwell/UsagePage.swift` | 用量：Claude 订阅额度；OpenRouter 余额、今日 / 本周 / 本月、命中率、柱状图 |
 | `Dwell/SettingsView.swift` | 设置首页 |

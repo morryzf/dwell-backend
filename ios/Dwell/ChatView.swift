@@ -112,6 +112,22 @@ struct ChatView: View {
         .fullScreenCover(isPresented: $showSettings) {
             SettingsView().environmentObject(store).glassSheet()
         }
+        // 浮着的球点了「回到书」（或者点灵动岛进来）：先打开睡前故事，书由那一页自己翻到。
+        .onReceive(FloatingReading.shared.$openStory) { id in
+            guard id != nil, page != .bedtime else { return }
+            let covered = page != nil || showSettings || showMemory || showSearch || editing != nil || versionsFor != nil
+            showSettings = false
+            showMemory = false
+            showSearch = false
+            editing = nil
+            versionsFor = nil
+            page = nil
+            if covered {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { page = .bedtime }
+            } else {
+                page = .bedtime
+            }
+        }
         .onChange(of: store.openPage) { _, name in
             guard let name, let target = NativePage(rawValue: name) else { return }
             store.openPage = nil
