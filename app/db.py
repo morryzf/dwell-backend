@@ -699,6 +699,9 @@ def init_db():
         # 这条引用了哪一条：那条的 id、谁说的、什么时候，和原话副本（原消息以后改了删了也还在）。
         if "quote_json" not in message_cols:
             cx.execute("ALTER TABLE messages ADD COLUMN quote_json TEXT NOT NULL DEFAULT ''")
+        # 她钉住的时间（0 = 没钉）：滑出原文窗口以后，还原样带进上下文，直到她取消。
+        if "pinned" not in message_cols:
+            cx.execute("ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
         usage_cols = {
             r["name"] for r in cx.execute("PRAGMA table_info(provider_usage_events)").fetchall()
         }
@@ -4423,6 +4426,7 @@ def message_ui_list(chat_id: str, limit: int = 400, before: int | None = None,
             "display_split": bool(r["display_split"]),
             "voice": bool(r.get("voice")) if role == "assistant" else False,
             "reaction": r.get("reaction") or "",
+            "pinned": bool(r.get("pinned")),
             "memory_picks": picks_by_message.get(r["id"], []) if role == "user" else [],
             "quote": message_quote_view(r),
             "usage": usage,
@@ -4965,6 +4969,79 @@ def clean_reaction(raw: object) -> str:
     if len(text) > REACTION_MAX or any(ch.isalnum() or ch.isspace() for ch in text):
         raise ValueError("只能是一个表情")
     return text
+
+
+def message_pinned_list(chat_id: str) -> list[dict]:
+    """这间聊天里钉住的消息，按说的先后。"""
+    with conn() as cx:
+        rows = cx.execute(
+            "SELECT rowid, * FROM messages WHERE chat_id=? AND pinned>0 ORDER BY rowid",
+            (chat_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def message_pin_targets(chat_id: str, ids: list[str]) -> list[str]:
+    """要钉（或取消）的消息 id。一条回复拆成的几个气泡算一条：钉一个，整条回复一起钉。
+    她自己连着发的几条不连带，她勾哪条就是哪条。不在这间聊天里的 id 不算。"""
+    wanted = [str(i) for i in ids if str(i or "").strip()]
+    if not wanted:
+        return []
+    out: list[str] = []
+    with conn() as cx:
+        marks = ",".join("?" * len(wanted))
+        rows = cx.execute(
+            f"SELECT rowid, id, role FROM messages WHERE chat_id=? AND id IN ({marks})",
+            (chat_id, *wanted),
+        ).fetchall()
+        for row in rows:
+            if row["role"] != "assistant":
+                out.append(row["id"])
+                continue
+            rowid = int(row["rowid"])
+            before = cx.execute(
+                "SELECT COALESCE(MAX(rowid),0) AS r FROM messages WHERE chat_id=? AND rowid<? AND role!='assistant'",
+                (chat_id, rowid),
+            ).fetchone()["r"]
+            after = cx.execute(
+                "SELECT MIN(rowid) AS r FROM messages WHERE chat_id=? AND rowid>? AND role!='assistant'",
+                (chat_id, rowid),
+            ).fetchone()["r"]
+            run = cx.execute(
+                "SELECT id FROM messages WHERE chat_id=? AND role='assistant' AND rowid>? AND rowid<?",
+                (chat_id, before, after if after is not None else 2**62),
+            ).fetchall()
+            out.extend(r["id"] for r in run)
+    seen: set[str] = set()
+    return [i for i in out if not (i in seen or seen.add(i))]
+
+
+def message_pins_set(chat_id: str, ids: list[str], pinned: bool) -> int:
+    """钉住或取消这些消息；返回改了几条。"""
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    with conn() as cx:
+        if pinned:
+            cur = cx.execute(
+                f"UPDATE messages SET pinned=? WHERE chat_id=? AND pinned=0 AND id IN ({marks})",
+                (int(time.time()), chat_id, *ids),
+            )
+        else:
+            cur = cx.execute(
+                f"UPDATE messages SET pinned=0 WHERE chat_id=? AND pinned>0 AND id IN ({marks})",
+                (chat_id, *ids),
+            )
+    return cur.rowcount
+
+
+def message_pins_clear(chat_id: str) -> list[str]:
+    """全部取消；返回取消了哪些。"""
+    with conn() as cx:
+        ids = [r["id"] for r in cx.execute(
+            "SELECT id FROM messages WHERE chat_id=? AND pinned>0", (chat_id,)).fetchall()]
+        cx.execute("UPDATE messages SET pinned=0 WHERE chat_id=? AND pinned>0", (chat_id,))
+    return ids
 
 
 def message_reaction_set(msg_id: str, emoji: str) -> dict | None:
